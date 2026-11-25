@@ -734,6 +734,48 @@ object MenuSystem extends GameSystem {
 }
 ```
 
+### Larger interfaces
+
+For the interface of a whole game, `//modules/ui` has more: rows, columns, grids and scrolling
+areas, text that wraps with pictures and colors within it, buttons, text fields, sliders, tooltips
+and keyboard focus. A description of the interface is made again whenever something has changed:
+
+```scala
+val surface = new PainterSurface(images.get, _ => None, white)
+val ui = new Ui(Theme(), surface)(Seq(Ui.Layer("hud", Anchor(Button(s"Pressed $n")(n += 1)))))
+
+// Every frame, after passing it the events of the input processor.
+ui.update(context.dt, screen.x, screen.y)
+context.global[Render2D].screen()(painter => surface.paint(painter)(ui.draw()))
+```
+
+Layers are drawn by their level, whatever order they come in: `Hud`, `Notice`, `Screen`, `Popup`.
+Tooltips come last. The topmost modal layer keeps pointers and keys from everything below it, so a
+game never has to work out what is open:
+
+```scala
+val screens = new ScreenStack[Screen]
+val popups = new PopupQueue[Question]
+
+val ui = new Ui(Theme(), surface)(
+  Vector(Ui.Layer("hud", hud), Ui.Layer("toast", toast, level = Ui.Level.Notice)) ++
+    screens.top.map(s => Ui.Layer("screen", draw(s), modal = true, level = Ui.Level.Screen, close = Some(() => screens.back()))) ++
+    popups.current.map(q => Ui.Layer("popup", ask(q), modal = true, level = Ui.Level.Popup))
+)
+
+if(!ui.keyDown(key)) gameKey(key) // Never while a modal layer is up.
+if(!ui.blocked) moveCamera()
+```
+
+Everything of an interface belongs in a layer: what is drawn after `ui.draw()` is over all of it.
+For what widgets cannot draw, such as a baked minimap, a `PainterCanvas` is given the painter in
+its place among other widgets.
+
+`//modules/ui` itself draws on a `Surface` and knows nothing of an engine. `PainterSurface`, of
+`//modules/ui-gameobject`, is the one for this engine. It writes with the font built into SGL, or
+with a font loaded by `renderer.loadFont` for any face of the interface, its fallbacks included.
+The built-in font comes after them, for the characters they lack.
+
 ## 3D
 
 `spatial3d` has `Spatial3D` (`Transform3D` with a quaternion rotation) and `GameObject3D`, with the
