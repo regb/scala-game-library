@@ -1,4 +1,4 @@
-import { repo } from './showcase';
+import { repo, studio } from './showcase';
 
 export const navLinks = [
   { label: 'Docs', href: '/docs/' },
@@ -37,7 +37,7 @@ export const footerColumns = [
       { label: 'Showcase', href: '/showcase/' },
       { label: 'Blog', href: '/blog/' },
       { label: 'Brand & press kit', href: '/brand/' },
-      { label: 'Smart Dino Games', href: 'https://smartdinogames.com' },
+      { label: studio.name, href: studio.href },
       { label: 'Community', href: '/community/' },
       { label: 'GitHub', href: repo },
       { label: 'Report an issue', href: `${repo}/issues` },

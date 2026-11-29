@@ -8,6 +8,13 @@ SGL is modular and provides both a minimal, lightweight abstraction over
 platforms and a component-based GameObject engine. The engine is optional, and
 SGL can also be used as a cross-platform toolkit.
 
+## Games made with SGL
+
+[Smart Dino Games](https://smartdinogames.com/) has published two Android games built with SGL:
+
+  * [Rat Trap](https://smartdinogames.com/games/rat-trap/) is a turn-based puzzle on a hex grid. Try the [free browser trial](https://smartdinogames.com/games/rat-trap/play/).
+  * [WinSmash](https://smartdinogames.com/games/winsmash/) is an arcade game about closing pop-up windows.
+
 ## Objectives
 
 SGL aims at providing a generic and cross-platform game API. The API provides

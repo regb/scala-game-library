@@ -10,7 +10,7 @@ export const repo = 'https://github.com/regb/scala-game-library';
 
 export const studio = {
   name: 'Smart Dino Games',
-  href: 'https://smartdinogames.com',
+  href: 'https://smartdinogames.com/',
 };
 
 export interface ShowcaseEntry {
@@ -32,7 +32,7 @@ export const games: ShowcaseEntry[] = [
     body: 'A turn-based puzzle on a hex grid: place a can each turn and wall in the rat before it reaches the cheese. Over 100 levels and a daily challenge.',
     image: ratTrap,
     imageAlt: 'Rat Trap: a grey rat next to a mousetrap with cheese, beside the game logo',
-    href: 'https://smartdinogames.com/games/rat-trap',
+    href: 'https://smartdinogames.com/games/rat-trap/',
     cta: { label: 'Play on smartdinogames.com ↗', href: 'https://smartdinogames.com/games/rat-trap/play/' },
     platforms: ['Android', 'Web trial'],
   },
@@ -42,8 +42,8 @@ export const games: ShowcaseEntry[] = [
     body: 'A humorous arcade game: close waves of pop-up windows, faster and faster, before the computer crashes.',
     image: winsmash,
     imageAlt: 'WinSmash: a cartoon hammer smashes an error dialog window next to the game title, over a green field',
-    href: 'https://smartdinogames.com/games/winsmash',
-    cta: { label: 'View on smartdinogames.com ↗', href: 'https://smartdinogames.com/games/winsmash' },
+    href: 'https://smartdinogames.com/games/winsmash/',
+    cta: { label: 'View on smartdinogames.com ↗', href: 'https://smartdinogames.com/games/winsmash/' },
     platforms: ['Android'],
   },
   {
