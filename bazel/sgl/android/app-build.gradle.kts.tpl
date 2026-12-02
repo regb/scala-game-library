@@ -74,7 +74,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
+@JAR_ASSET_EXCLUDES@        }
     }
 }
 

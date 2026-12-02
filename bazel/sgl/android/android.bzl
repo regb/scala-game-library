@@ -21,6 +21,9 @@ def _label_and_jar(package_name, label):
     jar = "bazel-bin/%s/%s.jar" % (package_name, name) if package_name else "bazel-bin/%s.jar" % name
     return full_label, jar
 
+def _parent_directory(path):
+    return path[:path.rfind("/")] if "/" in path else ""
+
 def _system_bars_mode(value):
     return {
         "safe-area": "AndroidSystemBarsMode.SafeArea",
@@ -169,6 +172,12 @@ def _android_runner_impl(ctx):
     project_files = []
     typed_asset_lines = []
     typed_asset_files = []
+
+    # The directories the typed assets have in a game jar: sgl_core_library also puts its assets
+    # there as Java resources, for the desktop. On Android they are packaged as res/ and assets/,
+    # so the APK leaves out the jar's copies (Gradle would put them at its root, unread and not
+    # split by density).
+    jar_asset_directories = {}
     android_drawable_destinations = {}
     for group in ctx.attr.assets:
         info = group[SglAssetsInfo]
@@ -185,6 +194,7 @@ def _android_runner_impl(ctx):
             if destination in android_drawable_destinations:
                 fail("Typed drawables %s and %s both map to Android resource %s" % (android_drawable_destinations[destination], file.path, destination))
             android_drawable_destinations[destination] = file.path
+            jar_asset_directories[_parent_directory(relative_path)] = True
             typed_asset_lines.append("%s\t%s" % (file.path, destination))
             typed_asset_files.append(file)
         for category, files in [
@@ -199,8 +209,16 @@ def _android_runner_impl(ctx):
                 marker_index = file.path.rfind(marker)
                 if marker_index < 0:
                     fail("Typed %s output has no category directory: %s" % (category, file.path))
-                typed_asset_lines.append("%s\tassets/%s" % (file.path, file.path[marker_index + 1:]))
+                relative_path = file.path[marker_index + 1:]
+                typed_asset_lines.append("%s\tassets/%s" % (file.path, relative_path))
+                jar_asset_directories[_parent_directory(relative_path)] = True
                 typed_asset_files.append(file)
+
+    substitutions["@JAR_ASSET_EXCLUDES@"] = "".join([
+        "            excludes += \"/%s/*\"\n" % directory
+        for directory in sorted(jar_asset_directories.keys())
+        if directory
+    ])
 
     typed_assets_manifest = ctx.actions.declare_file("%s/typed-assets.tsv" % project_template_dir)
     ctx.actions.write(typed_assets_manifest, "\n".join(typed_asset_lines))
