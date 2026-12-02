@@ -46,6 +46,10 @@ public final class AndroidTypedAssetsManifestTest {
         requireText(appBuild, "compilerOptions {");
         requireText(appBuild, "JvmTarget.JVM_1_8");
         requireText(appBuild, "resValues = true");
+        // The game jar's copies of the typed assets stay out of the APK.
+        requireText(appBuild, "excludes += \"/drawable-mdpi/*\"");
+        requireText(appBuild, "excludes += \"/drawable-xhdpi/*\"");
+        requireText(appBuild, "excludes += \"/text/*\"");
         rejectText(appBuild, "org.jetbrains.kotlin.android");
         rejectText(appBuild, "kotlinOptions");
         String rootBuild = Files.readString(project.resolve("build.gradle.kts"));
