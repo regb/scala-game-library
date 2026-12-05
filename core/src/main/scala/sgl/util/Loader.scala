@@ -224,7 +224,9 @@ class DefaultLoader[A] extends Loader[A] with LoaderPromise[A] {
 
   private object lock
 
-  private var v: Option[Try[A]] = None
+  // Written under the lock, but isLoaded and value read it without the lock,
+  // so it is volatile for these reads to see the result of another thread.
+  @volatile private var v: Option[Try[A]] = None
   private val callbacks: ListBuffer[Try[A] => Unit] = new ListBuffer
 
   override def loader: Loader[A] = this
