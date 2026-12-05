@@ -9,9 +9,18 @@ _scala_native_transition = transition(
     outputs = ["//command_line_option:platforms"],
 )
 
-def _scala_native_binary_impl(ctx):
+def _scala_native_ios_transition_impl(settings, attr):
+    return {"//command_line_option:platforms": ["//bazel/platforms:scala_native_ios_arm64"]}
+
+_scala_native_ios_transition = transition(
+    implementation = _scala_native_ios_transition_impl,
+    inputs = [],
+    outputs = ["//command_line_option:platforms"],
+)
+
+def _collect_unique_jars(deps):
     transitive_jars = []
-    for dep in ctx.attr.deps:
+    for dep in deps:
         if JavaInfo in dep:
             transitive_jars.extend(dep[JavaInfo].transitive_runtime_jars.to_list())
         transitive_jars.extend(dep.files.to_list())
@@ -22,7 +31,23 @@ def _scala_native_binary_impl(ctx):
         if jar.path not in seen:
             seen[jar.path] = True
             unique_jars.append(jar)
+    return unique_jars
 
+def _add_linker_args(args, classpath, build_target, main_class, workdir, output, clang, clang_pp, target_triple, mode, gc, linkopts):
+    args.add(classpath)
+    args.add(build_target)
+    args.add(main_class)
+    args.add(workdir)
+    args.add(output)
+    args.add(clang)
+    args.add(clang_pp)
+    args.add(target_triple)
+    args.add(mode)
+    args.add(gc)
+    args.add_all(linkopts)
+
+def _scala_native_binary_impl(ctx):
+    unique_jars = _collect_unique_jars(ctx.attr.deps)
     native_output = ctx.actions.declare_file(ctx.attr.name + ".bin")
     wrapper = ctx.actions.declare_file(ctx.attr.name)
     data_files = ctx.files.data
@@ -30,12 +55,20 @@ def _scala_native_binary_impl(ctx):
     classpath = ":".join([jar.path for jar in unique_jars])
 
     args = ctx.actions.args()
-    args.add(classpath)
-    args.add(ctx.attr.main_class)
-    args.add(workdir.path)
-    args.add(native_output.path)
-    args.add(ctx.attr.gc)
-    args.add_all(ctx.attr.linkopts)
+    _add_linker_args(
+        args,
+        classpath,
+        "application",
+        ctx.attr.main_class,
+        workdir.path,
+        native_output.path,
+        "/usr/bin/clang",
+        "/usr/bin/clang++",
+        "",
+        ctx.attr.mode,
+        ctx.attr.gc,
+        ctx.attr.linkopts,
+    )
 
     ctx.actions.run(
         inputs = unique_jars,
@@ -73,6 +106,86 @@ exec "${runfiles_dir}/${workspace}/%s" "$@"
     runfiles = ctx.runfiles(files = [native_output] + data_files)
     return [DefaultInfo(files = depset([wrapper, native_output]), executable = wrapper, runfiles = runfiles)]
 
+def _scala_native_static_library_impl(ctx):
+    unique_jars = _collect_unique_jars(ctx.attr.deps)
+    output = ctx.actions.declare_file(ctx.attr.name + ".a")
+    workdir = ctx.actions.declare_directory(ctx.attr.name + "_native_work")
+    classpath = ":".join([jar.path for jar in unique_jars])
+    target_triple = "arm64-apple-ios%s" % ctx.attr.minimum_ios_version
+    if ctx.attr.sdk == "iphonesimulator":
+        target_triple += "-simulator"
+
+    args = ctx.actions.args()
+    _add_linker_args(
+        args,
+        classpath,
+        "library-static",
+        "",
+        workdir.path,
+        output.path,
+        ctx.executable._clang.path,
+        ctx.executable._clang_pp.path,
+        target_triple,
+        ctx.attr.mode,
+        ctx.attr.gc,
+        ctx.attr.linkopts,
+    )
+
+    ctx.actions.run(
+        inputs = unique_jars,
+        tools = [ctx.executable.linker, ctx.executable._clang, ctx.executable._clang_pp],
+        outputs = [output, workdir],
+        executable = ctx.executable.linker,
+        arguments = [args],
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "SGL_IOS_MINIMUM_VERSION": ctx.attr.minimum_ios_version,
+            "SGL_IOS_SDK": ctx.attr.sdk,
+        },
+        execution_requirements = {"requires-darwin": "1"},
+        mnemonic = "ScalaNativeLibraryLink",
+        progress_message = "Linking Scala Native static library %s" % ctx.label,
+    )
+    return [DefaultInfo(files = depset([output]))]
+
+_scala_native_static_library = rule(
+    implementation = _scala_native_static_library_impl,
+    attrs = {
+        "deps": attr.label_list(providers = [JavaInfo], cfg = _scala_native_ios_transition),
+        "sdk": attr.string(
+            mandatory = True,
+            values = ["iphoneos", "iphonesimulator"],
+            doc = "The Xcode SDK used for the archive.",
+        ),
+        "minimum_ios_version": attr.string(
+            default = "15.0",
+            doc = "The minimum iOS version encoded in the target triple.",
+        ),
+        "gc": attr.string(
+            default = "immix",
+            values = ["immix", "commix", "none"],
+            doc = "The garbage collector linked into the static library. With none, memory is never freed.",
+        ),
+        "mode": attr.string(
+            default = "debug",
+            values = ["debug", "release-fast", "release-size", "release-full"],
+            doc = "The Scala Native optimization mode.",
+        ),
+        "linkopts": attr.string_list(),
+        "linker": attr.label(default = Label("//bazel/scalanative:linker"), executable = True, cfg = "exec"),
+        "_clang": attr.label(default = Label("//bazel/scalanative:xcrun-ios-clang"), executable = True, cfg = "exec"),
+        "_clang_pp": attr.label(default = Label("//bazel/scalanative:xcrun-ios-clangxx"), executable = True, cfg = "exec"),
+    },
+)
+
+def scala_native_static_library(name, target_compatible_with = [], **kwargs):
+    """Links a Scala Native archive for an iOS SDK on a macOS executor."""
+    _scala_native_static_library(
+        name = name,
+        target_compatible_with = target_compatible_with + ["@platforms//os:macos"],
+        **kwargs
+    )
+
 scala_native_binary = rule(
     implementation = _scala_native_binary_impl,
     attrs = {
@@ -84,6 +197,11 @@ scala_native_binary = rule(
             default = "immix",
             values = ["immix", "commix", "none"],
             doc = "The garbage collector of the app. With none, memory is never freed.",
+        ),
+        "mode": attr.string(
+            default = "debug",
+            values = ["debug", "release-fast", "release-size", "release-full"],
+            doc = "The Scala Native optimization mode.",
         ),
         "linker": attr.label(default = Label("//bazel/scalanative:linker"), executable = True, cfg = "exec"),
     },
