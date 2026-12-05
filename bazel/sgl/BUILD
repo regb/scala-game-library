@@ -1,6 +1,7 @@
 load("@rules_java//java:java_test.bzl", "java_test")
 load("//bazel/sgl:assets.bzl", "sgl_assets_provider", "sgl_drawable_assets", "sgl_text_assets", "sgl_texture_atlas")
 load("//bazel/sgl:core.bzl", "sgl_core_library")
+load("//bazel/sgl:ios.bzl", "sgl_ios_app_icons")
 
 exports_files(
     [
@@ -99,6 +100,20 @@ sgl_core_library(
     srcs = ["AtlasTestApp.scala"],
     assets = [":atlas_test_atlas"],
     package = "sgl.assets.atlastest",
+)
+
+sgl_ios_app_icons(
+    name = "ios_test_app_icons",
+    source = "testdata/ios/AppIcon.png",
+)
+
+java_test(
+    name = "ios_app_icons_test",
+    srcs = ["IOSAppIconsTest.java"],
+    args = ["$(locations :ios_test_app_icons)"],
+    data = [":ios_test_app_icons"],
+    main_class = "IOSAppIconsTest",
+    use_testrunner = False,
 )
 
 java_test(
