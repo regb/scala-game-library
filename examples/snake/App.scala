@@ -18,9 +18,9 @@ trait AbstractApp extends Application {
   private val fixedStepSeconds = 1.0 / 12.0
 
   private var accumulatorSeconds = 0.0
-  private var snake: List[Point] = _
+  private var snake: List[Vec2] = _
   private val rand = new java.util.Random
-  private var apple: Point = _
+  private var apple: Vec2 = _
 
   private val Up = Vec2(0, -1)
   private val Down = Vec2(0, 1)
@@ -63,8 +63,8 @@ trait AbstractApp extends Application {
 
   private def reset(): Unit = {
     if(!fieldIsPlayable) return
-    snake = Point(nbCols / 2, nbRows / 2) :: Point(nbCols / 2 - 1, nbRows / 2) ::
-      Point(nbCols / 2 - 2, nbRows / 2) :: Point(nbCols / 2 - 3, nbRows / 2) :: Nil
+    snake = Vec2(nbCols / 2, nbRows / 2) :: Vec2(nbCols / 2 - 1, nbRows / 2) ::
+      Vec2(nbCols / 2 - 2, nbRows / 2) :: Vec2(nbCols / 2 - 3, nbRows / 2) :: Nil
     userDirection = snake(0) - snake(1)
     apple = newApple()
   }
@@ -74,7 +74,7 @@ trait AbstractApp extends Application {
     reset()
   }
 
-  private def move(newPos: Point): Unit = {
+  private def move(newPos: Vec2): Unit = {
     if(newPos.x < 0 || newPos.y < 0 || newPos.x >= nbCols || newPos.y >= nbRows) {
       println("out of bounds")
       gameOver()
@@ -100,10 +100,10 @@ trait AbstractApp extends Application {
     else move(head + direction)
   }
 
-  private def newApple(): Point = {
-    var pos = Point(0, 0)
+  private def newApple(): Vec2 = {
+    var pos = Vec2(0, 0)
     while {
-      pos = Point(rand.nextInt(nbCols).toFloat, rand.nextInt(nbRows).toFloat)
+      pos = Vec2(rand.nextInt(nbCols).toFloat, rand.nextInt(nbRows).toFloat)
       snake.exists(_ == pos)
     } do ()
     pos
@@ -118,7 +118,7 @@ trait AbstractApp extends Application {
   }
 
   /** Draws one grid square, mapping grid coordinates to safe-area pixels. */
-  private def drawSquare(canvas: Canvas, point: Point, paint: Paint): Unit = {
+  private def drawSquare(canvas: Canvas, point: Vec2, paint: Paint): Unit = {
     canvas.drawRect(
       fieldOriginX + point.x * squareSize,
       (fieldOriginY + point.y * squareSize).toFloat,
@@ -153,7 +153,7 @@ trait AbstractApp extends Application {
     snake.drop(1).foreach(drawSquare(canvas, _, snakePaint))
   }
 
-  private def appleOption: Option[Point] = Option(apple)
+  private def appleOption: Option[Vec2] = Option(apple)
 
   override def frame(dt: Double): Unit = {
     update(dt)

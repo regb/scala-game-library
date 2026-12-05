@@ -15,7 +15,7 @@ class Rect(var left: Float, var top: Float, var width: Float, var height: Float)
 
   def centerX = left + width/2
   def centerY = top + height/2
-  def center: Point = Point(centerX, centerY)
+  def center: Vec2 = Vec2(centerX, centerY)
 
   def +(m: Vec2): Rect = Rect(left + m.x, top + m.y, width, height)
   def -(m: Vec2): Rect = Rect(left - m.x, top - m.y, width, height)
@@ -23,18 +23,18 @@ class Rect(var left: Float, var top: Float, var width: Float, var height: Float)
   /*
    * names are inversed with (x,y) coordinates, unfortunate...
    */
-  def topLeft: Point = Point(left, top)
-  def topRight: Point = Point(right, top)
-  def bottomLeft: Point = Point(left, bottom)
-  def bottomRight: Point = Point(right, bottom)
+  def topLeft: Vec2 = Vec2(left, top)
+  def topRight: Vec2 = Vec2(right, top)
+  def bottomLeft: Vec2 = Vec2(left, bottom)
+  def bottomRight: Vec2 = Vec2(right, bottom)
 
-  def vertices: Set[Point] = Set(topLeft, topRight, bottomLeft, bottomRight)
+  def vertices: Set[Vec2] = Set(topLeft, topRight, bottomLeft, bottomRight)
 
   //maybe intersect should go into external objects since there is no notion of direction (point vs rect)
   def intersect(x: Float, y: Float): Boolean =
     x >= left && x <= right && y >= top && y <= bottom
 
-  def intersect(point: Point): Boolean = intersect(point.x, point.y)
+  def intersect(point: Vec2): Boolean = intersect(point.x, point.y)
 
   def intersect(rect: Rect): Boolean = Collisions.aabbWithAabb(this, rect)
 

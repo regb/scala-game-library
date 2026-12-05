@@ -83,7 +83,7 @@ object Collisions {
     check(p1, p2) && check(p2, p1)
   }
 
-  private def projectsOnSegment(c: Point, ss: Point, se: Point): Boolean = {
+  private def projectsOnSegment(c: Vec2, ss: Vec2, se: Vec2): Boolean = {
     val s1 = (c - ss) * (se - ss)
     val s2 = (c - se) * (se - ss)
     s1*s2 < 0

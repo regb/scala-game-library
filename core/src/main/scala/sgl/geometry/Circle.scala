@@ -3,7 +3,7 @@ package sgl.geometry
 case class Circle(x: Float, y: Float, radius: Float) {
   require(radius >= 0)
 
-  def center: Point = Point(x, y)
+  def center: Vec2 = Vec2(x, y)
 
   def left: Float = x - radius
   def top: Float = y - radius
@@ -18,7 +18,7 @@ case class Circle(x: Float, y: Float, radius: Float) {
     d2 <= radius*radius
   }
 
-  def intersect(point: Point): Boolean = intersect(point.x, point.y)
+  def intersect(point: Vec2): Boolean = intersect(point.x, point.y)
 
   def intersect(that: Circle): Boolean = Collisions.circleWithCircle(this, that)
 
@@ -30,13 +30,13 @@ case class Circle(x: Float, y: Float, radius: Float) {
 }
 
 object Circle {
-  def apply(center: Point, radius: Float): Circle = Circle(center.x, center.y, radius)
+  def apply(center: Vec2, radius: Float): Circle = Circle(center.x, center.y, radius)
 }
 
 
 case class Ellipse(x: Float, y: Float, width: Float, height: Float) {
 
-  def center: Point = Point(x, y)
+  def center: Vec2 = Vec2(x, y)
 
   def left: Float = x - width/2
   def top: Float = y - height/2

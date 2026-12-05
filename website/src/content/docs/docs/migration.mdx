@@ -31,6 +31,17 @@ legacyUpdate((dt * 1000.0).toLong)
 `sgl.util.Math` was removed for the same reason: use `degrees.toRadians` and `radians.toDegrees`, which
 are part of Scala. `sgl.util.MathUtils` has `clamp`, `lerp`, and similar helpers.
 
+## Point is now Vec2
+`Point` was a mutable class next to `Vec2`, for positions. It is now a deprecated alias of `Vec2`, which
+is immutable and is used for both positions and directions, as the GameObject engine already did. Code
+that creates points with `Point(x, y)` still compiles, with a deprecation warning; replace `Point` with
+`Vec2`. `Rect`, `Circle`, `Line`, and the screen2d `Camera` return and take `Vec2`.
+
+- `-->`, `withX`, and `withY` are on `Vec2`. `point.toVec2` and `vec.toPoint` are gone: use the value itself.
+- A point no longer changes in place: replace `p.translate(v)` and `p.x = ...` with
+  `p = p + v` and `p = p.withX(...)`.
+- Tuples no longer convert to points: write `Vec2(1, 2)` where `(1, 2)` was a `Point`.
+
 ## Saves on the desktop are explicit
 
 `sgl_desktop_awt_app` and `sgl_desktop_lwjgl_app` kept saves in memory when `file_save` was not
