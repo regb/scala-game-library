@@ -1,23 +1,18 @@
 package sgl.util
 
-import org.scalatest.funsuite.AnyFunSuite
+import scala.util.{Failure, Try}
 
-import scala.util.Failure
+class DefaultLoaderSuite extends LoaderAbstractSuite {
 
-class DefaultLoaderSuite extends AnyFunSuite {
-  
-  // TODO: with LoaderAbstractSuite {
-  //   Try to run all the abstract loader suite test, but they don't seem to work
-  //   due to the sleep behavior.
-  // override def makeLoader[A](body: => A): Loader[A] = {
-  //   val p = new DefaultLoader[A]
-  //   try {
-  //     p.success(body)
-  //   } catch {
-  //     case (e: Exception) => p.failure(e)
-  //   }
-  //   p.loader
-  // }
+  // Completes the loader from a new thread, as a backend that loads in the
+  // background would.
+  override def makeLoader[A](body: => A): Loader[A] = {
+    val p = new DefaultLoader[A]
+    val t = new Thread(() => { val _ = p.complete(Try(body)) })
+    t.setDaemon(true)
+    t.start()
+    p.loader
+  }
 
   test("successful returns a loaded Loader with correct content") {
     val l = Loader.successful(13)
