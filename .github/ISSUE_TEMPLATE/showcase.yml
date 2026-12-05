@@ -1,0 +1,82 @@
+name: Submit your game
+description: Add a game built with SGL to the showcase on libsgl.com.
+title: "Showcase: "
+labels: ["showcase"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing your game! The showcase lists finished games that
+        people can play, download, or build from source. Each one gets a card
+        with an image, a short description, and a link.
+
+  - type: input
+    id: title
+    attributes:
+      label: Game title
+      placeholder: Coin Dash
+    validations:
+      required: true
+
+  - type: input
+    id: genre
+    attributes:
+      label: Genre
+      description: One or two words, shown above the title on the card.
+      placeholder: Puzzle, Arcade, Roguelike...
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: One or two sentences about what the player does, in about 40 words.
+    validations:
+      required: true
+
+  - type: input
+    id: play
+    attributes:
+      label: Where to play
+      description: A web build, a store page, or a download page.
+      placeholder: https://
+    validations:
+      required: true
+
+  - type: input
+    id: source
+    attributes:
+      label: Source code
+      description: Optional. A link to the repository, if the game is open source.
+      placeholder: https://github.com/...
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Platforms
+      description: Where the game runs today.
+      options:
+        - label: Web
+        - label: Desktop
+        - label: Native
+        - label: Android
+        - label: iOS
+
+  - type: textarea
+    id: image
+    attributes:
+      label: Image
+      description: |
+        Drag an image here. It should be wide, about 2:1, and at least
+        1024×500 pixels. A Google Play feature graphic is the right size.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Permission
+      options:
+        - label: I made this game or have the right to submit it, and the image may be shown on libsgl.com.
+          required: true
