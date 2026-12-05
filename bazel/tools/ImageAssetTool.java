@@ -23,6 +23,9 @@ public final class ImageAssetTool {
             case "resize":
                 resize(args);
                 break;
+            case "ios-icon":
+                iosIcon(args);
+                break;
             case "extrude":
                 extrude(args);
                 break;
@@ -57,6 +60,29 @@ public final class ImageAssetTool {
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             graphics.drawImage(source, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+        write(output, args[3]);
+    }
+
+    private static void iosIcon(String[] args) throws IOException {
+        if (args.length != 4) usage();
+        BufferedImage source = read(args[1]);
+        if (source.getWidth() != 1024 || source.getHeight() != 1024) {
+            throw new IllegalArgumentException("iOS app icon source must be 1024x1024");
+        }
+        if (source.getColorModel().hasAlpha()) {
+            throw new IllegalArgumentException("iOS app icon source must not contain an alpha channel");
+        }
+        int size = Integer.parseInt(args[2]);
+        if (size <= 0 || size > 1024) throw new IllegalArgumentException("Invalid iOS app icon size: " + size);
+        BufferedImage output = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = output.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            graphics.drawImage(source, 0, 0, size, size, null);
         } finally {
             graphics.dispose();
         }
@@ -141,7 +167,7 @@ public final class ImageAssetTool {
 
     private static void usage() {
         throw new IllegalArgumentException(
-            "Usage: copy <input> <output> | resize <input> <percent> <output> | " +
+            "Usage: copy <input> <output> | resize <input> <percent> <output> | ios-icon <input> <size> <output> | " +
             "extrude <input> <output> <tileWidth> <tileHeight> <columns> <tileCount> <margin> <spacing> <extrusion> <transparent> | " +
             "atlas <config>"
         );
