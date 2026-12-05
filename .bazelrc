@@ -3,3 +3,9 @@ common --@protobuf//bazel/toolchains:prefer_prebuilt_protoc
 
 build --strategy=Scalac=worker
 build --worker_sandboxing
+# The JVM of the Scala compiler worker prints a warning on stdout when its
+# hsperfdata file is locked by another process, which breaks the worker
+# protocol ("unparseable WorkResponse"). Without perf data there is no file.
+# The launcher reads --jvm_flag only before --persistent_worker, and Bazel
+# passes extra flags after it, so the flag goes through --wrapper_script_flag.
+build --worker_extra_flag=Scalac=--wrapper_script_flag=--jvm_flag=-XX:-UsePerfData
