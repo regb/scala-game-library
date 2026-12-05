@@ -20,5 +20,6 @@ scala3_doc(
         "//modules:sgl-scene2d",
         "//modules/live-config",
         "//modules/live-config-jvm",
+        "//modules/ui",
     ],
 )
