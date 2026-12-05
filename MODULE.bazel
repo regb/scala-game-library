@@ -9,10 +9,15 @@ bazel_dep(name = "rules_scala", version = "7.2.6")
 bazel_dep(name = "rules_jvm_external", version = "7.0")
 bazel_dep(name = "rules_go", version = "0.61.1")
 bazel_dep(name = "rules_java", version = "9.6.1")
+bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "protobuf", version = "33.4")
 
 bazel_dep(name = "buildifier_prebuilt", version = "8.5.1.4", dev_dependency = True)
+
+java_toolchains = use_extension("@rules_java//java:extensions.bzl", "toolchains")
+use_repo(java_toolchains, "remotejdk17_macos_aarch64")
+register_toolchains("//bazel/platforms:ios_java_runtime_toolchain")
 
 scala_config = use_extension(
     "@rules_scala//scala/extensions:config.bzl",
