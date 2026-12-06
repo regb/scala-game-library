@@ -24,22 +24,23 @@ class AndroidInputListener(context: Context): View.OnTouchListener {
          * Multi-touch on android starts with a first ACTION_DOWN event for the
          * very first pointer, then following down are ACTION_POINTER_DOWN, and
          * first up (as long as one finger is still left) is ACTION_POINTER_UP.
-         * Seems like we don't need that level of precision in the engine, so we
-         * only have the notion of Up and Down, relying on the pointer id if we
-         * need to track a multitouch gesture
+         * We only have the notion of Up and Down, with the pointer id to track
+         * a multitouch gesture. A down or up event concerns one pointer only,
+         * the one at getActionIndex(), even though it reports every pointer on
+         * the screen: sending them all would make a finger resting on the
+         * screen go down and up with each tap of another finger. Moves are
+         * reported for every pointer.
          */
 
         val action = event.getActionMasked()
-        for(p in 0 until event.getPointerCount()) {
-            if(action == MotionEvent.ACTION_DOWN) {
-                val x = event.getX(p).toInt()
-                val y = event.getY(p).toInt()
-                `Input$`.`MODULE$`.inputProcessor().touchDown(x, y, event.getPointerId(p))
-            } else if(action == MotionEvent.ACTION_POINTER_DOWN) {
-                val x = event.getX(p).toInt()
-                val y = event.getY(p).toInt()
-                `Input$`.`MODULE$`.inputProcessor().touchDown(x, y, event.getPointerId(p))
-            } else if(action == MotionEvent.ACTION_MOVE) {
+        if(action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            val p = event.getActionIndex()
+            `Input$`.`MODULE$`.inputProcessor().touchDown(event.getX(p).toInt(), event.getY(p).toInt(), event.getPointerId(p))
+        } else if(action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            val p = event.getActionIndex()
+            `Input$`.`MODULE$`.inputProcessor().touchUp(event.getX(p).toInt(), event.getY(p).toInt(), event.getPointerId(p))
+        } else if(action == MotionEvent.ACTION_MOVE) {
+            for(p in 0 until event.getPointerCount()) {
                 //ACTION_MOVE is sometimes batched, meaning that we need to consume
                 //historical data from the event, that shows intermediate position
                 //before getting to the final getX/getY positions
@@ -52,14 +53,6 @@ class AndroidInputListener(context: Context): View.OnTouchListener {
                 val x = event.getX(p).toInt()
                 val y = event.getY(p).toInt()
                 `Input$`.`MODULE$`.inputProcessor().touchMoved(x, y, event.getPointerId(p))
-            } else if(action == MotionEvent.ACTION_POINTER_UP) {
-                val x = event.getX(p).toInt()
-                val y = event.getY(p).toInt()
-                `Input$`.`MODULE$`.inputProcessor().touchUp(x, y, event.getPointerId(p))
-            } else if(action == MotionEvent.ACTION_UP) {
-                val x = event.getX(p).toInt()
-                val y = event.getY(p).toInt()
-                `Input$`.`MODULE$`.inputProcessor().touchUp(x, y, event.getPointerId(p))
             }
         }
 
