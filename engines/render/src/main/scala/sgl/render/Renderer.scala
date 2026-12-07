@@ -37,11 +37,19 @@ trait Renderer {
     */
   def releaseTexture(texture: Texture2D): Unit
 
-  /** A texture of that many pixels, to draw frames into. */
-  def createRenderTarget(width: Int, height: Int): TextureTarget
+  /** A texture of that many pixels, to draw frames into.
+    *
+    * @param smooth how it is shown at another size than its own: blended
+    *   between its pixels, or, when false, with each pixel kept sharp, for a
+    *   pixel-art game shown zoomed in.
+    * @throws IllegalArgumentException for a size that is not positive, or
+    *   larger than the GPU accepts.
+    */
+  def createRenderTarget(width: Int, height: Int, smooth: Boolean = true): TextureTarget
 
   /** Changes the size of a target. Its texture stays the same handle, and
-    * shows nothing until a frame is drawn into it again.
+    * shows nothing until a frame is drawn into it again. A size it cannot have
+    * is an error that leaves the target as it was.
     */
   def resizeRenderTarget(target: TextureTarget, width: Int, height: Int): Unit
 
@@ -78,8 +86,11 @@ trait Renderer {
   def createMaterial(texture: Texture2D, emissive: Float): Material
   def releaseMaterial(material: Material): Unit
 
-  /** Opens a frame: makes its target the one drawn into, and clears it. A
-    * frame that was still open is dropped, with what was submitted to it.
+  /** Opens a frame: makes its target the one drawn into, and clears it.
+    *
+    * Frames do not nest: opening one while another is open, or from a drawing
+    * of another frame, is an error that leaves the other frame whole. A frame
+    * shown by another is drawn first, before the other is opened.
     */
   def beginFrame(frame: Frame): Unit
 

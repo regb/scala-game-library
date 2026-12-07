@@ -267,39 +267,66 @@ final class OpenGLRenderer(
   private def stateOf(target: TextureTarget): Option[TargetState] =
     if(target.id >= 0 && target.id < targets.size) targets(target.id) else None
 
-  // A new texture to draw into, and its framebuffer, which binds nothing.
-  private def framebufferTexture(width: Int, height: Int): (GLTexture, GL.Framebuffer) = {
+  // A new texture to draw into, and its framebuffer, which binds nothing. The
+  // texture is deleted if the framebuffer cannot be made.
+  private def framebufferTexture(width: Int, height: Int, filter: TextureFilter = TextureFilter.Linear): (GLTexture, GL.Framebuffer) = {
     val texture = GL.createRenderTexture(width, height)
-    GL.unbindTexture(GL.Texture2D)
-    (texture, GL.genFramebuffer(texture))
+    try {
+      // It is made smoothed, and left bound.
+      if(filter == TextureFilter.Nearest) {
+        GL.texParameteri(GL.Texture2D, GL.TextureMinFilter, GL.Nearest)
+        GL.texParameteri(GL.Texture2D, GL.TextureMagFilter, GL.Nearest)
+      }
+      GL.unbindTexture(GL.Texture2D)
+      (texture, GL.genFramebuffer(texture))
+    } catch {
+      case NonFatal(cause) =>
+        GL.unbindTexture(GL.Texture2D)
+        GL.deleteTexture(texture)
+        throw cause
+    }
   }
 
-  override def createRenderTarget(width: Int, height: Int): TextureTarget = {
-    ensureActive()
+  /** The largest width or height of a target, for tests. */
+  private[render] def maxTargetSize: Int = maxTextureSize
+
+  private def requireTargetSize(width: Int, height: Int): Unit = {
     require(width > 0 && height > 0, s"A render target needs a positive size, not ${width}x$height")
+    require(
+      width <= maxTextureSize && height <= maxTextureSize,
+      s"A render target of ${width}x$height is larger than the GPU accepts: at most $maxTextureSize pixels a side"
+    )
+  }
+
+  override def createRenderTarget(width: Int, height: Int, smooth: Boolean): TextureTarget = {
+    ensureActive()
+    requireTargetSize(width, height)
     val id = targets.size
-    val page = PageKey(s"<render target $id>", TextureFilter.Linear, atlasPage = false, target = true)
-    val (texture, framebuffer) = framebufferTexture(width, height)
+    val page = PageKey(s"<render target $id>", if(smooth) TextureFilter.Linear else TextureFilter.Nearest, atlasPage = false, target = true)
+    // Nothing is noted before the GPU has made it.
+    val (texture, framebuffer) = framebufferTexture(width, height, page.filter)
     pages(page) = PageReady(texture)
     pageUses(page) = 1
     targets += Some(new TargetState(framebuffer, page))
     val textureId = textures.size
     // The rows of a framebuffer go up, those of an image down.
     textures += Some(ImageView(page, vOffset = 1f, vScale = -1f))
-    new TextureTarget(id, new Texture2D(textureId), width, height)
+    new TextureTarget(id, new Texture2D(textureId), width, height, smooth)
   }
 
   override def resizeRenderTarget(target: TextureTarget, width: Int, height: Int): Unit = {
     ensureActive()
-    require(width > 0 && height > 0, s"A render target needs a positive size, not ${width}x$height")
+    requireTargetSize(width, height)
     val state = stateOf(target).getOrElse(throw new IllegalArgumentException("The render target has been released"))
     if(width != target.width || height != target.height) {
+      // The new texture is made before the old one goes: a target that cannot
+      // be resized stays as it was.
+      val (texture, framebuffer) = framebufferTexture(width, height, state.page.filter)
       GL.deleteFramebuffer(state.framebuffer)
       pages.get(state.page).foreach {
-        case PageReady(texture) => GL.deleteTexture(texture)
+        case PageReady(previous) => GL.deleteTexture(previous)
         case _ => ()
       }
-      val (texture, framebuffer) = framebufferTexture(width, height)
       pages(state.page) = PageReady(texture)
       state.framebuffer = framebuffer
       target.resized(width, height)
@@ -853,10 +880,18 @@ final class OpenGLRenderer(
 
   // The frame between its beginning and its end.
   private var openFrame: Option[Frame] = None
+  // While the drawings of a frame are drawn, in endFrame.
+  private var drawingFrame = false
+
+  private def nestedFrame(): RuntimeException = misuse(
+    "A frame cannot be drawn while another is open or being drawn: draw the inner frame first, " +
+      "before beginning the one that shows it"
+  )
 
   override def beginFrame(frame: Frame): Unit = {
+    // The frame that is open, or being drawn, is left whole.
+    if(openFrame.nonEmpty || drawingFrame) throw nestedFrame()
     clearQueues()
-    openFrame = None
     if(disposed) return
 
     bindTarget(frame.target)
@@ -871,9 +906,11 @@ final class OpenGLRenderer(
   }
 
   override def endFrame(): Unit = {
+    if(drawingFrame) throw nestedFrame()
     shownFrame += 1
     val frame = openFrame
     openFrame = None
+    drawingFrame = true
     try {
       if(!disposed) frame.foreach { frame =>
         val drawing = queueMeshes.nonEmpty || queue3D.nonEmpty || queue2D.nonEmpty
@@ -883,7 +920,9 @@ final class OpenGLRenderer(
         if(queue2D.nonEmpty) draw2D(frame)
       }
     } finally {
+      drawingFrame = false
       clearQueues()
+      if(!disposed) releaseUnusedGlows()
       // Whatever draws next draws on the screen, as when no target is used.
       if(!disposed && frame.exists(_.target != RenderTarget.Screen)) bindTarget(RenderTarget.Screen)
     }
@@ -1000,10 +1039,16 @@ final class OpenGLRenderer(
         val target = glowTarget(screenSize.x.toInt, screenSize.y.toInt)
         GL.bindFramebuffer(target.scene)
         try {
+          // The world alone, to be drawn over what the target holds.
+          GL.clearColor(0f, 0f, 0f, 0f)
           GL.clear(GL.clearMask(GL.ColorBufferBit))
           paint(worldDrawings, Nil)
         } finally bindFramebufferOf(frame.target)
-        glow(target, bloom, frame.target)
+        // What the world is drawn over glows too when it is bright, as it
+        // did when it was cleared under the world: what a frame that does not
+        // clear draws over is not known, and does not.
+        val background = frame.clear.fold(Color.Transparent)(c => Color(c.red * c.alpha, c.green * c.alpha, c.blue * c.alpha, c.alpha))
+        glow(target, bloom, background, frame.target)
         paint(Nil, screenDrawings)
       case None => paint(worldDrawings, screenDrawings)
     }
@@ -1014,15 +1059,36 @@ final class OpenGLRenderer(
     private val divisor = 4
     val smallWidth: Int = scala.math.max(1, width / divisor)
     val smallHeight: Int = scala.math.max(1, height / divisor)
-    val sceneTexture: GLTexture = GL.createRenderTexture(width, height)
-    val scene: GL.Framebuffer = GL.genFramebuffer(sceneTexture)
-    val firstTexture: GLTexture = GL.createRenderTexture(smallWidth, smallHeight)
-    val first: GL.Framebuffer = GL.genFramebuffer(firstTexture)
-    val secondTexture: GLTexture = GL.createRenderTexture(smallWidth, smallHeight)
-    val second: GL.Framebuffer = GL.genFramebuffer(secondTexture)
+    // The world, and two smaller textures the glow goes back and forth
+    // between. What was made is deleted if the rest cannot be.
+    private val made = mutable.ArrayBuffer.empty[(GLTexture, GL.Framebuffer)]
+    private def make(width: Int, height: Int): (GLTexture, GL.Framebuffer) =
+      try {
+        val pair = framebufferTexture(width, height)
+        made += pair
+        pair
+      } catch {
+        case NonFatal(cause) =>
+          delete()
+          throw cause
+      }
+    private val scenePair = make(width, height)
+    private val firstPair = make(smallWidth, smallHeight)
+    private val secondPair = make(smallWidth, smallHeight)
+    val sceneTexture: GLTexture = scenePair._1
+    val scene: GL.Framebuffer = scenePair._2
+    val firstTexture: GLTexture = firstPair._1
+    val first: GL.Framebuffer = firstPair._2
+    val secondTexture: GLTexture = secondPair._1
+    val second: GL.Framebuffer = secondPair._2
+    // The frame it was last used in.
+    var usedIn: Int = 0
     def delete(): Unit = {
-      Vector(scene, first, second).foreach(GL.deleteFramebuffer)
-      Vector(sceneTexture, firstTexture, secondTexture).foreach(GL.deleteTexture)
+      made.foreach { case (texture, framebuffer) =>
+        GL.deleteFramebuffer(framebuffer)
+        GL.deleteTexture(texture)
+      }
+      made.clear()
     }
   }
   private final class GlowPrograms {
@@ -1034,14 +1100,17 @@ final class OpenGLRenderer(
         v_uv = a_position * 0.5 + 0.5;
       }
     """
-    // What is brighter than the threshold, averaged over the pixels it stands for.
+    // What is brighter than the threshold, averaged over the pixels it stands
+    // for. The world is seen over the background, premultiplied, in the second
+    // column.
     val bright: GLProgram = link(vertex, """
       in vec2 v_uv;
       uniform sampler2D u_texture0;
       uniform mat4 u_values;
       out vec4 out_color;
       vec3 excess(vec2 uv) {
-        vec3 c = texture(u_texture0, uv).rgb;
+        vec4 world = texture(u_texture0, uv);
+        vec3 c = world.rgb + u_values[1].rgb * (1.0 - world.a);
         float most = max(c.r, max(c.g, c.b));
         return c * max(0.0, most - u_values[0].z) / max(most, 0.001);
       }
@@ -1063,6 +1132,8 @@ final class OpenGLRenderer(
         out_color = vec4(c, 1.0);
       }
     """)
+    // The world with its glow, premultiplied and as covering as the world: it
+    // is blended over the target, and the glow adds to what it shows.
     val join: GLProgram = link(vertex, """
       in vec2 v_uv;
       uniform sampler2D u_texture0;
@@ -1071,7 +1142,7 @@ final class OpenGLRenderer(
       out vec4 out_color;
       void main() {
         vec4 scene = texture(u_texture0, v_uv);
-        out_color = vec4(scene.rgb + texture(u_texture1, v_uv).rgb * u_values[0].x, 1.0);
+        out_color = vec4(scene.rgb + texture(u_texture1, v_uv).rgb * u_values[0].x, scene.a);
       }
     """)
     val vertexArray: GLVertexArray = GL.genVertexArray()
@@ -1103,9 +1174,14 @@ final class OpenGLRenderer(
       GL.deleteShader(fragmentShader)
       program
     }
-    def pass(program: GLProgram, a: Float, b: Float, c: Float): Unit = {
+    def pass(program: GLProgram, a: Float, b: Float, c: Float, color: Color = Color.Transparent): Unit = {
       GL.useProgram(program)
-      GL.getUniformLocation(program, "u_values").foreach(GL.uniformMatrix4fv(_, transpose = false, Array(a, b, c, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)))
+      GL.getUniformLocation(program, "u_values").foreach(GL.uniformMatrix4fv(_, transpose = false, Array(
+        a, b, c, 0f,
+        color.red, color.green, color.blue, color.alpha,
+        0f, 0f, 0f, 0f,
+        0f, 0f, 0f, 0f
+      )))
       GL.drawArrays(GL.Triangles, 0, 3)
     }
     def delete(): Unit = {
@@ -1118,6 +1194,10 @@ final class OpenGLRenderer(
   // turn, into the screen and into textures.
   private val glowTargets = mutable.ArrayBuffer.empty[GlowTarget]
   private val MaxGlowTargets = 4
+  // Frames after which a size that did not glow is released: a window being
+  // resized glows at a new size every frame, and would otherwise keep the
+  // buffers of its last sizes.
+  private val GlowTargetFrames = 120
   private var glowPrograms: Option[GlowPrograms] = None
 
   private def glowTarget(requestedWidth: Int, requestedHeight: Int): GlowTarget = {
@@ -1129,17 +1209,27 @@ final class OpenGLRenderer(
         new GlowTarget(width, height)
       case found => glowTargets.remove(found)
     }
+    target.usedIn = shownFrame
     glowTargets.prepend(target)
     target
   }
+
+  // At the end of each frame.
+  private def releaseUnusedGlows(): Unit =
+    while(glowTargets.nonEmpty && shownFrame - glowTargets.last.usedIn > GlowTargetFrames)
+      glowTargets.remove(glowTargets.size - 1).delete()
+
+  /** How many sizes of glow buffers are kept, for tests. */
+  private[render] def glowBufferSets: Int = glowTargets.size
 
   private def bindFramebufferOf(target: RenderTarget): Unit = target match {
     case RenderTarget.Screen => GL.unbindFramebuffer()
     case texture: TextureTarget => stateOf(texture).foreach(state => GL.bindFramebuffer(state.framebuffer))
   }
 
-  // From the texture of the world to the target, with what glows added.
-  private def glow(target: GlowTarget, bloom: Bloom, into: RenderTarget): Unit = {
+  // From the texture of the world to the target, with what glows added. The
+  // background, premultiplied, is what the world is seen over.
+  private def glow(target: GlowTarget, bloom: Bloom, background: Color, into: RenderTarget): Unit = {
     val programs = glowPrograms.getOrElse {
       val created = new GlowPrograms
       glowPrograms = Some(created)
@@ -1155,7 +1245,7 @@ final class OpenGLRenderer(
     GL.viewport(0, 0, target.smallWidth, target.smallHeight)
     GL.bindFramebuffer(target.first)
     from(target.sceneTexture)
-    programs.pass(programs.bright, 1f / target.width, 1f / target.height, bloom.threshold)
+    programs.pass(programs.bright, 1f / target.width, 1f / target.height, bloom.threshold, background)
     var i = 0
     while(i < 2) {
       GL.bindFramebuffer(target.second)
@@ -1171,7 +1261,11 @@ final class OpenGLRenderer(
     GL.activeTexture(GL.textureUnit(1))
     GL.bindTexture(GL.Texture2D, target.firstTexture)
     from(target.sceneTexture)
-    programs.pass(programs.join, bloom.intensity, 0f, 0f)
+    // Over what the frame cleared to, or what was there.
+    GL.enable(GL.Blend)
+    GL.blendFunc(GL.One, GL.OneMinusSrcAlpha)
+    try programs.pass(programs.join, bloom.intensity, 0f, 0f)
+    finally GL.disable(GL.Blend)
     GL.unbindTexture(GL.Texture2D)
     GL.activeTexture(GL.textureUnit(1))
     GL.unbindTexture(GL.Texture2D)
@@ -1341,6 +1435,7 @@ final class OpenGLRenderer(
   override def dispose(): Unit = {
     if(disposed) return
     disposed = true
+    openFrame = None
     stopReloading()
 
     GL.useNoProgram()

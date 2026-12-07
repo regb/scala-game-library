@@ -16,8 +16,14 @@ object RenderTarget {
   * What a frame draws into it can be shown by later drawings, through
   * [[texture]], for as long as the target is not released: an editor panel
   * shows a game this way. A frame must not show the texture of the target it
-  * is drawn into. Its pixels are premultiplied by their alpha, and its
-  * coordinates are those of any image: (0, 0) is its top left.
+  * is drawn into. Its coordinates are those of any image: (0, 0) is its top
+  * left.
+  *
+  * Clear a target with an opaque color to show it correctly. Its pixels are
+  * premultiplied by their alpha, and drawings showing its texture take them
+  * as not premultiplied: where a target is opaque the two are the same, but
+  * where it is translucent or transparent, translucent drawings show darker
+  * and additive ones do not show at all.
   *
   * It has no depth buffer: meshes drawn into it are drawn in the order they
   * are submitted, without hiding one another.
@@ -27,7 +33,9 @@ final class TextureTarget private[sgl] (
     /** Shows what was drawn into the target. It goes with the target. */
     val texture: Texture2D,
     private var currentWidth: Int,
-    private var currentHeight: Int
+    private var currentHeight: Int,
+    /** Shown blended between its pixels, or with each pixel kept sharp. */
+    val smooth: Boolean = true
 ) extends RenderTarget {
   /** Size in pixels. */
   def width: Int = currentWidth
