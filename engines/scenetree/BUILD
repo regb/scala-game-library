@@ -1,0 +1,89 @@
+load("@rules_scala//scala:scala.bzl", "scala_test")
+load("//bazel:cross.bzl", "scala_library")
+load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
+load("//bazel:scalajs.bzl", "scalajs_link")
+load("//bazel:scalanative.bzl", "scala_native_binary")
+
+# A Godot-like engine: a tree of nodes, scenes as data, signals. Depends on
+# core only, and is cross-built for the JVM, Scala.js and Scala Native.
+scala_library(
+    name = "sgl-scenetree",
+    srcs = glob(["src/main/scala/**/*.scala"]),
+    # The NodeType.derived macro runs in the compiler of the targets that use
+    # it, which needs the code of the library, not an interface jar.
+    build_ijar = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core:sgl-core",
+    ],
+)
+
+# Node classes that go through the NodeType.derived macro. They are a library
+# of their own, cross-built like the engine, so that building it with
+# --platforms=//bazel/platforms:scala_js or :scala_native_x86 proves the code
+# the macro generates on those platforms.
+scala_library(
+    name = "sgl-scenetree-testnodes",
+    testonly = True,
+    srcs = glob(["src/test/scala/sgl/engine/scenetree/testnodes/*.scala"]),
+    deps = [
+        ":sgl-scenetree",
+        "//core:sgl-core",
+    ],
+)
+
+scala_test(
+    name = "sgl-scenetree-tests",
+    srcs = glob(
+        ["src/test/scala/**/*.scala"],
+        exclude = [
+            "src/test/scala/sgl/engine/scenetree/smoke/*.scala",
+            "src/test/scala/sgl/engine/scenetree/testnodes/*.scala",
+        ],
+    ),
+    scalacopts = SGL_SCALACOPTS,
+    deps = [
+        ":sgl-scenetree",
+        ":sgl-scenetree-testnodes",
+        "//core:sgl-core",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
+)
+
+# A program that runs the engine end to end, linked for Scala.js and Scala
+# Native where the unit tests do not run:
+#   bazel build //engines/scenetree:sgl-scenetree-smoke-js && node bazel-bin/engines/scenetree/scenetree-smoke.mjs
+#   bazel run //engines/scenetree:sgl-scenetree-smoke-native
+scala_library(
+    name = "sgl-scenetree-smoke",
+    testonly = True,
+    srcs = glob(["src/test/scala/sgl/engine/scenetree/smoke/*.scala"]),
+    deps = [
+        ":sgl-scenetree",
+        ":sgl-scenetree-testnodes",
+        "//core:sgl-core",
+    ],
+)
+
+scalajs_link(
+    name = "sgl-scenetree-smoke-js",
+    testonly = True,
+    linker = "//bazel/scalajs:linker",
+    main_class = "sgl.engine.scenetree.smoke.CrossSmoke",
+    main_method = "run",
+    output_name = "scenetree-smoke.mjs",
+    # The Scala 3 library for Scala.js (enums, Mirror). The cross macro does
+    # not add it; HTML5 apps get it through scalajs-dom.
+    scala_libs = [
+        ":sgl-scenetree-smoke",
+        "@maven//:org_scala_lang_scala3_library_sjs1_3",
+    ],
+)
+
+scala_native_binary(
+    name = "sgl-scenetree-smoke-native",
+    testonly = True,
+    linkopts = [],
+    main_class = "sgl.engine.scenetree.smoke.CrossSmoke",
+    deps = [":sgl-scenetree-smoke"],
+)
