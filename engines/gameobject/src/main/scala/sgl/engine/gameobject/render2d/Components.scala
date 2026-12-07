@@ -4,14 +4,6 @@ import sgl.engine.gameobject.spatial2d.{GameObject2D, Spatial2D}
 import sgl.engine.gameobject.{Color, ComponentOf, TypedObject}
 import sgl.geometry.Vec2
 
-/** A texture, for sprites, tiles and materials alike. It is a handle: what it
-  * draws depends on the renderer having loaded it, and nothing is drawn with a
-  * texture that was released.
-  */
-final class Texture2D private[gameobject] (private[gameobject] val id: Int) {
-  override def toString: String = "Texture2D(<opaque>)"
-}
-
 final class Camera2D(
     obj: TypedObject[Any],
     var viewportSize: Vec2,

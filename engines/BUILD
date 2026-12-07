@@ -15,8 +15,11 @@ scala_library(
     name = "sgl-gameobject",
     srcs = glob(["gameobject/src/main/scala/**/*.scala"]),
     visibility = ["//visibility:public"],
+    # Its drawing types are those of the shared renderer, under its names.
+    exports = ["//engines/render:sgl-render"],
     deps = [
         "//core:sgl-core",
+        "//engines/render:sgl-render",
     ],
 )
 

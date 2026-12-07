@@ -7,19 +7,6 @@ import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D}
 import sgl.geometry.Mat4
 import sgl.util.Loader
 
-/** A mesh uploaded to the renderer. */
-final class Mesh private[gameobject] (private[gameobject] val id: Int) {
-  override def toString: String = s"Mesh($id)"
-}
-
-/** How a mesh is shaded: a texture and how much it glows by itself. */
-final class Material private[gameobject] (private[gameobject] val id: Int) {
-  override def toString: String = s"Material($id)"
-}
-
-/** Interleaved position/normal/UV vertices with unsigned-short triangle indices. */
-final case class MeshData(vertices: Array[Float], indices: Array[Short])
-
 /** A perspective camera placed by its object's transform, like anything else
   * in the scene: move, rotate or parent the object to move the camera.
   *
