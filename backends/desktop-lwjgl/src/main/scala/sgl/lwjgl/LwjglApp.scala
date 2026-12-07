@@ -1,6 +1,6 @@
 package sgl.lwjgl
 
-import sgl.{Application, DesktopSystemProvider, Input}
+import sgl.{Application, DesktopSystemProvider, Input, Java2DFontProvider}
 import sgl.util.{LoggingProvider, SingleThreadSchedulerProvider}
 
 import scala.collection.mutable
@@ -10,7 +10,7 @@ import org.lwjgl.glfw.GLFW._
 import org.lwjgl.opengl.GL
 import org.lwjgl.system.{MemoryStack, MemoryUtil, Platform}
 
-trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher with LwjglOpenGLProvider with LwjglAudioProvider with SingleThreadSchedulerProvider with LwjglFrameCapture {
+trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher with LwjglOpenGLProvider with Java2DFontProvider with LwjglAudioProvider with SingleThreadSchedulerProvider with LwjglFrameCapture {
   this: Application with LoggingProvider with DesktopSystemProvider =>
 
   val TargetFps: Option[Int] = Some(60)

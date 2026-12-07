@@ -71,7 +71,20 @@ canvas.drawTextBox(
 )
 ```
 
-Load custom fonts from `sgl_font_assets` with `Graphics.Font.load(Assets.font.title)`.
+Load custom fonts from `sgl_font_assets` with `Graphics.Font.load(Assets.font.title)`. It reads
+TrueType and OpenType files (`.ttf`, `.otf`) on every backend. Font collections (`.ttc`) and
+compressed web fonts (`.woff`, `.woff2`) are not read, and a file that is not a font fails the
+loader.
+
+The measures of a loaded font are read from its file by SGL, so text is as wide and wraps the same
+on every backend, with or without OpenGL. Only its glyphs are drawn by the font renderer of the
+platform (Java2D, the browser, FreeType on Scala Native), so their pixels can differ slightly at
+the edges. Text is laid out by how far each character moves the pen, without kerning or shaping. A
+loaded font has the one style of its file: load another file for bold.
+
+A font made from a family name, such as `Graphics.Font.Serif`, is one of the system. There is no
+file to read, so the AWT and HTML5 Canvas leave its measures to the platform, and they differ
+between systems.
 
 ## OpenGL
 
@@ -123,8 +136,10 @@ sgl_desktop_lwjgl_app(
 ```
 
 Default text uses a bundled Noto Sans glyph atlas (regular and bold) with shared metrics. AWT and
-OpenGL Canvas therefore produce the same advances, baselines, wrapping, and text-box sizes. The
-OpenGL renderer does not render other fonts yet and falls back to Noto Sans for them.
+OpenGL Canvas therefore produce the same advances, baselines, wrapping, and text-box sizes.
+
+A loaded font is drawn by the OpenGL Canvas at the size it is shown, under any scale of the canvas,
+so it stays sharp.
 
 The Scala Native Canvas backend uses this renderer. Hello Canvas has OpenGL-backed targets for the
 JVM and WebGL:

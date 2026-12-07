@@ -11,7 +11,7 @@ import javax.imageio.ImageIO
 import scala.collection.mutable
 
 trait AWTCanvasProvider extends CanvasProvider {
-  this: AWTWindowProvider with DesktopSystemProvider with LoggingProvider =>
+  this: AWTWindowProvider with DesktopSystemProvider with FontProvider with LoggingProvider =>
 
   lazy val AWTGraphicsEnvironment = GraphicsEnvironment.getLocalGraphicsEnvironment
   lazy val AWTGraphicsConfig = AWTGraphicsEnvironment.getDefaultScreenDevice.getDefaultConfiguration
@@ -66,7 +66,10 @@ trait AWTCanvasProvider extends CanvasProvider {
     }
     type Bitmap = AWTBitmap
 
-    case class AWTFont(f: java.awt.Font, portable: Boolean = false) extends AbstractFont {
+    /** `portable` is the font built into SGL. `face` is that of a font loaded
+      * from a file, which gives its measures: Java2D only draws it.
+      */
+    case class AWTFont(f: java.awt.Font, portable: Boolean = false, face: Option[FontFace] = None) extends AbstractFont {
       override def withSize(s: Int): Font = copy(f = f.deriveFont(f.getStyle, s.toFloat))
       override def withStyle(s: Font.Style): Font = copy(f = f.deriveFont(AWTFontCompanion.toAWTStyle(s)))
 
@@ -80,16 +83,13 @@ trait AWTCanvasProvider extends CanvasProvider {
     object AWTFontCompanion extends FontCompanion {
       import java.awt.Font._
 
-      override def load(asset: sgl.assets.FontAsset): Loader[Font] = {
-        FutureLoader {
-          val res = getClass.getClassLoader.getResourceAsStream(asset.resourceName)
-          if(res == null) {
-            throw new ResourceNotFoundException(PartsResourcePath(asset.resourceName.split('/').toVector))
+      override def load(asset: sgl.assets.FontAsset): Loader[Font] =
+        loadFontFace(asset).map { face =>
+          face.rasterizer match {
+            case java2d: Java2DGlyphRasterizer => AWTFont(java2d.font.deriveFont(14f), face = Some(face))
+            case _ => throw new IllegalStateException("The AWT Canvas draws fonts with Java2D: mix in Java2DFontProvider")
           }
-          val f = createFont(TRUETYPE_FONT, res)
-          AWTFont(f)
         }
-      }
 
       override def create(family: String, style: Style, size: Int): Font =
         AWTFont(new java.awt.Font(family, toAWTStyle(style), size))
@@ -154,6 +154,19 @@ trait AWTCanvasProvider extends CanvasProvider {
         image.setRGB(0, 0, face.atlasWidth, face.atlasHeight, pixels, 0, face.atlasWidth)
         image
       })
+    }
+
+    /** A text in a font loaded from a file, from the left. Java2D draws it as
+      * wide as the font file says: without fitting glyphs to pixels, and it
+      * applies no kerning unless asked to.
+      */
+    private def drawFaceString(graphics: Graphics2D, face: FontFace, value: String, x: Float, baselineY: Float, paint: Paint): Unit = {
+      val fractional = graphics.getRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS)
+      graphics.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
+      graphics.setColor(paint.color)
+      graphics.setFont(paint.font.f)
+      graphics.drawString(face.drawnText(value), x, baselineY)
+      graphics.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, fractional)
     }
 
     private def drawPortableString(graphics: Graphics2D, value: String, x: Float, baselineY: Float, paint: Paint): Unit = {
@@ -294,7 +307,16 @@ trait AWTCanvasProvider extends CanvasProvider {
 
       override def drawString(str: String, x: Float, y: Float, paint: Paint): Unit = {
         if(paint.font.portable) drawPortableString(graphics, str, x, y, paint)
-        else {
+        else if(paint.font.face.nonEmpty) {
+          val face = paint.font.face.get
+          val width = face.width(str, paint.font.size.toFloat)
+          val realX = paint.alignment match {
+            case Alignments.Left => x
+            case Alignments.Center => x - width / 2f
+            case Alignments.Right => x - width
+          }
+          drawFaceString(graphics, face, str, realX, y, paint)
+        } else {
           graphics.setColor(paint.color)
           graphics.setFont(paint.font.f)
           val metrics = graphics.getFontMetrics
@@ -326,8 +348,13 @@ trait AWTCanvasProvider extends CanvasProvider {
 
       private val portableFace = PortableFont.face(paint.font.isBold)
       private val portableScale = PortableFont.scale(paint.font.size)
+      // The measures of a loaded font are those of its file, at its size.
+      private val face = paint.font.face
+      private val faceSize = paint.font.size.toFloat
       private def measuredWidth(value: String): Float =
-        if(paint.font.portable) portableMeasure(value, paint.font) else textMetrics.stringWidth(value).toFloat
+        if(paint.font.portable) portableMeasure(value, paint.font)
+        else if(face.nonEmpty) face.get.width(value, faceSize)
+        else textMetrics.stringWidth(value).toFloat
       private val wrapped = TextWrapping.wrap(text, layoutWidth.toFloat, measuredWidth)
 
       override val lines: Vector[String] = wrapped.lines
@@ -335,11 +362,17 @@ trait AWTCanvasProvider extends CanvasProvider {
       override val overflowed: Boolean = wrapped.overflowed
       override val lineCount: Int = lines.size
       override val lineHeight: Int =
-        if(paint.font.portable) scala.math.ceil(portableFace.lineHeight * portableScale).toInt else textMetrics.getHeight
+        if(paint.font.portable) scala.math.ceil(portableFace.lineHeight * portableScale).toInt
+        else if(face.nonEmpty) scala.math.ceil(face.get.lineHeight(faceSize)).toInt
+        else textMetrics.getHeight
       override val ascent: Int =
-        if(paint.font.portable) scala.math.ceil(portableFace.ascent * portableScale).toInt else textMetrics.getAscent
+        if(paint.font.portable) scala.math.ceil(portableFace.ascent * portableScale).toInt
+        else if(face.nonEmpty) scala.math.ceil(face.get.ascent(faceSize)).toInt
+        else textMetrics.getAscent
       override val descent: Int =
-        if(paint.font.portable) scala.math.ceil(portableFace.descent * portableScale).toInt else textMetrics.getDescent
+        if(paint.font.portable) scala.math.ceil(portableFace.descent * portableScale).toInt
+        else if(face.nonEmpty) scala.math.ceil(face.get.descent(faceSize)).toInt
+        else textMetrics.getDescent
       override val width: Int = scala.math.ceil(lines.foldLeft(0f)((maximum, line) => scala.math.max(maximum, measuredWidth(line)))).toInt
       override val height: Int = ascent + descent + (lineCount - 1) * lineHeight
 
@@ -354,6 +387,8 @@ trait AWTCanvasProvider extends CanvasProvider {
           }
           if(paint.font.portable)
             drawPortableString(g, line, lineX, baseline, paint.copy(alignment = Alignments.Left))
+          else if(face.nonEmpty)
+            drawFaceString(g, face.get, line, lineX, baseline.toFloat, paint)
           else
             g.drawString(line, lineX, baseline)
           baseline += lineHeight

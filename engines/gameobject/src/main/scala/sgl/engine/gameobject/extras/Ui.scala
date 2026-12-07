@@ -3,6 +3,7 @@ package sgl.engine.gameobject.extras
 import scala.collection.mutable
 
 import sgl.engine.gameobject.Color
+import sgl.FontFace
 import sgl.engine.gameobject.render2d.{Painter2D, Render2D, Text2D}
 import sgl.geometry.Vec2
 import sgl.util.MathUtils.clamp
@@ -26,7 +27,7 @@ final case class UiBox(x: Float, y: Float, width: Float, height: Float) {
   }
 }
 
-/** Sizes are in pixels. */
+/** Sizes are in pixels. Text is written with `font`, and with `boldFont` where it is bold. */
 final case class UiTheme(
     panel: Color = Color(0.11f, 0.13f, 0.21f, 0.96f),
     border: Color = Color(0.17f, 0.20f, 0.33f),
@@ -36,6 +37,8 @@ final case class UiTheme(
     text: Color = Color(0.91f, 0.89f, 0.83f),
     dim: Color = Color(0.56f, 0.59f, 0.68f),
     textSize: Float = 16f,
+    font: FontFace = FontFace.default(),
+    boldFont: FontFace = FontFace.default(bold = true),
     borderWidth: Float = 2f,
     scrollbarWidth: Float = 4f
 )
@@ -136,20 +139,23 @@ class Ui(val input: UiInput, val theme: UiTheme = UiTheme()) {
 
   /** One line of text, from its top left. */
   def text(value: String, x: Float, y: Float, size: Float = theme.textSize, color: Color = theme.text, bold: Boolean = false): Unit =
-    paint(_.text(value, Vec2(x.round.toFloat, y.round.toFloat), size, color, bold))
+    paint(_.text(value, Vec2(x.round.toFloat, y.round.toFloat), size, color, font(bold)))
+
+  // What text is written with: the fonts of the theme.
+  private def font(bold: Boolean): FontFace = if(bold) theme.boldFont else theme.font
 
   def centered(value: String, box: UiBox, size: Float = theme.textSize, color: Color = theme.text, bold: Boolean = false): Unit =
     text(
       value,
-      box.x + (box.width - Text2D.width(value, size, bold)) / 2f,
-      box.y + (box.height - Text2D.lineHeight(size, bold)) / 2f,
+      box.x + (box.width - Text2D.width(value, size, font(bold))) / 2f,
+      box.y + (box.height - Text2D.lineHeight(size, font(bold))) / 2f,
       size, color, bold
     )
 
   /** Text over several lines. Returns the height it takes. */
   def paragraph(value: String, x: Float, y: Float, width: Float, size: Float = theme.textSize, color: Color = theme.text, bold: Boolean = false): Float = {
-    val lines = Text2D.wrap(value, width, size, bold)
-    val height = Text2D.lineHeight(size, bold)
+    val lines = Text2D.wrap(value, width, size, font(bold))
+    val height = Text2D.lineHeight(size, font(bold))
     lines.zipWithIndex.foreach { case (line, i) => text(line, x, y + i * height, size, color, bold) }
     lines.size * height
   }

@@ -31,6 +31,10 @@ scala_library(
 scala_test(
     name = "sgl-core-tests",
     srcs = glob(["src/test/scala/**/*.scala"]),
+    data = [
+        "//third_party/fonts/noto-sans:NotoSans-Bold.ttf",
+        "//third_party/fonts/noto-sans:NotoSans-Regular.ttf",
+    ],
     scalacopts = SGL_SCALACOPTS,
     visibility = ["//visibility:public"],
     deps = [

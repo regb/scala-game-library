@@ -1,7 +1,7 @@
 package sgl.benchmarks.gameobject
 package core
 
-import _root_.sgl.{OpenGLCanvasProvider, OpenGLProvider, SystemProvider, WindowProvider}
+import _root_.sgl.{FontProvider, OpenGLCanvasProvider, OpenGLProvider, SystemProvider, WindowProvider}
 import _root_.sgl.engine.gameobject._
 import _root_.sgl.engine.gameobject.render2d._
 import _root_.sgl.engine.gameobject.render3d._
@@ -227,7 +227,7 @@ object CanvasScenarios {
 }
 
 trait CanvasBenchmarkApp extends OpenGLCanvasProvider with AssetsProvider with Measured {
-  this: OpenGLProvider & WindowProvider & SystemProvider =>
+  this: OpenGLProvider & FontProvider & WindowProvider & SystemProvider =>
 
   def scenario: CanvasScenario
   def count: Int

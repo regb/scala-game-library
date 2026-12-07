@@ -1405,6 +1405,7 @@ class GameObjectSuite extends AnyFunSuite {
     override def createMesh(data: MeshData)(using Scope): Mesh = new Mesh(0)
     override def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D = new Texture2D(0)
     override def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D = new Texture2D(0)
+    override def loadFont(asset: sgl.assets.FontAsset)(using Scope): sgl.util.Loader[sgl.FontFace] = sgl.util.Loader.successful(sgl.FontFace.default())
     override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material = new Material(0)
     override def releaseMesh(mesh: Mesh): Unit = ()
     override def releaseTexture(texture: Texture2D): Unit = ()

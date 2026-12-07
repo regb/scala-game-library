@@ -8,7 +8,7 @@ import java.awt.image.BufferedImage
 import java.awt.{Graphics2D, RenderingHints, Rectangle}
 import java.awt
 
-trait AWTApp extends AWTCanvasProvider with AWTInputProvider with JavaSoundAudioProvider
+trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProvider with JavaSoundAudioProvider
                 with AWTWindowProvider with ThreadPoolSchedulerProvider with FrameCaptureProvider {
 
   this: Application with LoggingProvider with DesktopSystemProvider =>

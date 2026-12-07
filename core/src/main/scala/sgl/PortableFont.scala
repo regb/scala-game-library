@@ -28,6 +28,9 @@ private[sgl] object PortableFont {
     def glyph(codePoint: Int): Glyph =
       glyphs.getOrElse(codePoint, glyphs.getOrElse(0xfffd, glyphs('?'.toInt)))
 
+    /** The glyph of a code point, if the font has it. */
+    def find(codePoint: Int): Option[Glyph] = glyphs.get(codePoint)
+
     lazy val alpha: Array[Byte] = decodeAlpha(encodedAlphaRle, atlasWidth * atlasHeight)
 
     lazy val rgba: Array[Byte] = {
@@ -47,6 +50,37 @@ private[sgl] object PortableFont {
   }
 
   def face(bold: Boolean): Face = if(bold) PortableFontData.Bold else PortableFontData.Regular
+
+  /** The built-in font as any other: its measures at size 1, and a rasterizer
+    * that only has its glyphs at the size they were made at.
+    */
+  def fontFace(bold: Boolean): FontFace = {
+    val source = face(bold)
+    val metrics = new FontMetrics {
+      override val ascent: Float = source.ascent / SourcePixelSize
+      override val descent: Float = source.descent / SourcePixelSize
+      override val lineHeight: Float = source.lineHeight / SourcePixelSize
+      override def advance(codePoint: Int): Float = source.find(codePoint) match {
+        case Some(glyph) => glyph.advance / SourcePixelSize
+        case None => -1f
+      }
+    }
+    val rasterizer = new GlyphRasterizer {
+      override val fixedPixelSize: Option[Int] = Some(SourcePixelSize.toInt)
+      override def rasterize(codePoint: Int, pixelSize: Int): GlyphBitmap = source.find(codePoint) match {
+        case Some(glyph) if glyph.width > 0 && glyph.height > 0 =>
+          val alpha = new Array[Byte](glyph.width * glyph.height)
+          var row = 0
+          while(row < glyph.height) {
+            java.lang.System.arraycopy(source.alpha, (glyph.y + row) * source.atlasWidth + glyph.x, alpha, row * glyph.width, glyph.width)
+            row += 1
+          }
+          new GlyphBitmap(glyph.width, glyph.height, alpha, glyph.bearingX, glyph.bearingY)
+        case _ => GlyphBitmap.Empty
+      }
+    }
+    new FontFace(metrics, rasterizer, shared = true)
+  }
 
   def scale(size: Int): Float = size.toFloat / SourcePixelSize
 

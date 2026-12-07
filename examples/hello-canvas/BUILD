@@ -1,4 +1,4 @@
-load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_drawable_assets")
+load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_drawable_assets", "sgl_font_assets")
 load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_awt_app", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_app", "sgl_html5_opengl_app")
 
 sgl_drawable_assets(
@@ -18,12 +18,27 @@ sgl_audio_assets(
     strip_prefix = "examples/hello-canvas/assets/audio",
 )
 
+# The font of the title, taken from the repository as a game would take its own file.
+genrule(
+    name = "title",
+    srcs = ["//third_party/fonts/audiowide:Audiowide-Regular.ttf"],
+    outs = ["assets/fonts/title.ttf"],
+    cmd = "cp $< $@",
+)
+
+sgl_font_assets(
+    name = "fonts",
+    srcs = [":title"],
+    strip_prefix = "examples/hello-canvas/assets/fonts",
+)
+
 sgl_core_library(
     name = "core",
     srcs = ["App.scala"],
     assets = [
         ":drawables",
         ":audio",
+        ":fonts",
     ],
     include_default_modules = False,
     package = "sgl.examples.hello.canvas.core",
@@ -50,6 +65,7 @@ sgl_desktop_lwjgl_app(
     data = [
         ":audio",
         ":drawables",
+        ":fonts",
     ],
     extra_mixins = [
         "sgl.examples.hello.canvas.core.GeneratedAssetsProvider",
@@ -67,6 +83,7 @@ sgl_html5_app(
     assets = [
         ":drawables",
         ":audio",
+        ":fonts",
     ],
     assets_strip_prefix = "examples/hello-canvas/assets",
     canvas_height = 800,
@@ -85,6 +102,7 @@ sgl_html5_opengl_app(
     assets = [
         ":drawables",
         ":audio",
+        ":fonts",
     ],
     assets_strip_prefix = "examples/hello-canvas/assets",
     canvas_height = 800,
@@ -108,6 +126,7 @@ sgl_desktop_native_app(
     assets = [
         ":drawables",
         ":audio",
+        ":fonts",
     ],
     assets_strip_prefix = "examples/hello-canvas/assets",
     core_abstract_class = "sgl.examples.hello.canvas.core.AbstractApp",

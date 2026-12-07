@@ -65,6 +65,7 @@ private[native] object GLES3 {
   def glDeleteTextures(n: CInt, textures: Ptr[UInt]): Unit = extern
   def glTexParameteri(target: UInt, pname: UInt, param: CInt): Unit = extern
   def glTexImage2D(target: UInt, level: CInt, internalFormat: CInt, width: CInt, height: CInt, border: CInt, format: UInt, dataType: UInt, pixels: Ptr[Byte]): Unit = extern
+  def glTexSubImage2D(target: UInt, level: CInt, x: CInt, y: CInt, width: CInt, height: CInt, format: UInt, dataType: UInt, pixels: Ptr[Byte]): Unit = extern
   def glGenerateMipmap(target: UInt): Unit = extern
   def glGenFramebuffers(n: CInt, framebuffers: Ptr[UInt]): Unit = extern
   def glDeleteFramebuffers(n: CInt, framebuffers: Ptr[UInt]): Unit = extern
@@ -331,6 +332,18 @@ trait NativeOpenGLProvider extends OpenGLProvider {
       GLES3.glTexImage2D(Texture2D.toUInt, 0, 0x1908, width, height, 0, 0x1908.toUInt, 0x1401.toUInt, nativePixels)
       stdlib.free(nativePixels)
       new TextureImage(texture, width, height)
+    }
+
+    override def texSubImage2D(target: TextureTarget, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]): Unit = {
+      require(rgba.length == width * height * 4, "Texture data must contain tightly packed RGBA8 pixels")
+      val nativePixels = stdlib.malloc(rgba.length.toUInt).asInstanceOf[Ptr[Byte]]
+      var index = 0
+      while(index < rgba.length) {
+        nativePixels(index) = rgba(index)
+        index += 1
+      }
+      GLES3.glTexSubImage2D(target.toUInt, 0, x, y, width, height, 0x1908.toUInt, 0x1401.toUInt, nativePixels)
+      stdlib.free(nativePixels)
     }
 
     override def createRenderTexture(width: Int, height: Int): Texture = {

@@ -17,6 +17,7 @@ abstract class FakePainter2D extends Painter2D {
   override def image(t: Texture2D, a: Vec2, b: Vec2, c: Vec2, d: Vec2, u0: Float, v0: Float, u1: Float, v1: Float, color: Color): Unit = unexpected
   override def clip(position: Vec2, size: Vec2)(body: => Unit): Unit = unexpected
   override def text(value: String, position: Vec2, size: Float, color: Color, bold: Boolean): Unit = unexpected
+  override def text(value: String, position: Vec2, size: Float, color: Color, font: sgl.FontFace): Unit = unexpected
   override def sprite(
       t: Texture2D, x: Float, y: Float, width: Float, height: Float, rotation: Float, color: Color,
       u0: Float, v0: Float, u1: Float, v1: Float

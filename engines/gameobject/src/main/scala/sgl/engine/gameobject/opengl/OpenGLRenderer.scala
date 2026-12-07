@@ -4,9 +4,9 @@ import scala.collection.mutable
 import scala.util.{Failure, Success}
 import scala.util.control.NonFatal
 
-import sgl.{ClipRect, OpenGLProvider, PortableFont, SystemProvider, VertexBatch, WindowProvider}
+import sgl.{ClipRect, FontFace, FontProvider, GlyphCache, OpenGLProvider, SystemProvider, VertexBatch, WindowProvider}
 import sgl.engine.gameobject.{ClearColor, Color, CompositionError, Scope, World}
-import sgl.assets.{AssetChange, AssetChangeListener, AssetReloads, DrawableAsset, RawImageAsset, TextureFilter}
+import sgl.assets.{AssetChange, AssetChangeListener, AssetReloads, DrawableAsset, FontAsset, RawImageAsset, TextureFilter}
 import sgl.engine.gameobject.render2d.{Baked2D, Bloom, Camera2D, Effect2D, Painter2D, Render2D, Texture2D}
 import sgl.engine.gameobject.render3d._
 import sgl.geometry.{Mat4, Vec2, Vec3}
@@ -16,7 +16,7 @@ import sgl.util.{DefaultLoader, Loader}
   *   the textures that show them. Disabled by default.
   */
 final class OpenGLRenderer(
-    private val app: OpenGLProvider with SystemProvider with WindowProvider,
+    private val app: OpenGLProvider with FontProvider with SystemProvider with WindowProvider,
     reloads: AssetReloads = AssetReloads.Disabled
 ) extends Renderer {
   private val GL = app.OpenGL
@@ -277,19 +277,35 @@ final class OpenGLRenderer(
     queue3D.clear()
   }
 
-  // Glyphs of the built-in font, uploaded by the first text drawn with them.
-  private val fontTextures = mutable.HashMap.empty[Boolean, GLTexture]
+  // Glyphs are packed into textures by the first text drawn with them.
+  private val glyphCache = new GlyphCache[GLTexture](
+    size => {
+      GL.activeTexture(GL.Texture0)
+      val page = GL.createTextureImage2D(size, size, new Array[Byte](size * size * 4)).texture
+      GL.texParameteri(GL.Texture2D, GL.TextureMinFilter, GL.Linear)
+      GL.texParameteri(GL.Texture2D, GL.TextureMagFilter, GL.Linear)
+      GL.unbindTexture(GL.Texture2D)
+      page
+    },
+    (page, x, y, width, height, rgba) => {
+      GL.activeTexture(GL.Texture0)
+      GL.bindTexture(GL.Texture2D, page)
+      GL.texSubImage2D(GL.Texture2D, x, y, width, height, rgba)
+      GL.unbindTexture(GL.Texture2D)
+    },
+    page => GL.deleteTexture(page),
+    GL.maxTextureSize
+  )
 
-  private def fontTexture(bold: Boolean): GLTexture = fontTextures.getOrElseUpdate(bold, {
-    val face = PortableFont.face(bold)
-    GL.activeTexture(GL.Texture0)
-    val texture = GL.createTextureImage2D(face.atlasWidth, face.atlasHeight, face.rgba).texture
-    GL.bindTexture(GL.Texture2D, texture)
-    GL.texParameteri(GL.Texture2D, GL.TextureMinFilter, GL.Linear)
-    GL.texParameteri(GL.Texture2D, GL.TextureMagFilter, GL.Linear)
-    GL.unbindTexture(GL.Texture2D)
-    texture
-  })
+  override def loadFont(asset: FontAsset)(using scope: Scope): Loader[FontFace] = {
+    ensureActive()
+    if(!scope.isActive) throw new CompositionError(s"Cannot create an asset in inactive scope ${scope.name}")
+    app.loadFontFace(asset).map { font =>
+      // The scope may be gone by the time the file is read.
+      if(scope.isActive) scope.onDestroy(() => font.close()) else font.close()
+      font
+    }
+  }
 
   /** A drawing on the GPU: its vertices, and the runs of them that share textures. */
   private final class Compiled(
@@ -549,25 +565,31 @@ final class OpenGLRenderer(
       ClipRect.set(GL, clip, app.Window.width, app.Window.height)
     }
 
-    override def text(value: String, position: Vec2, size: Float, color: Color, bold: Boolean): Unit = {
-      val face = PortableFont.face(bold)
-      val texture = Some(fontTexture(bold))
-      val scale = size / PortableFont.SourcePixelSize
-      val baseline = position.y + face.ascent * scale
-      var cursor = position.x
-      PortableFont.foreachCodePoint(value) { codePoint =>
-        val glyph = face.glyph(codePoint)
-        if(glyph.width > 0 && glyph.height > 0) {
-          val x0 = cursor + glyph.bearingX * scale
-          val y0 = baseline + glyph.bearingY * scale
+    // How many pixels a unit of this drawing covers. Where a drawing that is
+    // kept will be shown, and how large, is not known.
+    private val pixelsPerUnit: Float = if(baking.nonEmpty) 1f else app.Window.width / space.x
+
+    override def text(value: String, position: Vec2, size: Float, color: Color, font: FontFace): Unit = {
+      val glyphs = glyphCache.face(font)
+      val pixelSize = size * pixelsPerUnit
+      val baseline = position.y + font.ascent(size)
+      var advanced = 0f
+      var index = 0
+      while(index < value.length) {
+        val codePoint = FontFace.codePointAt(value, index)
+        val glyph = glyphs.glyph(codePoint, pixelSize)
+        if(glyph.width > 0) {
+          val scale = size / glyph.size
           box(
-            texture, x0, y0, glyph.width * scale, glyph.height * scale,
-            glyph.x.toFloat / face.atlasWidth, glyph.y.toFloat / face.atlasHeight,
-            (glyph.x + glyph.width).toFloat / face.atlasWidth, (glyph.y + glyph.height).toFloat / face.atlasHeight,
+            glyph.texture,
+            position.x + advanced * size + glyph.left * scale, baseline + glyph.top * scale,
+            glyph.width * scale, glyph.height * scale,
+            glyph.u0, glyph.v0, glyph.u1, glyph.v1,
             color, color, color, color
           )
         }
-        cursor += glyph.advance * scale
+        advanced += font.unitAdvance(codePoint)
+        index += FontFace.codePointLength(codePoint)
       }
     }
 
@@ -769,6 +791,7 @@ final class OpenGLRenderer(
   override def beginFrame(world: World): Unit = {
     clearQueues()
     if(disposed) return
+    glyphCache.releaseClosed()
 
     val clear = world.globals.getOption[ClearColor]
       .getOrElse(ClearColor(0f, 0f, 0f, 1f))
@@ -1266,8 +1289,7 @@ final class OpenGLRenderer(
     }
     pages.clear()
     pageUses.clear()
-    fontTextures.values.foreach(GL.deleteTexture)
-    fontTextures.clear()
+    glyphCache.dispose()
 
     effects.foreach(deleteEffect)
     effects.clear()

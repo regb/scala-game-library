@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
   * initialization, event handling, and per-frame rendering while sharing SDL
   * setup, image/audio initialization, timing, scheduler, and shutdown.
   */
-trait NativeAppBase extends NativeSystemProvider with NativeRenderThreadDispatcher with SingleThreadSchedulerProvider with FrameCaptureProvider {
+trait NativeAppBase extends NativeSystemProvider with NativeFontProvider with NativeRenderThreadDispatcher with SingleThreadSchedulerProvider with FrameCaptureProvider {
   this: LoggingProvider =>
 
   private implicit val LogTag: NativeAppBase.this.Logger.Tag = Logger.Tag("native.main")

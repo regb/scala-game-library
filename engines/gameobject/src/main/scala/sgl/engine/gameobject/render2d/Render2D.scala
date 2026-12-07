@@ -1,6 +1,6 @@
 package sgl.engine.gameobject.render2d
 
-import sgl.{PortableFont, TextWrapping}
+import sgl.{FontFace, TextWrapping}
 import sgl.engine.gameobject.Color
 import sgl.geometry.Vec2
 
@@ -71,11 +71,18 @@ trait Painter2D {
     */
   def clip(position: Vec2, size: Vec2)(body: => Unit): Unit
 
-  /** One line of text, `position` being the top left of its line box. `size`
-    * is the font size, in the units of the drawing. See [[Text2D]] to measure
-    * or wrap text.
+  /** One line of text in the font built into SGL, `position` being the top
+    * left of its line box. `size` is the font size, in the units of the
+    * drawing. See [[Text2D]] to measure or wrap text.
     */
-  def text(value: String, position: Vec2, size: Float, color: Color = Color.White, bold: Boolean = false): Unit
+  def text(value: String, position: Vec2, size: Float, color: Color = Color.White, bold: Boolean = false): Unit =
+    text(value, position, size, color, FontFace.default(bold))
+
+  /** One line of text in a font, such as one loaded with `Renderer.loadFont`.
+    * Glyphs are made for the pixels the text covers, so it is sharp at any
+    * size. In a drawing that is kept, they are made for a unit being a pixel.
+    */
+  def text(value: String, position: Vec2, size: Float, color: Color, font: FontFace): Unit
 
   /** A textured rectangle of that size around a center, turned by `rotation`
     * radians: what most drawings of a game are. Unlike [[image]] it allocates
@@ -157,21 +164,22 @@ final class Baked2D private[gameobject] (private[gameobject] val draw: Painter2D
 }
 
 /** Measures of the text that [[Painter2D.text]] draws, in the same units as the
-  * font size. It is drawn with the font built into SGL, on every platform.
+  * font size. They are the same on every platform, for any font. Without a
+  * font, they are those of the font built into SGL.
   */
 object Text2D {
-  private val SourceSize = PortableFont.SourcePixelSize
-
-  def width(value: String, size: Float, bold: Boolean = false): Float =
-    PortableFont.measure(value, PortableFont.face(bold), SourceSize.toInt) * (size / SourceSize)
+  def width(value: String, size: Float, bold: Boolean = false): Float = width(value, size, FontFace.default(bold))
+  def width(value: String, size: Float, font: FontFace): Float = font.width(value, size)
 
   /** From the top of a line to the top of the next one. */
-  def lineHeight(size: Float, bold: Boolean = false): Float =
-    PortableFont.face(bold).lineHeight * (size / SourceSize)
+  def lineHeight(size: Float, bold: Boolean = false): Float = lineHeight(size, FontFace.default(bold))
+  def lineHeight(size: Float, font: FontFace): Float = font.lineHeight(size)
 
   /** The lines of a text that has to fit in a width. Breaks between words when
     * it can, and where the text has line breaks.
     */
   def wrap(value: String, maxWidth: Float, size: Float, bold: Boolean = false): Vector[String] =
-    TextWrapping.wrap(value, maxWidth, width(_, size, bold)).lines.map(_.replaceAll("\\s+$", ""))
+    wrap(value, maxWidth, size, FontFace.default(bold))
+  def wrap(value: String, maxWidth: Float, size: Float, font: FontFace): Vector[String] =
+    TextWrapping.wrap(value, maxWidth, font.width(_, size)).lines.map(_.replaceAll("\\s+$", ""))
 }

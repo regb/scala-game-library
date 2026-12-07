@@ -5,8 +5,13 @@ scala_test(
     name = "headless-control-integration-test",
     srcs = [
         "HeadlessControlIntegrationSuite.scala",
+        "LoadedFontSuite.scala",
         "PainterHeadlessSuite.scala",
         "PortableCanvasFontConformanceSuite.scala",
+    ],
+    data = [
+        "//third_party/fonts/noto-sans:LICENSE",
+        "//third_party/fonts/noto-sans:NotoSans-Regular.ttf",
     ],
     env = {
         "DISPLAY": "",

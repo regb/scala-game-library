@@ -180,6 +180,12 @@ trait OpenGLProvider {
 
     def createTextureImage2D(width: Int, height: Int, rgba: Array[Byte]): TextureImage
 
+    /** Replaces a rectangle of the bound texture with tightly packed RGBA8
+      * pixels, in rows from the top of the rectangle. The texture must have been
+      * created with [[createTextureImage2D]].
+      */
+    def texSubImage2D(target: TextureTarget, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]): Unit
+
     /** An empty texture that can be drawn into, smoothed and clamped to its edges. */
     def createRenderTexture(width: Int, height: Int): Texture
 

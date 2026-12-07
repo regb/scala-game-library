@@ -1,6 +1,7 @@
 package sgl.engine.gameobject.render3d
 
-import sgl.assets.{DrawableAsset, RawImageAsset}
+import sgl.FontFace
+import sgl.assets.{DrawableAsset, FontAsset, RawImageAsset}
 import sgl.engine.gameobject.{ComponentOf, Scope, World}
 import sgl.engine.gameobject.render2d.{Baked2D, Effect2D, Painter2D, Render2D, Texture2D}
 import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D}
@@ -79,6 +80,12 @@ trait Renderer {
     * images already there, and to hear about the ones that could not load.
     */
   def whenReady(texture: Texture2D): Loader[Texture2D] = Loader.successful(texture)
+
+  /** Loads a font from a TrueType or OpenType file, to draw text with
+    * `Painter2D.text` and measure it with `Text2D`. It is released with the
+    * scope. A file that is not a font fails the loader.
+    */
+  def loadFont(asset: FontAsset)(using Scope): Loader[FontFace]
 
   /** A material from any texture. Coordinates of a mesh outside of 0 to 1 are
     * clamped to the edge of the image, an atlas region included.

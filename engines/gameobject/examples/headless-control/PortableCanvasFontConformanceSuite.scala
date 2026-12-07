@@ -1,7 +1,7 @@
 package sgl.examples.gameobject.headlesscontrol
 
 import org.scalatest.funsuite.AnyFunSuite
-import sgl.{Application, CanvasProvider, CapturedFrame, DesktopSystemProvider, OpenGLCanvasProvider, PortableFont, WindowProvider}
+import sgl.{Application, CanvasProvider, CapturedFrame, DesktopSystemProvider, Java2DFontProvider, OpenGLCanvasProvider, PortableFont, WindowProvider}
 import sgl.awt.{AWTCanvasProvider, AWTWindowProvider}
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.render2d.{Render2D, Text2D}
@@ -83,6 +83,7 @@ class PortableCanvasFontConformanceSuite extends AnyFunSuite {
     object provider extends AWTCanvasProvider
         with AWTWindowProvider
         with DesktopSystemProvider
+        with Java2DFontProvider
         with NoLoggingProvider {
       override val frameDimension: (Int, Int) = (256, 128)
       override def withFrameCanvas[A](f: Graphics.Canvas => A): A =

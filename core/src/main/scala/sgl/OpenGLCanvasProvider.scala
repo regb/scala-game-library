@@ -11,7 +11,7 @@ import sgl.util.Loader
   * surfaceless headless backend.
   */
 trait OpenGLCanvasProvider extends CanvasProvider with Application {
-  this: OpenGLProvider with WindowProvider with SystemProvider =>
+  this: OpenGLProvider with FontProvider with WindowProvider with SystemProvider =>
 
   object OpenGLCanvasGraphics extends Graphics {
     final class OpenGLBitmap(private[OpenGLCanvasProvider] val image: OpenGL.TextureImage) extends AbstractBitmap {
@@ -39,8 +39,12 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     override def loadImage(asset: DrawableAsset): Loader[Bitmap] =
       OpenGL.loadTextureImage2D(asset).map(new OpenGLBitmap(_))
 
-    final case class OpenGLFont(family: String, style: Font.Style, size: Int) extends AbstractFont {
+    final case class OpenGLFont(family: String, style: Font.Style, size: Int, loaded: Option[FontFace] = None) extends AbstractFont {
       require(size > 0, "Font size must be positive")
+      /** What measures and draws it: the font it was loaded from, or the one
+        * built into SGL. A loaded font has the one style of its file.
+        */
+      private[sgl] def face: FontFace = loaded.getOrElse(FontFace.default(isBold))
       override def withSize(newSize: Int): Font = copy(size = newSize)
       override def withStyle(newStyle: Font.Style): Font = copy(style = newStyle)
       override def isBold: Boolean = style == Font.Bold || style == Font.BoldItalic
@@ -50,7 +54,8 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
 
     object OpenGLFontCompanion extends FontCompanion {
       override def create(family: String, style: Style, size: Int): Font = OpenGLFont(family, style, size)
-      override def load(asset: FontAsset): Loader[Font] = Loader.successful(Default)
+      override def load(asset: FontAsset): Loader[Font] =
+        loadFontFace(asset).map(face => OpenGLFont("", Normal, Default.size, Some(face)))
       override val Default: Font = OpenGLFont("Noto Sans", Normal, 14)
       override val DefaultBold: Font = OpenGLFont("Noto Sans", Bold, 14)
       override val Monospace: Font = OpenGLFont("Noto Sans", Normal, 14)
@@ -89,11 +94,11 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
         override val overflowed: Boolean
     ) extends AbstractTextLayout {
       override val lineCount: Int = lines.length
-      private val face = PortableFont.face(paint.font.isBold)
-      private val fontScale = PortableFont.scale(paint.font.size)
-      override val lineHeight: Int = scala.math.ceil(face.lineHeight * fontScale).toInt
-      override val ascent: Int = scala.math.ceil(face.ascent * fontScale).toInt
-      override val descent: Int = scala.math.ceil(face.descent * fontScale).toInt
+      private val face = paint.font.face
+      private val fontSize = paint.font.size.toFloat
+      override val lineHeight: Int = scala.math.ceil(face.lineHeight(fontSize)).toInt
+      override val ascent: Int = scala.math.ceil(face.ascent(fontSize)).toInt
+      override val descent: Int = scala.math.ceil(face.descent(fontSize)).toInt
       override val width: Int = scala.math.ceil(lines.foldLeft(0f)((result, line) => scala.math.max(result, measure(line, paint.font)))).toInt
       override val height: Int = if(lineCount == 0) 0 else ascent + descent + (lineCount - 1) * lineHeight
     }
@@ -229,28 +234,30 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
       }
 
       private def drawGlyphs(value: String, x: Float, baselineY: Float, paint: Paint): Unit = {
-        val face = PortableFont.face(paint.font.isBold)
-        val scale = PortableFont.scale(paint.font.size)
-        val texture = Some(fontTexture(face, paint.font.isBold))
-        var cursorX = x
-        PortableFont.foreachCodePoint(value) { codePoint =>
-          val glyph = face.glyph(codePoint)
-          if(glyph.width > 0 && glyph.height > 0) {
-            val u0 = glyph.x.toFloat / face.atlasWidth
-            val v0 = glyph.y.toFloat / face.atlasHeight
-            val u1 = (glyph.x + glyph.width).toFloat / face.atlasWidth
-            val v1 = (glyph.y + glyph.height).toFloat / face.atlasHeight
+        val font = paint.font.face
+        val size = paint.font.size.toFloat
+        val glyphs = glyphCache.face(font)
+        // Glyphs are made for the pixels they cover, which the transform decides.
+        val pixelSize = size * transform.scaleFactor
+        var advanced = 0f
+        var index = 0
+        while(index < value.length) {
+          val codePoint = FontFace.codePointAt(value, index)
+          val glyph = glyphs.glyph(codePoint, pixelSize)
+          if(glyph.width > 0) {
+            val scale = size / glyph.size
             addQuad(
-              texture,
-              cursorX + glyph.bearingX * scale,
-              baselineY + glyph.bearingY * scale,
+              glyph.texture,
+              x + advanced * size + glyph.left * scale,
+              baselineY + glyph.top * scale,
               glyph.width * scale,
               glyph.height * scale,
-              u0, v0, u1, v1,
+              glyph.u0, glyph.v0, glyph.u1, glyph.v1,
               paint.color
             )
           }
-          cursorX += glyph.advance * scale
+          advanced += font.unitAdvance(codePoint)
+          index += FontFace.codePointLength(codePoint)
         }
       }
 
@@ -299,8 +306,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     override type Canvas = OpenGLCanvas
     private[OpenGLCanvasProvider] val canvas = new OpenGLCanvas
 
-    private def measure(value: String, font: Font): Float =
-      PortableFont.measure(value, PortableFont.face(font.isBold), font.size)
+    private def measure(value: String, font: Font): Float = font.face.width(value, font.size.toFloat)
   }
   override val Graphics: OpenGLCanvasGraphics.type = OpenGLCanvasGraphics
 
@@ -315,8 +321,25 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
   private var program: OpenGL.Program = _
   private var vertexArray: OpenGL.VertexArray = _
   private var vertexBuffer: OpenGL.Buffer = _
-  private var regularFontTexture: Option[OpenGL.Texture] = None
-  private var boldFontTexture: Option[OpenGL.Texture] = None
+  // Glyphs are packed into textures as text draws them.
+  private lazy val glyphCache = new GlyphCache[OpenGL.Texture](
+    size => {
+      OpenGL.activeTexture(OpenGL.Texture0)
+      val page = OpenGL.createTextureImage2D(size, size, new Array[Byte](size * size * 4)).texture
+      OpenGL.texParameteri(OpenGL.Texture2D, OpenGL.TextureMinFilter, OpenGL.Linear)
+      OpenGL.texParameteri(OpenGL.Texture2D, OpenGL.TextureMagFilter, OpenGL.Linear)
+      OpenGL.unbindTexture(OpenGL.Texture2D)
+      page
+    },
+    (page, x, y, width, height, rgba) => {
+      OpenGL.activeTexture(OpenGL.Texture0)
+      OpenGL.bindTexture(OpenGL.Texture2D, page)
+      OpenGL.texSubImage2D(OpenGL.Texture2D, x, y, width, height, rgba)
+      OpenGL.unbindTexture(OpenGL.Texture2D)
+    },
+    page => OpenGL.deleteTexture(page),
+    OpenGL.maxTextureSize
+  )
 
   final override def withFrameCanvas[A](f: Graphics.Canvas => A): A = {
     if(active) throw new IllegalStateException("Canvas frame is already active")
@@ -325,6 +348,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     frameWidth = Window.width.toFloat
     frameHeight = Window.height.toFloat
     batch.clear()
+    glyphCache.releaseClosed()
     Graphics.canvas.reset()
 
     OpenGL.viewport(0, 0, Window.width, Window.height)
@@ -358,10 +382,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
   final def disposeOpenGLCanvas(): Unit = if(initialized) {
     OpenGL.deleteBuffer(vertexBuffer)
     OpenGL.deleteVertexArray(vertexArray)
-    regularFontTexture.foreach(OpenGL.deleteTexture)
-    boldFontTexture.foreach(OpenGL.deleteTexture)
-    regularFontTexture = None
-    boldFontTexture = None
+    glyphCache.dispose()
     OpenGL.deleteProgram(program)
     initialized = false
   }
@@ -432,18 +453,6 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     OpenGL.vertexAttribPointer(location, size, OpenGL.FloatType, normalized = false, stride, offset)
   }
 
-  private def fontTexture(face: PortableFont.Face, bold: Boolean): OpenGL.Texture = {
-    val current = if(bold) boldFontTexture else regularFontTexture
-    current.getOrElse {
-      val texture = OpenGL.createTextureImage2D(face.atlasWidth, face.atlasHeight, face.rgba).texture
-      OpenGL.bindTexture(OpenGL.Texture2D, texture)
-      OpenGL.texParameteri(OpenGL.Texture2D, OpenGL.TextureMinFilter, OpenGL.Linear)
-      OpenGL.texParameteri(OpenGL.Texture2D, OpenGL.TextureMagFilter, OpenGL.Linear)
-      if(bold) boldFontTexture = Some(texture) else regularFontTexture = Some(texture)
-      texture
-    }
-  }
-
   private def flush(): Unit = if(!batch.isEmpty) {
     OpenGL.bindVertexArray(vertexArray)
     OpenGL.bindBuffer(OpenGL.ArrayBuffer, vertexBuffer)
@@ -469,6 +478,8 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     def apply(px: Float, py: Float): (Float, Float) = (x(px, py), y(px, py))
     def translate(dx: Float, dy: Float): Transform = copy(tx = x(dx, dy), ty = y(dx, dy))
     def scale(sx: Float, sy: Float): Transform = Transform(a * sx, b * sx, c * sy, d * sy, tx, ty)
+    /** By how much lengths grow, whatever the rotation. */
+    def scaleFactor: Float = scala.math.sqrt(scala.math.abs(a * d - b * c).toDouble).toFloat
     def rotate(theta: Float): Transform = {
       val cosine = scala.math.cos(theta).toFloat
       val sine = scala.math.sin(theta).toFloat

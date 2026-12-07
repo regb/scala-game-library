@@ -168,6 +168,17 @@ trait Html5OpenGLProvider extends OpenGLProvider {
       new TextureImage(texture, width, height)
     }
 
+    override def texSubImage2D(target: TextureTarget, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]): Unit = {
+      require(rgba.length == width * height * 4, "Texture data must contain tightly packed RGBA8 pixels")
+      val pixels = new js.typedarray.Uint8Array(rgba.length)
+      var index = 0
+      while(index < rgba.length) {
+        pixels(index) = (rgba(index).toInt & 0xff).toShort
+        index += 1
+      }
+      webgl.texSubImage2D(target, 0, x, y, width, height, WebGLRenderingContext.RGBA, WebGLRenderingContext.UNSIGNED_BYTE, pixels)
+    }
+
     override def createRenderTexture(width: Int, height: Int): Texture = {
       val texture = genTexture()
       bindTexture(Texture2D, texture)

@@ -127,7 +127,7 @@ class UiSuite extends AnyFunSuite {
       body
       calls += "end"
     }
-    override def text(value: String, position: Vec2, size: Float, color: Color, bold: Boolean): Unit =
+    override def text(value: String, position: Vec2, size: Float, color: Color, font: sgl.FontFace): Unit =
       calls += s"text $value ${position.x} ${position.y} $size"
   }
 

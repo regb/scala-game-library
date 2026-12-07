@@ -17,6 +17,8 @@ trait AbstractApp extends Application with AssetsProvider {
   private var characterBitmapLoader: Loader[Bitmap] = _
   private var musicLoader: Loader[Music] = _
   private var beepLoader: Loader[Sound] = _
+  private var titleFontLoader: Loader[Graphics.Font] = _
+  private var titleFont: Graphics.Font = _
 
   private var loaded = false
   private var elapsedSeconds = 0.0
@@ -52,10 +54,13 @@ trait AbstractApp extends Application with AssetsProvider {
     if(characterBitmapLoader == null) characterBitmapLoader = Graphics.loadImage(Assets.drawable.character)
     if(musicLoader == null) musicLoader = Audio.loadMusic(Assets.audio.music)
     if(beepLoader == null) beepLoader = Audio.loadSound(Assets.audio.beep)
+    // A font from a file. It is given a size where it is used.
+    if(titleFontLoader == null) titleFontLoader = Graphics.Font.load(Assets.font.title)
   }
 
   private def finishLoading(): Unit = {
     val bitmap = characterBitmapLoader.value.get.get
+    titleFont = titleFontLoader.value.get.get
     music = Some(musicLoader.value.get.get)
     music.foreach { m =>
       m.setLooping(true)
@@ -81,7 +86,7 @@ trait AbstractApp extends Application with AssetsProvider {
   private def update(dt: Double): Unit = {
     if(!loaded) {
       ensureLoadingStarted()
-      if(characterBitmapLoader.isLoaded && musicLoader.isLoaded && beepLoader.isLoaded) finishLoading()
+      if(characterBitmapLoader.isLoaded && musicLoader.isLoaded && beepLoader.isLoaded && titleFontLoader.isLoaded) finishLoading()
       return
     }
 
@@ -133,6 +138,9 @@ trait AbstractApp extends Application with AssetsProvider {
           canvas.drawRect(0, 0, rectWidth / 8, rectWidth / 8, Graphics.defaultPaint.withColor(Color.Red))
         }
       }
+
+      canvas.drawString("Hello Canvas", 20f, 172f,
+        Graphics.defaultPaint.withColor(Color.rgb(35, 55, 80)).withFont(titleFont.withSize(26)))
 
       val textPanel = Graphics.TextBox(20f, 185f, Width - 40f, 115f)
       canvas.drawRect(textPanel.x, textPanel.y, textPanel.width, textPanel.height,

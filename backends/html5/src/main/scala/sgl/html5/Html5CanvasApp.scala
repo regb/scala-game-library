@@ -9,7 +9,7 @@ import js.annotation.JSExport
 import org.scalajs.dom
 import dom.html
 
-trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with Html5CanvasProvider
+trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with Html5CanvasProvider with Html5FontProvider
                   with Html5InputProvider with Html5AudioProvider with SingleThreadSchedulerProvider
                   with Html5FrameCapture {
 

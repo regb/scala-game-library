@@ -1,10 +1,10 @@
 package sgl.examples.gameobject.comet
 package core
 
-import sgl.Input
+import sgl.{FontFace, Input}
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.extras.{TextOverlay, TextOverlayModule}
-import sgl.engine.gameobject.render2d.{Render2D, Render2DModule, Texture2D}
+import sgl.engine.gameobject.render2d.{Render2D, Render2DModule, Text2D, Texture2D}
 import sgl.engine.gameobject.render3d._
 import sgl.engine.gameobject.spatial3d._
 import sgl.geometry.{Quaternion, Vec2, Vec3}
@@ -16,7 +16,8 @@ import scala.util.Random
 /** Steer a comet through a field of rocks and collect the crystals.
   *
   * It shows a loading screen with its progress, systems and a module that
-  * belong to one scene, pausing, and particles drawn with `Render3D`.
+  * belong to one scene, pausing, particles drawn with `Render3D`, and text in
+  * a font loaded from a file.
   */
 trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
 
@@ -29,9 +30,10 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
       .setInitialScene(FlightScene, whileLoading = Some(LoadingScene))
 
   private final case class Images(comet: Texture2D, rock: Texture2D, crystal: Texture2D, spark: Texture2D)
+  private final case class Loaded(images: Images, font: FontFace)
 
-  private object FlightScene extends AsyncScene[Images] {
-    override def preload(context: GameContext)(using Scope): Loader[Images] = {
+  private object FlightScene extends AsyncScene[Loaded] {
+    override def preload(context: GameContext)(using Scope): Loader[Loaded] = {
       val renderer = context.engine.renderer
       val images = Images(
         comet = renderer.loadTexture2D(Assets.rawImage.comet),
@@ -39,13 +41,18 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
         crystal = renderer.loadTexture2D(Assets.rawImage.crystal),
         spark = renderer.loadTexture2D(Assets.rawImage.spark)
       )
-      // Each image counts in the progress of the loading screen.
+      // The font of the score is released with the scene, as the images are.
+      val font = context.track(renderer.loadFont(Assets.font.hud))
+      // Each image counts in the progress of the loading screen, and the font.
       Vector(images.comet, images.rock, images.crystal, images.spark)
         .map(image => context.track(renderer.whenReady(image)))
         .foldLeft(Loader.successful(images))((loaded, image) => loaded.zip(image).map(_._1))
+        .zip(font)
+        .map { case (images, font) => Loaded(images, font) }
     }
 
-    override def load(context: GameContext, images: Images)(using Scope): Unit = {
+    override def load(context: GameContext, loaded: Loaded)(using Scope): Unit = {
+      val images = loaded.images
       val flight = new Flight
       context.setGlobal(flight)
       // The particles, and the systems below, are only there during a flight.
@@ -54,7 +61,7 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
       context.addSystem(Stage.Update, SteeringSystem, when = flying)
       context.addSystem(Stage.Update, DriftSystem, after = Set(SteeringSystem), when = flying)
       context.addSystem(Stage.Update, new PauseSystem)
-      context.addSystem(Stage.Update, HudSystem)
+      context.addSystem(Stage.Render, new HudSystem(loaded.font))
 
       val renderer = context.engine.renderer
       val sphere = renderer.createMesh(MeshPrimitives.sphere(20, 12))
@@ -74,12 +81,12 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
           .attach(new MeshRenderer(_, if(isCrystal) octahedron else sphere, if(isCrystal) crystal else rock))
           .get[Drifter].restart(flight, -20f - i * 2.2f)
       }
-
-      context.spawn("Hud").attach(new TextOverlay(_, Vector.empty, x = 16f, y = 16f, scale = 3f)).attach(new Hud(_))
     }
   }
 
-  /** Shown until the images of the flight are there. */
+  /** Shown until the images and the font of the flight are there, so it
+    * writes with what needs no loading.
+    */
   private object LoadingScene extends Scene {
     override def load(context: GameContext)(using Scope): Unit = {
       context.spawn("Title").attach(new TextOverlay(_, Vector("COMET RUN"), x = 40f, y = 40f, scale = 5f))
@@ -211,20 +218,30 @@ object DriftSystem extends GameSystem {
   }
 }
 
-final class Hud(obj: TypedObject[TextOverlay]) extends ComponentOf(obj) {
-  val overlay: TextOverlay = obj.get[TextOverlay]
-}
-
-object HudSystem extends GameSystem {
+/** Writes the score, and what happened in the middle of the screen, in the
+  * font of the game.
+  */
+final class HudSystem(font: FontFace) extends GameSystem {
   override val id: SystemId = SystemId("comet.hud")
+
+  private val amber = Color(1f, 0.7f, 0.25f)
 
   override def run(context: GameContext)(using Scope): Unit = {
     val flight = context.global[Flight]
-    context.world.index[Hud].foreach { hud =>
-      hud.overlay.lines =
-        if(flight.over) Vector(s"CRASHED  CRYSTALS ${flight.score}", "SPACE: FLY AGAIN")
-        else if(flight.paused) Vector("PAUSED", "SPACE: GO ON")
-        else Vector(s"CRYSTALS ${flight.score}")
+    context.global[Render2D].screen() { painter =>
+      painter.text(s"Crystals ${flight.score}", Vec2(16f, 12f), 28f, Color.White, font)
+
+      // A text is as wide as its font says, at any size: this centers it.
+      def centered(line: String, y: Float, size: Float, color: Color): Unit =
+        painter.text(line, Vec2((painter.screenSize.x - Text2D.width(line, size, font)) / 2f, y), size, color, font)
+      val middle = painter.screenSize.y / 2f
+      if(flight.over) {
+        centered("Crashed", middle - 70f, 72f, amber)
+        centered("Space: fly again", middle + 20f, 24f, Color.White)
+      } else if(flight.paused) {
+        centered("Paused", middle - 70f, 72f, amber)
+        centered("Space: go on", middle + 20f, 24f, Color.White)
+      }
     }
   }
 }

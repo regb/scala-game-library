@@ -9,7 +9,7 @@ import dom.html
 import dom.HTMLImageElement
 
 trait Html5CanvasProvider extends CanvasProvider {
-  this: Html5WindowProvider with Html5SystemProvider with Html5CanvasApp =>
+  this: Html5WindowProvider with Html5SystemProvider with FontProvider with Html5CanvasApp =>
 
   object Html5Graphics extends Graphics {
 
@@ -86,7 +86,10 @@ trait Html5CanvasProvider extends CanvasProvider {
     //      and we will directly manipulate the string representing the font style
     //
     //      Btw, this likely applies to Alignment and a bunch of other stuff as well
-    case class Html5Font(family: String, style: Font.Style, size: Int) extends AbstractFont {
+    /** `face` is that of a font loaded from a file, which gives its measures:
+      * the browser only draws it.
+      */
+    case class Html5Font(family: String, style: Font.Style, size: Int, face: Option[FontFace] = None) extends AbstractFont {
       override def withSize(s: Int): Font = copy(size = s)
       override def withStyle(s: Font.Style): Font = copy(style = s)
 
@@ -106,74 +109,13 @@ trait Html5CanvasProvider extends CanvasProvider {
 
       override def create(family: String, style: Style, size: Int): Font = Html5Font(family, style, size)
 
-      private var fontId = -1
-      private object fontLock
-
-      override def load(asset: sgl.assets.FontAsset): Loader[Font] = {
-        val resourceName = asset.resourceName
-        val fontName = fontLock.synchronized {
-          fontId += 1
-          s"sgl-custom-font-$fontId"
-        }
-
-        val fontMimeType = html5ResourceExtension(resourceName) match {
-          case Some("ttf") => "font/ttf"
-          case Some("otf") => "font/otf"
-          case Some("woff") => "font/woff"
-          case Some("woff2") => "font/woff2"
-          case _ => "application/octet-stream"
-        }
-        val fontFormat = html5ResourceExtension(resourceName) match {
-          case Some("ttf") => "truetype"
-          case Some("otf") => "opentype"
-          case Some("woff") => "woff"
-          case Some("woff2") => "woff2"
-          case _ => "opentype"
-        }
-
-        val styleNode = dom.document.createElement("style")
-        html5ResourceObjectUrl(resourceName, fontMimeType).foreach { url =>
-          styleNode.textContent = raw"""
-@font-face {
-  font-family: '${fontName}';
-  src: url('${url}') format("${fontFormat}");
-}"""
-          dom.document.body.appendChild(styleNode)
-        }
-
-        // This is a hack to insert an invisible text node using the newly defined font.
-        // This will force to load the font right away. Otherwise, the browser waits
-        // on an actual usage of the font, so we cannot properly implement the loader
-        // interface.
-        val preloadNode = {
-          val div = dom.document.createElement("div").asInstanceOf[html.Div]
-          div.style.opacity = "0"
-          val inner = dom.document.createElement("span").asInstanceOf[html.Span]
-          inner.style.fontFamily = fontName
-          // On Safari, the fonts will not autoload without actual text inside the <span> element
-          // but on other browsers this seems optional.
-          inner.textContent = "abcd"
-          div.appendChild(inner)
-          div
-        }
-        // We want to add this early in the body, in particular before the canvas, so that
-        // it does not appear on top of the canvas and could be interecpting mouse events.
-        dom.document.body.insertBefore(preloadNode, dom.document.body.firstChild)
-
-        val loader = new DefaultLoader[Font]
-        // TODO: we are not checking if the font failed to load (missing file or wrong format).
-        //       Not clear what would happen if that was the case (maybe the loader would never
-        //       complete?).
-        def tryCompleteLoader(): Unit = {
-          if(js.Dynamic.global.document.fonts.check(s"1em $fontName").asInstanceOf[Boolean]) {
-            val _ = loader.success(Html5Font(fontName, Normal, 10))
-          } else {
-            val _ = dom.window.setTimeout(() => tryCompleteLoader(), 30)
+      override def load(asset: sgl.assets.FontAsset): Loader[Font] =
+        loadFontFace(asset).map { face =>
+          face.rasterizer match {
+            case browser: Html5GlyphRasterizer => Html5Font(browser.family, Normal, 10, Some(face))
+            case _ => throw new IllegalStateException("The HTML5 Canvas draws fonts with the browser: mix in Html5FontProvider")
           }
         }
-        val _ = dom.window.setTimeout(() => tryCompleteLoader(), 30)
-        loader
-      }
 
       def toCssStyle(s: Font.Style): String = s match {
         case Bold => "bold"
@@ -215,6 +157,33 @@ trait Html5CanvasProvider extends CanvasProvider {
         ctx.strokeStyle = color
         ctx.font = font.asCss
         ctx.textAlign = alignmentRaw
+        // A loaded font is drawn as wide as its file says, which is how it is
+        // measured: without kerning or ligatures. These are ignored by a
+        // browser that does not know them.
+        val text = ctx.asInstanceOf[js.Dynamic]
+        text.fontKerning = if(font.face.nonEmpty) "none" else "auto"
+        text.textRendering = if(font.face.nonEmpty) "optimizeSpeed" else "auto"
+      }
+
+      /** How wide a text is: from the file of a loaded font, by the browser otherwise. */
+      def measure(ctx: Ctx2D, value: String): Float = font.face match {
+        case Some(face) => face.width(value, font.size.toFloat)
+        case None => ctx.measureText(value).width.toFloat
+      }
+
+      /** Draws a line of text from where its alignment says. `prepareContext` was called. */
+      def fillText(ctx: Ctx2D, value: String, x: Float, baseline: Float): Unit = font.face match {
+        case Some(face) =>
+          // Aligned with the measures of the file, like everything else.
+          val width = face.width(value, font.size.toFloat)
+          val left = alignment match {
+            case Alignments.Left => x
+            case Alignments.Center => x - width / 2f
+            case Alignments.Right => x - width
+          }
+          ctx.textAlign = "left"
+          ctx.fillText(face.drawnText(value), left, baseline)
+        case None => ctx.fillText(value, x, baseline)
       }
     }
 
@@ -332,7 +301,7 @@ trait Html5CanvasProvider extends CanvasProvider {
 
       override def drawString(str: String, x: Float, y: Float, paint: Paint): Unit = {
         paint.prepareContext(context)
-        context.fillText(str, x, y)
+        paint.fillText(context, str, x, y)
       }
 
       override def drawText(text: TextLayout, x: Float, y: Float): Unit = {
@@ -349,17 +318,20 @@ trait Html5CanvasProvider extends CanvasProvider {
     case class Html5TextLayout(text: String, layoutWidth: Int, context: Ctx2D, paint: Paint) extends AbstractTextLayout {
 
       paint.prepareContext(context)
-      private val wrapped = TextWrapping.wrap(text, layoutWidth.toFloat, value => context.measureText(value).width.toFloat)
+      private val wrapped = TextWrapping.wrap(text, layoutWidth.toFloat, value => paint.measure(context, value))
 
       override val lines: Vector[String] = wrapped.lines
       val rows: Seq[String] = lines
       override val overflowed: Boolean = wrapped.overflowed
       override val lineCount: Int = lines.size
-      override val lineHeight: Int = paint.font.size
-      override val ascent: Int = scala.math.ceil(paint.font.size * 0.8).toInt
-      override val descent: Int = scala.math.max(0, lineHeight - ascent)
-      override val width: Int = scala.math.ceil(lines.foldLeft(0d) { (maximum, line) =>
-        scala.math.max(maximum, context.measureText(line).width)
+      // The lines of a loaded font are those of its file, at its size.
+      private val face = paint.font.face
+      private val faceSize = paint.font.size.toFloat
+      override val lineHeight: Int = face.fold(paint.font.size)(f => scala.math.ceil(f.lineHeight(faceSize)).toInt)
+      override val ascent: Int = scala.math.ceil(face.fold(paint.font.size * 0.8f)(_.ascent(faceSize))).toInt
+      override val descent: Int = face.fold(scala.math.max(0, lineHeight - ascent))(f => scala.math.ceil(f.descent(faceSize)).toInt)
+      override val width: Int = scala.math.ceil(lines.foldLeft(0f) { (maximum, line) =>
+        scala.math.max(maximum, paint.measure(context, line))
       }).toInt
       override val height: Int = ascent + descent + (lineCount - 1) * lineHeight
 
@@ -372,7 +344,7 @@ trait Html5CanvasProvider extends CanvasProvider {
             case Alignments.Center => x + layoutWidth / 2f
             case Alignments.Right => x + layoutWidth
           }
-          ctx.fillText(line, lineX, baseline)
+          paint.fillText(ctx, line, lineX, baseline.toFloat)
           baseline += lineHeight
         }
       }

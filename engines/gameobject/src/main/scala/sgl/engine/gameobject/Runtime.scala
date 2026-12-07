@@ -5,7 +5,7 @@ import scala.reflect.ClassTag
 import scala.util.{Failure, Success}
 import scala.util.control.NonFatal
 
-import sgl.{Application, OpenGLProvider, SystemProvider, WindowProvider}
+import sgl.{Application, FontProvider, OpenGLProvider, SystemProvider, WindowProvider}
 import sgl.assets.{AssetChange, AssetReloads, AssetRuntime, DrawableAsset}
 import sgl.engine.gameobject.render2d.Render2D
 import sgl.engine.gameobject.opengl.OpenGLEngine
@@ -796,6 +796,7 @@ trait GameObjectEngineApp extends Application {
 
 trait OpenGLGameObjectApp extends GameObjectEngineApp
     with OpenGLProvider
+    with FontProvider
     with SystemProvider
     with WindowProvider
     with LoggingProvider

@@ -7,7 +7,7 @@ import org.lwjgl.egl.EGL12.{EGL_RENDERABLE_TYPE, eglBindAPI}
 import org.lwjgl.egl.EGL14.{EGL_DEFAULT_DISPLAY, EGL_OPENGL_API, EGL_OPENGL_BIT}
 import org.lwjgl.egl.KHRCreateContext._
 import org.lwjgl.opengl.{GL, GL11C}
-import sgl.{Application, DesktopSystemProvider, FakeAudioProvider, Input, InputActions}
+import sgl.{Application, DesktopSystemProvider, FakeAudioProvider, Input, InputActions, Java2DFontProvider}
 import sgl.lwjgl.{LwjglFrameCapture, LwjglOpenGLProvider, LwjglRenderThreadDispatcher, LwjglWindowProvider}
 import sgl.util.{LoggingProvider, SingleThreadSchedulerProvider}
 
@@ -24,6 +24,7 @@ import scala.collection.mutable
 trait HeadlessOpenGLApp extends LwjglWindowProvider
     with LwjglRenderThreadDispatcher
     with LwjglOpenGLProvider
+    with Java2DFontProvider
     with FakeAudioProvider
     with SingleThreadSchedulerProvider
     with LwjglFrameCapture {

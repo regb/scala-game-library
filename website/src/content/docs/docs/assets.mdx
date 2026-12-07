@@ -80,7 +80,7 @@ Use one typed rule per asset kind:
 - `sgl_text_assets`: text files loaded with `System.loadText`.
 - `sgl_binary_assets`: exact binary files loaded with `System.loadBinary`.
 - `sgl_audio_assets`: music and sound files loaded with `Audio.loadMusic` / `Audio.loadSound`.
-- `sgl_font_assets`: font files loaded with `Graphics.Font.load`.
+- `sgl_font_assets`: font files loaded with `Graphics.Font.load`, or with `renderer.loadFont` in the GameObject engine.
 
 Most rules have a single `strip_prefix`: it is stripped from source paths to derive stable typed names. The path starts at the root of your Bazel module (the folder with `MODULE.bazel`), not at the `BUILD` file, and a source outside the prefix fails the build. Without a prefix, the whole path becomes the name.
 

@@ -4,7 +4,7 @@ import scala.collection.mutable
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import sgl.{OpenGLProvider, PartsResourcePathProvider, SystemProvider, WindowProvider}
+import sgl.{NoFontProvider, OpenGLProvider, PartsResourcePathProvider, SystemProvider, WindowProvider}
 import sgl.assets.{AssetChange, AssetFactory, AssetReloadHub, BinaryAsset, DrawableAsset, TextAsset, TextureFilter}
 import sgl.engine.gameobject.opengl.OpenGLRenderer
 import sgl.engine.gameobject.spatial2d._
@@ -17,7 +17,7 @@ import sgl.util.{DefaultLoader, Loader}
 class OpenGLRendererSuite extends AnyFunSuite {
 
   /** Records the calls that matter for texture sharing and batching. */
-  final class FakeGLApp(maxTexture: Int = 2048) extends OpenGLProvider with SystemProvider with PartsResourcePathProvider with WindowProvider {
+  final class FakeGLApp(maxTexture: Int = 2048) extends OpenGLProvider with NoFontProvider with SystemProvider with PartsResourcePathProvider with WindowProvider {
     final case class Upload(resourceName: String, filter: TextureFilter, mipmaps: Boolean, loader: DefaultLoader[Int], texture: Int) {
       def complete(): Unit = loader.success(texture)
     }
@@ -29,6 +29,8 @@ class OpenGLRendererSuite extends AnyFunSuite {
     val drawScissors = mutable.ArrayBuffer.empty[Option[(Int, Int, Int, Int)]]
     /** Textures made from pixels: their handle and size. */
     val created = mutable.ArrayBuffer.empty[(Int, Int, Int)]
+    // Rectangles replaced in a texture: the texture, then x, y, width and height.
+    val subUploads = mutable.ArrayBuffer.empty[(Int, Int, Int, Int, Int)]
     /** One entry per consecutive vertices of a texture (0 when none), without their slot. */
     val draws = mutable.ArrayBuffer.empty[(Int, Array[Float])]
     private var nextTexture = 100
@@ -151,6 +153,8 @@ class OpenGLRendererSuite extends AnyFunSuite {
         created += ((nextTexture, width, height))
         new TextureImage(nextTexture, width, height)
       }
+      override def texSubImage2D(target: Int, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]): Unit =
+        subUploads += ((bound, x, y, width, height))
       override def loadTextureImage2D(asset: DrawableAsset): Loader[TextureImage] = fail("Renderer should load physical images")
       // An image uploaded on its own, as the renderer does for a scope.
       override def loadTextureImage2D(asset: sgl.assets.RawImageAsset): Loader[TextureImage] = {

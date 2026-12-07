@@ -574,6 +574,50 @@ what is inside of a rectangle, plus the `camera` position, the `viewport` size, 
 `screenSize`. `Text2D` measures and wraps text. `TextOverlay` and `CircleMaskTransition` are written
 this way and are short examples to read.
 
+Text is written with the font built into SGL, Noto Sans, unless it is given another one.
+`renderer.loadFont` loads a TrueType or OpenType file listed in `sgl_font_assets`, and the result
+goes to `painter.text` and `Text2D`:
+
+```scala
+object Title extends AsyncScene[FontFace] {
+  override def preload(context: GameContext)(using Scope): Loader[FontFace] =
+    context.engine.renderer.loadFont(Assets.font.title)
+
+  override def load(context: GameContext, title: FontFace)(using Scope): Unit =
+    context.addSystem(Stage.Render, GameSystem("title") {
+      summon[GameContext].global[Render2D].screen() { painter =>
+        val width = Text2D.width("My Game", 96f, title)
+        painter.text("My Game", Vec2((painter.screenSize.x - width) / 2f, 40f), 96f, Color.White, title)
+      }
+    })
+}
+```
+
+The font is released with the scope it was loaded in. Its measures are read from the file, so they
+are the same on every platform and need no window: layouts can be tested headless. Its glyphs are
+drawn by the font renderer of the platform (Java2D, the browser, FreeType on Scala Native) at the
+size they are shown, so text stays sharp when large or zoomed. `UiTheme` has a `font` and a
+`boldFont` for `extras.Ui`. The `hello-fonts` example shows all of this.
+
+A character that a font lacks is written as `�`, or as `?` if the font lacks that too.
+`font.has(codePoint)` tells whether a font has a character. To write text in alphabets that no
+single font has, such as a name typed by the player, give a font others to take the missing
+characters from:
+
+```scala
+val body = latin.withFallbacks(cyrillic, japanese)
+```
+
+Each character is then measured and drawn with the first font that has it, all on the baseline
+and with the line height of the first. `body` is a font like any other, and holds nothing of its
+own: the fonts it was made from are still the ones to release.
+
+Text is laid out one character after the other, by how far each moves the pen. Kerning is not
+applied, and scripts that need shaping, such as Arabic or Devanagari, are not written correctly.
+
+The built-in font is made of glyphs drawn at 48 pixels, the same on every platform. It is meant for
+text up to about that size: larger, it is scaled up and soft. Load a font for titles.
+
 `Camera2D.screenToWorld` and `worldToScreen` map between the two spaces, for example to find the tile
 that was tapped.
 

@@ -162,6 +162,13 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
       new TextureImage(texture, width, height)
     }
 
+    override def texSubImage2D(target: TextureTarget, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]): Unit = {
+      require(rgba.length == width * height * 4, "Texture data must contain tightly packed RGBA8 pixels")
+      val pixels = BufferUtils.createByteBuffer(rgba.length)
+      pixels.put(rgba).flip()
+      GL11C.glTexSubImage2D(target, 0, x, y, width, height, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels)
+    }
+
     override def createRenderTexture(width: Int, height: Int): Texture = {
       val texture = genTexture()
       bindTexture(Texture2D, texture)

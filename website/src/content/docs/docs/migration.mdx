@@ -62,6 +62,20 @@ Linux (or under `$XDG_DATA_HOME`), `~/Library/Application Support/mygame/mygame.
 and `%APPDATA%\mygame\mygame.save` on Windows. A save found in the folder the game is started
 from is copied there the first time. An absolute `file_save` is used as is.
 
+## Loaded fonts
+
+`Graphics.Font.load` now gives a font whose measures are read from its file, on every backend. Text
+in a loaded font is as wide on the AWT and HTML5 Canvas as with OpenGL, where each platform measured
+it before:
+
+- Kerning is no longer applied on the HTML5 Canvas, and line metrics come from the font where they
+  were derived from its size. Layouts made for a loaded font can move by a few pixels.
+- Only `.ttf` and `.otf` files load. The HTML5 Canvas used to accept `.woff` and `.woff2`: convert
+  them.
+- A file that is not a font fails the loader on the HTML5 Canvas, where loading never ended.
+- An application that mixes `AWTCanvasProvider` or `Html5CanvasProvider` itself, without `AWTApp`
+  or `Html5CanvasApp`, needs a `FontProvider`: `Java2DFontProvider` or `Html5FontProvider`.
+
 ## Scrolling
 
 `mouseScrolled(amount: Int)` is now `mouseScrolled(amountX: Float, amountY: Float, unit)`, and comes
@@ -221,6 +235,12 @@ gameObject.component[Spatial2D].foreach { spatial =>
 - `GameModule.install` takes a `GameSetup` instead of a `GameBuilder`, so that a module can also be
   installed in a scene: change the parameter type. Installing a module twice in the game now has no
   effect the second time. `SceneLoading` is no longer a case class.
+- Text can be written with a loaded font. An application that builds `OpenGLEngine` or
+  `OpenGLRenderer` itself, without one of the `sgl_*_app` rules, needs a `FontProvider`: mix in the
+  one of its backend (`Java2DFontProvider`, `Html5FontProvider`, `NativeFontProvider`), or
+  `NoFontProvider` to only have the built-in font. An implementation of `Renderer` needs `loadFont`,
+  one of `Painter2D` the `text` that takes a `FontFace`, and one of the core `OpenGL` trait
+  `texSubImage2D`.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.
