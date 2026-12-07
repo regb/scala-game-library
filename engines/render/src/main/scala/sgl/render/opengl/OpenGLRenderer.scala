@@ -60,7 +60,9 @@ final class OpenGLRenderer(
   private final case class ImageView(
       page: PageKey,
       uOffset: Float = 0f, vOffset: Float = 0f, uScale: Float = 1f, vScale: Float = 1f,
-      uMin: Float = 0f, vMin: Float = 0f, uMax: Float = 1f, vMax: Float = 1f
+      uMin: Float = 0f, vMin: Float = 0f, uMax: Float = 1f, vMax: Float = 1f,
+      // The size of the image in pixels when it is a part of its page.
+      regionSize: Option[(Int, Int)] = None
   ) {
     def u(local: Float): Float = uOffset + local * uScale
     def v(local: Float): Float = vOffset + local * vScale
@@ -131,6 +133,8 @@ final class OpenGLRenderer(
   // Pages own the GPU textures, and go with the last texture that shows them.
   private val pages = mutable.HashMap.empty[PageKey, PageState]
   private val pageUses = mutable.HashMap.empty[PageKey, Int]
+  // The size in pixels of each page on the GPU.
+  private val pageSizes = mutable.HashMap.empty[PageKey, (Int, Int)]
   // Only the latest upload of a page is kept; older ones finishing late are deleted.
   private val pageGenerations = mutable.HashMap.empty[PageKey, Int]
   private val maxTextureSize: Int = GL.maxTextureSize
@@ -209,6 +213,10 @@ final class OpenGLRenderer(
   private def viewOf(texture: Texture2D): Option[ImageView] =
     if(texture.id >= 0 && texture.id < textures.size) textures(texture.id) else None
 
+  override def textureSize(texture: Texture2D): Option[Vec2] = viewOf(texture).flatMap { view =>
+    view.regionSize.orElse(pageSizes.get(view.page)).map((w, h) => Vec2(w.toFloat, h.toFloat))
+  }
+
   override def createMaterial(texture: Texture2D, emissive: Float): Material = {
     ensureActive()
     val id = materials.size
@@ -239,6 +247,7 @@ final class OpenGLRenderer(
     if(uses > 0) pageUses(view.page) = uses
     else {
       pageUses.remove(view.page)
+      pageSizes.remove(view.page)
       pages.remove(view.page).foreach {
         case PageReady(handle) => GL.deleteTexture(handle)
         case _ => ()
@@ -306,6 +315,7 @@ final class OpenGLRenderer(
     // Nothing is noted before the GPU has made it.
     val (texture, framebuffer) = framebufferTexture(width, height, page.filter)
     pages(page) = PageReady(texture)
+    pageSizes(page) = (width, height)
     pageUses(page) = 1
     targets += Some(new TargetState(framebuffer, page))
     val textureId = textures.size
@@ -328,6 +338,7 @@ final class OpenGLRenderer(
         case _ => ()
       }
       pages(state.page) = PageReady(texture)
+      pageSizes(state.page) = (width, height)
       state.framebuffer = framebuffer
       target.resized(width, height)
     }
@@ -1294,7 +1305,8 @@ final class OpenGLRenderer(
           uMin = (region.x + 0.5f) / width,
           vMin = (region.y + 0.5f) / height,
           uMax = (region.x + region.width - 0.5f) / width,
-          vMax = (region.y + region.height - 0.5f) / height
+          vMax = (region.y + region.height - 0.5f) / height,
+          regionSize = Some((region.width, region.height))
         )
       case _ =>
         ImageView(PageKey(variant.resourceName, TextureFilter.Nearest, atlasPage = false))
@@ -1317,7 +1329,10 @@ final class OpenGLRenderer(
     val generation = pageGenerations.getOrElse(key, 0) + 1
     pageGenerations(key) = generation
     val loader =
-      try GL.loadTexture2DResource(key.resourceName, key.filter, generateMipmaps = !key.atlasPage).map(_.texture)
+      try GL.loadTexture2DResource(key.resourceName, key.filter, generateMipmaps = !key.atlasPage).map { image =>
+        if(!disposed && pageGenerations.get(key).contains(generation)) pageSizes(key) = (image.width, image.height)
+        image.texture
+      }
       catch { case NonFatal(cause) => Loader.failed[GLTexture](cause) }
     val updated = new DefaultLoader[GLTexture]
     pages.get(key) match {

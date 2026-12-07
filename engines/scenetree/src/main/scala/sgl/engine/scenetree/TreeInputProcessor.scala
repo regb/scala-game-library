@@ -14,15 +14,18 @@ import sgl.geometry.Vec2
   * makes its own events, in the coordinates of a panel, and calls
   * `dispatchInput` itself. An event counts as handled when a node called
   * `setInputAsHandled`.
+  *
+  * @param dispatch hands an event on and says whether it was handled. A
+  *   [[SceneView]] maps the positions from its target to its viewport first.
   */
-class TreeInputProcessor(tree: SceneTree) extends InputProcessor {
+class TreeInputProcessor(dispatch: InputEvent => Boolean) extends InputProcessor {
   private var lastMouse: Option[Vec2] = None
   private val lastTouch = mutable.Map.empty[Int, Vec2]
 
-  private def dispatch(event: InputEvent): Boolean = {
+  def this(tree: SceneTree) = this(event => {
     tree.dispatchInput(event)
     tree.isInputHandled
-  }
+  })
 
   override def keyDown(key: Keys.Key): Boolean = dispatch(InputEvent.Key(key, pressed = true))
   override def keyUp(key: Keys.Key): Boolean = dispatch(InputEvent.Key(key, pressed = false))

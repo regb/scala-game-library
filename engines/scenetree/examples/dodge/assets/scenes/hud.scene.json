@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "resources": [],
+  "nodes": [
+    {"name": "HUD", "type": "sgl.examples.scenetree.dodge.core.Hud"},
+    {"name": "ScoreLabel", "type": "Label", "parent": ".", "props": {
+      "anchorLeft": 0.5,
+      "anchorRight": 0.5,
+      "offsetLeft": -100,
+      "offsetTop": 10,
+      "offsetRight": 100,
+      "offsetBottom": 60,
+      "text": "0",
+      "fontSize": 48,
+      "horizontalAlignment": "Center"
+    }},
+    {"name": "Message", "type": "Label", "parent": ".", "props": {
+      "anchorTop": 0.5,
+      "anchorRight": 1,
+      "anchorBottom": 0.5,
+      "offsetLeft": 20,
+      "offsetTop": -100,
+      "offsetRight": -20,
+      "offsetBottom": 60,
+      "text": "Dodge the Creeps!",
+      "fontSize": 48,
+      "horizontalAlignment": "Center",
+      "verticalAlignment": "Center",
+      "autowrapMode": "Word"
+    }},
+    {"name": "StartButton", "type": "Button", "parent": ".", "props": {
+      "anchorLeft": 0.5,
+      "anchorTop": 1,
+      "anchorRight": 0.5,
+      "anchorBottom": 1,
+      "offsetLeft": -100,
+      "offsetTop": -160,
+      "offsetRight": 100,
+      "offsetBottom": -80,
+      "text": "Start",
+      "fontSize": 40
+    }},
+    {"name": "MessageTimer", "type": "Timer", "parent": ".", "props": {
+      "waitTime": 2,
+      "oneShot": true
+    }}
+  ],
+  "connections": [
+    {"from": "StartButton", "signal": "pressed", "to": ".", "slot": "onStartButtonPressed"},
+    {"from": "MessageTimer", "signal": "timeout", "to": ".", "slot": "onMessageTimerTimeout"}
+  ]
+}

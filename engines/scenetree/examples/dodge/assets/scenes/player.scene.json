@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "resources": [
+    {"id": 1, "type": "Texture", "path": "sprites/player_0.png"},
+    {"id": 2, "type": "Texture", "path": "sprites/player_1.png"}
+  ],
+  "nodes": [
+    {"name": "Player", "type": "sgl.examples.scenetree.dodge.core.Player", "props": {
+      "collisionMask": 2
+    }},
+    {"name": "AnimatedSprite2D", "type": "AnimatedSprite2D", "parent": ".", "props": {
+      "spriteFrames": {"animations": [
+        {"name": "walk", "fps": 8, "loop": true, "frames": [{"res": 1}, {"res": 2}]},
+        {"name": "up", "fps": 8, "loop": true, "frames": [{"res": 2}, {"res": 1}]}
+      ]},
+      "animation": "walk"
+    }},
+    {"name": "CollisionShape2D", "type": "CollisionShape2D", "parent": ".", "props": {
+      "shape": {"type": "CircleShape2D", "radius": 15}
+    }}
+  ],
+  "connections": [
+    {"from": ".", "signal": "areaEntered", "to": ".", "slot": "onAreaEntered"}
+  ]
+}

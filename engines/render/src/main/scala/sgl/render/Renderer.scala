@@ -1,6 +1,7 @@
 package sgl.render
 
 import sgl.assets.{DrawableAsset, RawImageAsset}
+import sgl.geometry.Vec2
 import sgl.util.Loader
 
 /** Uploads what is drawn and draws frames, for any engine.
@@ -31,6 +32,12 @@ trait Renderer {
     * with what went wrong.
     */
   def whenReady(texture: Texture2D): Loader[Texture2D]
+
+  /** The size in pixels of the image a texture shows, once it is known: when
+    * the image has loaded, or right away for a part of an atlas page or the
+    * texture of a target. None for a texture that was released.
+    */
+  def textureSize(texture: Texture2D): Option[Vec2] = None
 
   /** Releases a loaded texture. The texture of a [[TextureTarget]] goes with
     * its target instead.

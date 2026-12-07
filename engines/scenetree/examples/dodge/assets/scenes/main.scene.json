@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "resources": [
+    {"id": 1, "type": "Scene", "path": "scenes/player.scene.json"},
+    {"id": 2, "type": "Scene", "path": "scenes/mob.scene.json"},
+    {"id": 3, "type": "Scene", "path": "scenes/hud.scene.json"},
+    {"id": 4, "type": "Audio", "path": "sounds/hit.wav"}
+  ],
+  "nodes": [
+    {"name": "Main", "type": "sgl.examples.scenetree.dodge.core.Main", "props": {
+      "mobScene": {"res": 2},
+      "seed": 7
+    }},
+    {"name": "ColorRect", "type": "ColorRect", "parent": ".", "props": {
+      "anchorRight": 1,
+      "anchorBottom": 1,
+      "color": [0.21, 0.33, 0.4, 1]
+    }},
+    {"name": "Camera2D", "type": "Camera2D", "parent": ".", "props": {
+      "position": [240, 360]
+    }},
+    {"name": "Player", "instance": {"res": 1}, "parent": "."},
+    {"name": "StartPosition", "type": "Node2D", "parent": ".", "props": {
+      "position": [240, 450]
+    }},
+    {"name": "MobTimer", "type": "Timer", "parent": ".", "props": {
+      "waitTime": 0.5
+    }},
+    {"name": "ScoreTimer", "type": "Timer", "parent": "."},
+    {"name": "StartTimer", "type": "Timer", "parent": ".", "props": {
+      "waitTime": 2,
+      "oneShot": true
+    }},
+    {"name": "HUD", "instance": {"res": 3}, "parent": "."},
+    {"name": "DeathSound", "type": "AudioStreamPlayer", "parent": ".", "props": {
+      "stream": {"res": 4}
+    }}
+  ],
+  "connections": [
+    {"from": "Player", "signal": "hit", "to": ".", "slot": "gameOver"},
+    {"from": "MobTimer", "signal": "timeout", "to": ".", "slot": "onMobTimerTimeout"},
+    {"from": "ScoreTimer", "signal": "timeout", "to": ".", "slot": "onScoreTimerTimeout"},
+    {"from": "StartTimer", "signal": "timeout", "to": ".", "slot": "onStartTimerTimeout"},
+    {"from": "HUD", "signal": "startGame", "to": ".", "slot": "newGame"}
+  ]
+}

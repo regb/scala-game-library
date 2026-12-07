@@ -357,7 +357,16 @@ object NodeRegistry {
 
 object NodeTypes {
   /** The node types of the engine. */
-  lazy val builtin: NodeRegistry = NodeRegistry(Node.nodeType, CanvasItem.nodeType, Node2D.nodeType, Timer.nodeType)
+  lazy val builtin: NodeRegistry = NodeRegistry(
+    Node.nodeType, CanvasItem.nodeType, Node2D.nodeType, Timer.nodeType,
+    CanvasLayer.nodeType, Sprite2D.nodeType, AnimatedSprite2D.nodeType, Camera2D.nodeType,
+    Polygon2D.nodeType, Line2D.nodeType,
+    Control.nodeType, ColorRect.nodeType, Panel.nodeType, Label.nodeType, TextureRect.nodeType, Button.nodeType,
+    Container.nodeType, BoxContainer.nodeType, VBoxContainer.nodeType, HBoxContainer.nodeType,
+    CenterContainer.nodeType, MarginContainer.nodeType,
+    CollisionObject2D.nodeType, Area2D.nodeType, CollisionShape2D.nodeType,
+    AudioStreamPlayer.nodeType
+  )
 
   /** A registry of the node types of a tuple of classes, found as givens:
     * `NodeTypes.of[(Player, Enemy)]`. For one class, `NodeTypes.of[Player *: EmptyTuple]`

@@ -5,6 +5,7 @@ import scala.deriving.Mirror
 import scala.reflect.ClassTag
 
 import sgl.geometry.Vec2
+import sgl.render.Color
 
 /** What kind of value a property holds, as plain data.
   *
@@ -41,6 +42,10 @@ enum PropertyKind {
   */
 object ResourceKinds {
   val Scene = "Scene"
+  /** An image, [[Texture2D]], by the path of its file in the assets. */
+  val Texture = "Texture"
+  /** A sound, [[AudioStream]], by the path of its file in the assets. */
+  val Audio = "Audio"
 }
 
 /** A value loaded from an asset path and shared between nodes, Godot's
@@ -185,7 +190,7 @@ object PropertyCodec {
 
   // Floats are written through their shortest decimal form, so that 0.1f is
   // saved as 0.1 and not as the double closest to the float.
-  private def floatJson(f: Float): Json = Json.Num(java.lang.Double.parseDouble(java.lang.Float.toString(f)))
+  private[scenetree] def floatJson(f: Float): Json = Json.Num(java.lang.Double.parseDouble(java.lang.Float.toString(f)))
 
   given PropertyCodec[Float] = simple[Float](PropertyKind.Number(None, None, None))(floatJson)(
     { case Json.Num(n) => n.toFloat },
@@ -203,6 +208,22 @@ object PropertyCodec {
     { case Json.Arr(Vector(Json.Num(x), Json.Num(y))) => Vec2(x.toFloat, y.toFloat) },
     "an array of two numbers [x, y]"
   )
+
+  /** Colors are written `[red, green, blue, alpha]`, each from 0 to 1, as
+    * Godot's `Color(r, g, b, a)`. Reading also accepts `[red, green, blue]`
+    * and the hexadecimal `"#rrggbb"` or `"#rrggbbaa"`.
+    */
+  given colorCodec: PropertyCodec[Color] = new PropertyCodec[Color] {
+    def kind: PropertyKind = PropertyKind.Color
+    def encode(c: Color, context: EncodeContext): Json =
+      Json.arr(floatJson(c.red), floatJson(c.green), floatJson(c.blue), floatJson(c.alpha))
+    def decode(json: Json, context: DecodeContext): Either[String, Color] = json match {
+      case Json.Arr(Vector(Json.Num(r), Json.Num(g), Json.Num(b), Json.Num(a))) => Right(Color(r.toFloat, g.toFloat, b.toFloat, a.toFloat))
+      case Json.Arr(Vector(Json.Num(r), Json.Num(g), Json.Num(b))) => Right(Color(r.toFloat, g.toFloat, b.toFloat))
+      case Json.Str(hex) => ColorNames.fromHex(hex).toRight(s"expected a color \"#rrggbb\" or \"#rrggbbaa\", got \"$hex\"")
+      case other => Left(s"expected a color [red, green, blue, alpha], got ${other.describe}")
+    }
+  }
 
   given PropertyCodec[NodePath] = simple[NodePath](PropertyKind.NodePath)(p => Json.Str(p.path))(
     { case Json.Str(s) => NodePath(s) },

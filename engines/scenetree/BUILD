@@ -13,8 +13,13 @@ scala_library(
     # it, which needs the code of the library, not an interface jar.
     build_ijar = False,
     visibility = ["//visibility:public"],
+    # The renderer's handles and interfaces (Painter2D, Render2D, Color) are
+    # plain values: a tree without a renderer, headless, never touches GL.
+    # Only SceneTreeApp creates the OpenGL renderer.
+    exports = ["//engines/render:sgl-render"],
     deps = [
         "//core:sgl-core",
+        "//engines/render:sgl-render",
     ],
 )
 
@@ -37,6 +42,7 @@ scala_test(
     srcs = glob(
         ["src/test/scala/**/*.scala"],
         exclude = [
+            "src/test/scala/sgl/engine/scenetree/gl/*.scala",
             "src/test/scala/sgl/engine/scenetree/smoke/*.scala",
             "src/test/scala/sgl/engine/scenetree/testnodes/*.scala",
         ],
@@ -46,6 +52,30 @@ scala_test(
         ":sgl-scenetree",
         ":sgl-scenetree-testnodes",
         "//core:sgl-core",
+        "//engines/render:sgl-render",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
+)
+
+# Trees drawn with a real OpenGL context, in software, without a display.
+scala_test(
+    name = "sgl-scenetree-gl-tests",
+    srcs = glob(["src/test/scala/sgl/engine/scenetree/gl/*.scala"]),
+    env = {
+        "DISPLAY": "",
+        "EGL_PLATFORM": "surfaceless",
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+        "WAYLAND_DISPLAY": "",
+    },
+    scalacopts = SGL_SCALACOPTS,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":sgl-scenetree",
+        "//backends/desktop-jvm-shared",
+        "//backends/headless-opengl:sgl-headless-opengl",
+        "//backends/lwjgl-shared:sgl-lwjgl-shared",
+        "//core:sgl-core",
+        "//engines/render:sgl-render",
         "@maven//:org_scalatest_scalatest_3",
     ],
 )

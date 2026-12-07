@@ -16,19 +16,22 @@ import sgl.geometry.Vec2
   * Input is not a member: the host pushes events with
   * [[SceneTree.dispatchInput]], and the clock with [[SceneTree.frame]].
   *
-  * The next members, for drawing and sound, come with the renderer:
-  * `target: RenderTarget` (the screen, or a texture for an editor panel) and
-  * `audio`. They will have defaults that do nothing, so that a headless host
-  * stays as it is.
+  * Drawing is not a member either: the host draws the tree where it wants,
+  * with [[CanvasDrawer]] ([[SceneView]] does both).
   */
 trait TreeHost {
-  /** The size of the area the tree is shown in, in pixels. */
+  /** The size of the area the tree is shown in, in the units the game sees:
+    * pixels, unless the host stretches a base size over its target.
+    */
   def viewportSize: Vec2
 
-  /** Where scenes, and later textures, sounds and fonts, are loaded from by
-    * asset path. [[SceneTree.changeSceneToFile]] loads through it.
+  /** Where scenes, textures and sounds are loaded from by asset path.
+    * [[SceneTree.changeSceneToFile]] loads through it.
     */
   def resources: ResourceLoader
+
+  /** What plays sounds. Silent by default. */
+  def audio: TreeAudio = TreeAudio.silent
 }
 
 object TreeHost {
@@ -128,6 +131,19 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   private var treeOrderCache: Array[Node] | Null = null
   private var processOrderCache: Array[Node] | Null = null
 
+  private var camera2DValue: Camera2D | Null = null
+
+  /** The controls' share of input and their layout. */
+  val gui: Gui = new Gui(this)
+
+  /** The areas of the tree and their overlaps. */
+  private[scenetree] val world2D: World2D = new World2D(this)
+
+  /** Draws the collision shapes while the game runs, Godot's "Visible
+    * Collision Shapes" debug option. They are always drawn in edit mode.
+    */
+  var debugCollisionsHint: Boolean = false
+
   root.enterAsRoot(this)
 
   def isEditMode: Boolean = mode == TreeMode.Edit
@@ -166,6 +182,7 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
     if(frameRunning) throw new IllegalStateException("SceneTree.frame cannot be called from inside a frame")
     frameRunning = true
     try {
+      gui.layout()
       val step = 1.0 / physicsTicksPerSecond
       accumulator += delta
       var steps = 0
@@ -198,6 +215,7 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
         if((node.getTree eq this) && node.canProcess) node.runPhysicsProcess(step, !isEditMode, runsCallbacks(node))
         i += 1
       }
+      if(!isEditMode) world2D.step()
       tickTimers(step, physics = true)
     } finally {
       physicsStepRunning = false
@@ -257,8 +275,10 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   /** Hands an event to the nodes, Godot's `Viewport.push_input`.
     *
     * The input state is updated first, then `input` runs on every node in
-    * reverse tree order (the last child first), then `unhandledInput`, until
-    * a node calls `setInputAsHandled`.
+    * reverse tree order (the last child first), then the controls get it
+    * (`guiInput` of the control under the pointer, see [[Gui]]), then
+    * `unhandledInput`, until a node calls `setInputAsHandled`. Controls get
+    * nothing in edit mode.
     */
   def dispatchInput(event: InputEvent): Unit = {
     input.update(event)
@@ -270,6 +290,7 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
       if((node.getTree eq this) && node.canProcess && runsCallbacks(node)) node.runInput(event)
       i -= 1
     }
+    if(!inputHandled && !isEditMode) gui.dispatch(event)
     i = nodes.length - 1
     while(i >= 0 && !inputHandled) {
       val node = nodes(i)
@@ -307,6 +328,49 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
     }
     processOrderCache.notNull
   }
+
+  // ---------------------------------------------------------------------------
+  // The viewport.
+
+  /** The camera the main canvas is seen through, Godot's
+    * `Viewport.get_camera_2d`: the one made current, or else the first
+    * enabled [[Camera2D]] in tree order.
+    */
+  def camera2D: Option[Camera2D] = {
+    val current = camera2DValue
+    if(current != null && (current.notNull.getTree eq this) && current.notNull.enabled) Some(current.notNull)
+    else {
+      camera2DValue = null
+      treeOrder.iterator.collectFirst { case c: Camera2D if c.enabled => c } match {
+        case Some(c) =>
+          camera2DValue = c
+          c.resetSmoothing()
+          Some(c)
+        case None => None
+      }
+    }
+  }
+
+  private[scenetree] def makeCurrent(camera: Camera2D): Unit = camera2DValue = camera
+
+  private[scenetree] def isCurrent(camera: Camera2D): Boolean = camera2D.exists(_ eq camera)
+
+  /** Replaces the camera for the main canvas: a host that shows the world
+    * its own way, as the editor's viewport with its pan and zoom. None to see
+    * it through the current camera.
+    */
+  var canvasTransformOverride: Option[Transform2D] = None
+
+  /** From the main canvas to the viewport, Godot's
+    * `Viewport.canvas_transform`: the camera's, or the identity without one.
+    */
+  def canvasTransform: Transform2D = canvasTransformOverride match {
+    case Some(t) => t
+    case None => camera2D.map(_.canvasTransform).getOrElse(Transform2D.Identity)
+  }
+
+  /** Every node of the tree, parents before children. */
+  private[scenetree] def nodesInTreeOrder: Array[Node] = treeOrder
 
   // ---------------------------------------------------------------------------
   // Groups.
