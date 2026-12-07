@@ -1,0 +1,385 @@
+# A node engine and an editor on top of core
+
+Status: proposal, nothing implemented.
+
+## Goal
+
+SGL claims that `core` is enough to build an engine on, and that Screen2D and GameObject are two
+engines among others. This design tests the claim with the engine that is furthest from what we
+have: a Godot-like one, where a game is a tree of nodes described in scene files, and where those
+files are made in a graphical editor.
+
+It has two parts:
+
+- **`engines/scenetree`**, a third engine. Nodes, scenes as data, signals. It depends on
+  `//core:sgl-core` only.
+- **`editor/`**, an SGL application built with that engine: scene dock, inspector, 2D viewport,
+  file dock, play button.
+
+The test is passed if neither part needs anything from `engines/gameobject` or `engines/screen2d`,
+and if what they need from core and do not find is a short list. The list expected so far is in
+[What this asks of core](#what-this-asks-of-core).
+
+## Why a new engine and not an editor for GameObject
+
+GameObject is built against being edited. A scene is Scala code (`Scene.load`), a component takes
+its dependencies as constructor parameters typed with what the object has
+(`TypedObject[Spatial2D & Collider]`), components are never detached, and composition mistakes are
+compile errors. All of that is the point of the engine, and none of it survives an inspector that
+adds a component at runtime from a file.
+
+An editor needs the opposite: objects made by a constructor without arguments, then configured
+through properties that can be listed, read, written and saved. That is Godot's node model, so the
+engine is new, and GameObject stays as it is.
+
+## Overview
+
+```
+ editor/           EditorApp: panels, commands, undo, play mode        (JVM first)
+   gui/            immediate-mode widgets, docking, text fields
+ ──────────────────────────────────────────────────────────────────────
+ engines/scenetree SceneTree, Node, Node2D, Control, Signal, PackedScene
+                   NodeType (properties, derived at compile time)
+ engines/render    Painter2D, Render2D, textures, the OpenGL 2D renderer (moved here)
+ ──────────────────────────────────────────────────────────────────────
+ core              OpenGLProvider, Input, WindowProvider, SystemProvider,
+                   AudioProvider, assets and AssetReloads, geometry, JSON
+ ──────────────────────────────────────────────────────────────────────
+ backends          desktop-lwjgl, html5 (WebGL), desktop-native
+```
+
+Three decisions shape the rest. Each is argued in its section.
+
+1. **The engine draws on OpenGL**, through the 2D painter that GameObject has today, moved out of
+   that engine so both can use it. It runs on LWJGL, WebGL and Scala Native, and a game is drawn
+   into a panel of the editor through a render target.
+2. **The editor is built per project**, with the game's code linked in. Scripts are compiled Scala,
+   so the editor cannot load them the way Godot loads GDScript. A Bazel macro produces
+   `//mygame:editor` the same way `sgl_desktop_lwjgl_app` produces a game.
+3. **Play runs in the editor's process**, as a second scene tree. The editor owns its clock, input
+   and drawing, so pause, step and live inspection need no debugger protocol.
+
+## The engine: `sgl.engine.scenetree`
+
+### Nodes
+
+Inheritance, as in Godot, where GameObject uses composition:
+
+```scala
+class Node {
+  var name: String
+  def parent: Option[Node]
+  def children: IndexedSeq[Node]
+  def addChild(node: Node): Unit
+  def removeChild(node: Node): Unit
+  def queueFree(): Unit                       // removed at the end of the frame
+  def node[A <: Node](path: String): A        // "../Player/Sprite"
+  def tree: SceneTree                         // only while inside a tree
+
+  protected def enterTree(): Unit = ()
+  protected def ready(): Unit = ()            // children are ready first
+  protected def process(dt: Float): Unit = ()
+  protected def physicsProcess(dt: Float): Unit = ()
+  protected def input(event: InputEvent): Unit = ()
+  protected def exitTree(): Unit = ()
+}
+
+class CanvasItem extends Node { var visible; var modulate; var zIndex; protected def draw(painter: Painter2D): Unit }
+class Node2D extends CanvasItem { var position: Vec2; var rotation: Float; var scale: Vec2 }
+class Control extends CanvasItem { anchors, offsets, minimum size, mouse filter }
+```
+
+First set of built-in nodes: `Sprite2D`, `AnimatedSprite2D`, `Label`, `Camera2D`, `Timer`,
+`AudioPlayer`, `Area2D` with `CollisionShape2D` (on `sgl.geometry.Collisions`), `Panel`, `Button`,
+`VBox`/`HBox`, and `TileMap` in `extensions/tiled-scenetree`. No physics bodies and no 3D at first.
+
+`Signal[A]` is a typed list of listeners, disconnected when the listening node leaves the tree:
+
+```scala
+class Player extends Sprite2D {
+  @exported var speed: Float = 120f
+  val died = Signal[Unit]()
+  @slot def onCoinPicked(coin: Node): Unit = ...
+}
+```
+
+### The tree owns the platform
+
+Core has ambient state: `sgl.Input` is a global object with one `InputProcessor` slot, and the
+window size is `Window.width` on the app. A node must use neither. `SceneTree` takes the input
+processor and hands nodes `InputEvent` values and an action map (`tree.input.isPressed("jump")`),
+and the size a game sees is `tree.viewportSize`. Audio and asset loading go through the tree too.
+
+This is what makes a game embeddable. A tree is constructed from a `TreeHost`:
+
+```scala
+trait TreeHost {
+  def viewportSize: Vec2
+  def target: RenderTarget        // the screen for a game, a texture for an editor panel
+  def resources: ResourceLoader   // textures, sounds, fonts, scenes, by asset path
+  def audio: AudioOut
+}
+```
+
+A game app provides a host that is the whole window. The editor provides one per viewport panel,
+and feeds it the input events that fall inside the panel, in the panel's coordinates.
+
+### Drawing: OpenGL, through a shared 2D renderer
+
+Core offers two ways to draw: `CanvasProvider` and raw `OpenGLProvider`. OpenGL is the general
+one: batching, shaders, render targets, and 3D later. But core stops at the GL calls. What turns
+them into something a game draws with (`Painter2D`, `Render2D`, `Texture2D`, `Baked2D`, `Effect2D`,
+the batch, the atlas pages, the text) is `opengl/OpenGLRenderer.scala`, inside `engines/gameobject`,
+and it reads the clear color, the cameras and `Bloom` from a `World`.
+
+A second engine must not write that again, so the first piece of work is to move it:
+
+- **`//engines:sgl-render`** (or a package of core, to decide): the painter interfaces, the handles
+  and the OpenGL implementation. It depends on core only. A frame is described by values passed
+  in, not read from a world:
+
+  ```scala
+  final case class Frame2D(target: RenderTarget, clear: Color, camera: Vec2, viewport: Vec2, bloom: Option[Bloom])
+  renderer.draw(frame) { render2D => … }
+  ```
+
+- **`engines/gameobject`** keeps its components and systems, and builds the `Frame2D` from its
+  world. Its public API does not change.
+- **`engines/scenetree`** builds the `Frame2D` from its tree: the current `Camera2D` node, the
+  host's target.
+
+`RenderTarget` is new: the screen, or a texture. Core already has `genFramebuffer(texture)`, and
+the renderer already draws to one for bloom. The editor gives each viewport panel a texture target
+and draws it as an image, which also gives thumbnails of scenes.
+
+Nodes draw with `Painter2D` as it is. Its points are already in the space of the drawing, so
+`Node2D` applies its transform the way `SpriteRenderSystem` does with `globalAffine`.
+
+Two consequences. The engine and the editor run where OpenGL does (LWJGL, WebGL, Scala Native),
+not on AWT or the Android Canvas. And all text, the editor's included, is the built-in
+`PortableFont` until the font design for OpenGL is done, which makes the editor its first heavy
+user.
+
+### Properties without reflection
+
+The inspector and the scene files both need to list a node's properties, and Scala.js and Scala
+Native have no runtime reflection. A Scala 3 macro derives the description at compile time:
+
+```scala
+object Player { given NodeType[Player] = NodeType.derived }
+```
+
+`NodeType.derived` collects the `@exported var`s and `@slot` methods of the class, requires a
+constructor without parameters, and links to the `NodeType` of the parent class. It produces:
+
+```scala
+trait NodeType[A <: Node] {
+  def name: String                      // "game.Player"
+  def parent: Option[NodeType[?]]
+  def create(): A
+  def properties: Vector[Property[A, ?]]   // name, get, set, default, PropertyKind, hints
+  def signals: Vector[SignalInfo[A]]
+  def slots: Vector[SlotInfo[A]]
+}
+```
+
+Each property type has a `PropertyCodec[T]` that gives its JSON form and its `PropertyKind`
+(`Bool`, `Number(min, max, step)`, `Text`, `Vec2`, `Color`, `Enum(cases)`, `Resource(kind)`,
+`NodePath`, `List(of)`). The kind is plain data in the engine. The editor maps a kind to a widget,
+so the engine knows nothing of the editor.
+
+There is no classpath scanning either, so a game lists its types:
+`override def nodeTypes = NodeTypes.builtin ++ NodeTypes.of[(Player, Enemy, Coin)]`. A Bazel step
+could generate that list later.
+
+### Scenes
+
+A scene is a text asset, `scenes/level1.scene.json`, parsed with core's JSON:
+
+```json
+{
+  "format": 1,
+  "resources": [
+    {"id": 1, "type": "Texture", "path": "sprites/player.png"},
+    {"id": 2, "type": "Scene",   "path": "scenes/coin.scene.json"}
+  ],
+  "nodes": [
+    {"name": "Level",  "type": "Node2D"},
+    {"name": "Player", "type": "game.Player", "parent": ".",
+     "props": {"position": [120, 80], "texture": {"res": 1}, "speed": 140}},
+    {"name": "Coin1",  "instance": {"res": 2}, "parent": ".", "props": {"position": [300, 80]}}
+  ],
+  "connections": [
+    {"from": "Coin1", "signal": "picked", "to": "Player", "slot": "onCoinPicked"}
+  ]
+}
+```
+
+Only the properties that differ from a fresh instance are written, one node per line group, so
+diffs stay readable. An instanced scene stores its overrides. `PackedScene.instantiate()` builds the
+nodes through the registry, and reports an unknown type or property with the file and the node.
+
+Resources are named by asset path. Core already resolves a drawable from a path
+(`AssetRuntime.drawableAssetFromUri`, used by Tiled); the same is needed for sounds, fonts and
+text.
+
+Because scenes are assets, the existing hot reload applies: a game running on its own with
+`DesktopAssetDirectory` reloads a scene when the editor saves it.
+
+## The editor
+
+```
+┌ Scene  Project  Help ──────────────────────── ▶ Play  ⏸  ⏹  ⏭ ────────────┐
+├──────────────┬──────────────────────────────────────────┬─────────────────┤
+│ Scene        │  level1.scene*   coin.scene              │ Inspector       │
+│ ▾ Level      │ ┌──────────────────────────────────────┐ │ Player          │
+│   ▸ Player   │ │                                      │ │ ▾ Player        │
+│     Coin1    │ │        2D viewport                   │ │   speed   [140] │
+│     Camera   │ │   grid, pan, zoom, selection box,    │ │ ▾ Sprite2D      │
+│              │ │   move / rotate / scale handles      │ │   texture [▣ …] │
+├──────────────┤ │                                      │ │ ▾ Node2D        │
+│ Files        │ │                                      │ │   position x  y │
+│ ▾ sprites    │ └──────────────────────────────────────┘ │   rotation  [0] │
+│   player.png ├──────────────────────────────────────────┤ │   scale    x  y │
+│ ▾ scenes     │ Output                                   │ ▸ Signals       │
+│   level1     │ > scene saved                            │                 │
+└──────────────┴──────────────────────────────────────────┴─────────────────┘
+```
+
+### Built per project
+
+The editor has to create a `Player`, show its `speed` and run its `process`. Those are compiled
+Scala classes, so they are linked into the editor:
+
+```python
+sgl_editor(
+    name = "editor",
+    core_abstract_class = "game.core.AbstractApp",
+    assets = "assets",
+    deps = [":core"],
+)
+```
+
+`bazel run //mygame:editor` starts it. The macro generates a main that mixes `EditorApp` with the
+game's app trait on the LWJGL backend, and passes the path of the asset folder in the source tree
+(from `BUILD_WORKSPACE_DIRECTORY`), since the editor writes there and not in the runfiles.
+
+A change to Scala code means a rebuild and a restart, as a domain reload in Unity. The editor
+makes it cheap: it keeps its session (open scenes, unsaved changes, selection, layout) in
+`.sgl-editor/session.json` and restores it on start, so running under `ibazel` gives an edit,
+save, a few seconds, and the editor is back where it was. Changes to scenes and property values
+never need it.
+
+### Model, commands, undo
+
+An open scene is a `SceneDocument`: a tree of real nodes instantiated in edit mode, in which
+`ready`, `process` and `input` are not called (a type can opt in, as `@tool` does in Godot), with a
+selection and an undo stack. A custom node is therefore drawn in the viewport by its own `draw`,
+with its real properties.
+
+Every change is a `Command` with `run` and `undo`: `SetProperty`, `AddNode`, `RemoveNode`,
+`Reparent`, `Reorder`, `Rename`, `Connect`. Panels never write to a node. Commands of one drag are
+merged into one undo step. Saving serializes the tree.
+
+### GUI
+
+The editor's own interface is immediate-mode, on the shared `Painter2D` and input events, in the
+manner of `extras/Ui.scala` (boxes, `tapped(box)`) grown to what an editor needs: split docks and
+tabs, tree, property grid, text field with caret, selection and clipboard, number field that is
+dragged, dropdown, menu bar, popup, scroll area.
+
+Godot builds its editor from its own `Control` nodes. That is the stronger test, but it requires a
+complete retained toolkit before the first panel shows. Immediate mode keeps all state in the
+document and is a fraction of the code. The engine's `Control` nodes stay a small set for games.
+If the toolkit of PR #32 lands, its widgets should be looked at before writing these.
+
+### Viewport
+
+Draws the document into its texture target, with a camera that carries the pan and zoom, then the overlay: grid,
+origin, bounds of the selection, handles. Picking uses `CanvasItem.editorBounds`, which built-in
+nodes define and a custom node can override. Dropping an image from the file dock creates a
+`Sprite2D`; dropping a scene instances it.
+
+### Play
+
+Play serializes the document in memory and instantiates it into a second `SceneTree`, hosted by
+the viewport panel (or by the whole window, with a toggle). The editor calls its `frame`, so pause
+and single step are a flag. While it runs, the scene dock shows the running tree and the inspector
+edits live nodes, as Godot's remote tree does, without a protocol. Stop drops the tree; the
+document was never touched.
+
+An exception thrown by a node is caught at the frame boundary, pauses the game, and goes to the
+output panel with the node's path. An infinite loop in game code freezes the editor: that is the
+cost of one process. The alternative, for when it matters, is to `bazel run` the game target next
+to the editor and let asset hot reload carry scene changes to it.
+
+## What this asks of core
+
+From reading the code. The spike in phase 0 is there to confirm and complete it.
+
+| Need | In core today | Proposal |
+| --- | --- | --- |
+| Draw 2D from a second engine | Raw OpenGL. The batched painter is inside GameObject and reads its `World` | Move the 2D renderer to a target both engines depend on, with the frame passed in |
+| Draw into part of the window | The renderer draws to the screen; core has `genFramebuffer` | A `RenderTarget` in the shared renderer |
+| Fonts on OpenGL | The built-in `PortableFont` only | The font design in progress; the editor works without it |
+| Mouse cursor shape | none | `Window.setCursor(Arrow, Text, ResizeH, ResizeV, Move, Hand)` |
+| Window title | set once by the build macro | `Window.setTitle`, for the name of the scene and its unsaved mark |
+| Text editing | `textInput`, `keyRepeated`, clipboard are there | none |
+| Modifier keys, double click | key state is there | done in the editor's input layer |
+| Asset by path | drawables only (`drawableAssetFromUri`) | the same for audio, font, text and binary |
+| Files of the project: list, write, watch | none; core reads packaged resources | not core. A `ProjectFiles` trait in `editor/`, implemented on the JVM |
+| One input consumer per app | `sgl.Input` is global | no change; the tree owns it and nodes go through the tree |
+
+The first row is the main result: between the GL calls of core and an engine there is a layer
+that every engine needs and that only one has. The input row says something close: core assumes
+that one game is the whole application. An engine can hide that, which is what `SceneTree` and
+`TreeHost` do.
+
+## Plan
+
+0. **Shared renderer, then a spike.** Move the 2D renderer out of `engines/gameobject`, with
+   `Frame2D` and `RenderTarget`; the GameObject tests and examples must pass unchanged. Then
+   `Node`, `Node2D`, `Sprite2D` and `SceneTree` with a scene built in code, on LWJGL and WebGL,
+   and two trees in one window, each in its target with its input. This validates decisions 1
+   and 3 and corrects the table above.
+1. **Engine.** `NodeType.derived`, codecs, scene files, instancing, signals, the first set of
+   nodes, headless tests. A small example game made of scene files written by hand.
+2. **Editor shell.** `gui`, docks, scene dock, inspector, viewport with select and move, commands
+   and undo, open and save, `sgl_editor`.
+3. **Play.** The second tree, pause and step, running tree in the dock, output panel, session
+   restore.
+4. **Editing comfort.** File dock and drops, editing instanced scenes and their overrides, signal
+   connections, rotate and scale handles, anchors of `Control`, cursors.
+5. **Beyond.** 3D, a tile map editor, an animation editor, the editor in the browser, scene files
+   checked at build time against the node types.
+
+## Open questions
+
+- **Where the shared renderer goes.** A target next to the engines, or core. Core is the honest
+  answer to "an engine needs only core", and makes core larger.
+- **One process or two for Play.** One is proposed. Two is safer against game code that hangs, and
+  costs a protocol for the running tree.
+- **Immediate-mode editor GUI or `Control` nodes.** Immediate is proposed.
+- **Where it lives.** `engines/scenetree` and `editor/` in this repository, or a repository of its
+  own under `~/vcs/opensource/sgl/` that consumes SGL as the games do, which would also test the
+  public Bazel rules.
+
+## Decisions taken (2026-12-07)
+
+- **Godot is the reference.** The aim is a close clone that feels familiar to a Godot user: the
+  same node names (`Node2D`, `Sprite2D`, `CanvasItem`, `Control`, `Timer`, `Area2D`), the same
+  lifecycle (`ready`, `process(delta)`, `physicsProcess(delta)`, `input(event)`, without the
+  underscore), `addChild`, `getNode`, `queueFree`, groups, signals with `connect` and `emit`, and
+  the same editor layout, docks and shortcuts. Where SGL has to differ (compiled Scala scripts,
+  rebuild on code change) the difference is stated, not hidden.
+- **OpenGL**, through the shared renderer.
+- **One process**: `object EditorMain extends LwjglApp with AbstractApp with EditorApp`, generated
+  by `sgl_editor`. The published game is `LwjglApp with AbstractApp` and never depends on
+  `//editor`.
+  - `SceneTreeApp` leaves the lifecycle overridable (`GameObjectEngineApp` makes `create` and
+    `frame` final), so that `EditorApp`, last in the linearization, decides what is hosted.
+  - There is one app instance for a whole editor session. Game state lives in nodes, created on
+    Play and dropped on Stop. The app trait holds configuration only.
+- **Experimental.** Everything stays on the branch `worktree-editor-design`: nothing is pushed or
+  merged. Changes to `core` are kept to the minimum, and each one is listed in the table above.
+  Existing engines keep their public API.
