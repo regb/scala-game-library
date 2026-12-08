@@ -36,10 +36,12 @@ trait DesktopSystemProvider extends SystemProvider with PartsResourcePathProvide
       is
     }
 
+    // Text assets are UTF-8, as on every other backend, whatever the default
+    // encoding of the system is.
     override def loadText(asset: sgl.assets.TextAsset): Loader[Array[String]] = {
       FutureLoader {
         val is = openAsset(asset.resourceName)
-        try scala.io.Source.fromInputStream(is).getLines().toArray finally is.close()
+        try scala.io.Source.fromInputStream(is)(scala.io.Codec.UTF8).getLines().toArray finally is.close()
       }
     }
 

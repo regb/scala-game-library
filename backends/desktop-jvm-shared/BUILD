@@ -21,7 +21,23 @@ scala_library(
 
 scala_test(
     name = "desktop-jvm-shared-tests",
-    srcs = glob(["src/test/**/*.scala"]),
+    srcs = glob(
+        ["src/test/**/*.scala"],
+        exclude = ["src/test/scala/sgl/desktop/TextAssetEncodingSuite.scala"],
+    ),
+    scalacopts = SGL_SCALACOPTS,
+    deps = [
+        ":desktop-jvm-shared",
+        "//core:sgl-core",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
+)
+
+# In a JVM whose default encoding is not UTF-8, as before Java 18 on Windows.
+scala_test(
+    name = "text-asset-encoding-test",
+    srcs = ["src/test/scala/sgl/desktop/TextAssetEncodingSuite.scala"],
+    jvm_flags = ["-Dfile.encoding=US-ASCII"],
     scalacopts = SGL_SCALACOPTS,
     deps = [
         ":desktop-jvm-shared",
