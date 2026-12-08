@@ -45,6 +45,77 @@ Build it with an OpenGL backend rule such as `sgl_desktop_lwjgl_app`, `sgl_html5
 `sgl_desktop_native_app(backend_app = "NativeOpenGLApp")`. Add `@sgl//engines:sgl-gameobject` to
 the core library's `deps`.
 
+## Save slots and settings
+
+Require `sgl.SaveComponent` in the shared game trait with `this: SaveComponent =>`. On desktop,
+set `file_save = "mygame.save"` on the app rule. This mixes `FileSaveComponent` into the generated
+app. The game uses `Save` without depending on a desktop backend.
+
+Use `SaveSlots` for stable slot IDs and a versioned game payload. Keep unfinished
+play in memory and commit only when the player confirms the checkpoint.
+
+```scala
+import sgl.SaveSlots
+
+// The shared game trait has this: SaveComponent =>
+// Supply a codec for the game's own Progress type.
+private lazy val slots = new SaveSlots(Save, Vector("1", "2", "3"), progressCodec)
+
+// After confirming a victory:
+slots.commit(id, reward, System.currentTimeMillis)
+
+// In Options, write a separate key only on Apply. Cancel discards the draft.
+Save.putBoolean("settings.highContrast", draftHighContrast)
+```
+
+A `SaveSlots.Codec[Progress](version, encode, decode)` encodes the current
+payload to a string. Its decoder takes the stored version and payload, and
+returns `None` for unsupported versions or invalid data. Read `slots.entries`
+for the title menu. A missing slot is `Slot.Empty`; an unsupported or corrupt
+slot is `Slot.Unreadable` and cannot be overwritten by `commit`.
+
+`slots.latest` chooses Continue by a persisted order, not the clock. Read
+`Checkpoint.updatedAtMillis` for display only. Loading does not write anything.
+Call `slots.markUsed(id)` if Continue should track opens as well as commits.
+Use `SaveSlots.latest(entries)` if you already read the slot menu. If your
+game orders Continue differently, choose a readable checkpoint from
+`entries` yourself. Settings stay under separate keys.
+
+Each slot commit or recency update is one backend `putString`. On desktop,
+`FileSave` stages the file beside the destination, then attempts atomic
+replacement and falls back to regular replacement if unsupported. A failed
+write before replacement leaves the previous file intact. Use a single writer
+and report I/O errors; this is not a power-loss guarantee.
+
+### Desktop paths and headless restarts
+
+For a relative `file_save`, SGL puts the file in a directory named after the save's stem under
+the user's data directory:
+
+| Platform | Location for `mygame.save` |
+| --- | --- |
+| Linux | `$XDG_DATA_HOME/mygame/mygame.save`, or `~/.local/share/mygame/mygame.save` if the variable is unset, empty, or relative |
+| macOS | `~/Library/Application Support/mygame/mygame.save` |
+| Windows | `%APPDATA%\mygame\mygame.save`, with `~/AppData/Roaming` as the fallback data directory |
+
+If that file is absent and a save exists at the old working-directory path, the desktop
+component copies it to the new location. Absolute paths bypass this lookup.
+
+For a headless persistence test, create a path with
+`Files.createTempDirectory("save-test").resolve("game.save")`. Mix `FileSaveComponent` into
+the headless app, set its `protected def saveFile: String` to that path's `toString`, and
+reuse the same path in a fresh app or process. You can use `new FileSave(path.toString)`
+to check the file independently of the game. `MemorySaveComponent` loses its contents in a new
+instance, and `NoSaveComponent` ignores writes. Neither can verify persistence across restarts.
+
+The runnable example in `engines/gameobject/examples/save-slots/` shows three slots, Continue,
+a victory checkpoint, and options with Apply and Cancel. From the SGL checkout:
+
+```bash
+bazel run //engines/gameobject/examples/save-slots:desktop-lwjgl
+bazel test //engines/gameobject/examples/save-slots:headless-test
+```
+
 ## Concepts
 
 | Concept | What it is |

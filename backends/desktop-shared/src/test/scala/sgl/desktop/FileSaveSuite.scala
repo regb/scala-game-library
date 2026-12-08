@@ -63,16 +63,23 @@ class FileSaveSuite extends AnyFunSuite {
     }
   }
 
-  test("a save that cannot be written fails, and the file stays as it was") {
+  test("a partial staging write never replaces the previous save") {
     withFile { file =>
-      val save = new FileSave(file.toString)
-      save.putString("name", "a")
-      // Where every write fails for lack of space.
-      val full = Paths.get("/dev/full")
-      assume(Files.exists(full))
-      val _ = Files.createSymbolicLink(Paths.get(file.toString + ".tmp"), full)
-      assertThrows[IOException](save.putString("name", "b"))
-      assert(Files.isRegularFile(file) && save.getString("name") == Some("a"))
+      new FileSave(file.toString).putString("name", "a")
+      val original = Files.readAllBytes(file)
+      val interruption = new IOException("interrupted before replacement")
+      val error = intercept[IOException] {
+        FileSave.replaceFile(file) { temporary =>
+          val _ = Files.write(temporary, "#sgl-save-2\nname:".getBytes("UTF-8"))
+          assert(new FileSave(file.toString).getString("name") == Some("a"))
+          throw interruption
+        }
+      }
+      assert(error eq interruption)
+      assert(Files.readAllBytes(file).sameElements(original))
+      val files = Files.list(file.getParent)
+      try assert(files.count() == 1L)
+      finally files.close()
     }
   }
 

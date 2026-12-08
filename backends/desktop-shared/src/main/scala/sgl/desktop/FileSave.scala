@@ -3,7 +3,7 @@ package desktop
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path, Paths, StandardCopyOption}
+import java.nio.file.{AtomicMoveNotSupportedException, FileAlreadyExistsException, Files, Path, Paths, StandardCopyOption}
 
 /** Implement Save with a standard file
   *
@@ -12,8 +12,11 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption}
   * escaped, so that any string can be saved. A file without that line is from
   * before there were escapes, and is read as it is.
   *
-  * Reading and writing throw an `IOException` when they fail, and a save that
-  * could not be written leaves the file as it was.
+  * Each put stages a complete file next to the target before replacing it.
+  * One put commits atomically if the file system provider supports atomic
+  * replacement. Otherwise it falls back to a regular replace. This does not coordinate
+  * concurrent writers or guarantee durability across power loss.
+  * Reading and writing throw an `IOException` when they fail.
   */
 class FileSave(filename: String) extends AbstractSave {
 
@@ -35,13 +38,9 @@ class FileSave(filename: String) extends AbstractSave {
       if(entries.exists(_._1 == name)) entries.map(entry => if(entry._1 == name) (name, value) else entry)
       else (name, value) :: entries
 
-    // Written next to the file and moved over it once it is complete. The file
-    // can be a link to the real one.
-    val target = if(Files.exists(path)) path.toRealPath() else path.toAbsolutePath
-    Option(target.getParent).filter(Files.notExists(_)).foreach(Files.createDirectories(_))
-    val temporary = Paths.get(target.toString + ".tmp")
-    val _ = Files.write(temporary, FileSave.format(newEntries).getBytes(UTF_8))
-    val _ = Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
+    FileSave.replaceFile(path) { temporary =>
+      val _ = Files.write(temporary, FileSave.format(newEntries).getBytes(UTF_8))
+    }
   }
 
   override def getString(name: String): Option[String] =
@@ -85,6 +84,28 @@ class FileSave(filename: String) extends AbstractSave {
 }
 
 private object FileSave {
+
+  /** Stage the data before touching the target. Write through an existing symlink. */
+  def replaceFile(path: Path)(write: Path => Unit): Unit = {
+    val target = if(Files.exists(path)) path.toRealPath() else path.toAbsolutePath
+    val parent = target.getParent
+    Files.createDirectories(parent)
+    val temporary = Files.createTempFile(parent, ".sgl-save-", ".tmp")
+    def move(options: StandardCopyOption*): Unit = {
+      val _ = Files.move(temporary, target, options*)
+    }
+    try {
+      write(temporary)
+      try move(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      catch {
+        // ATOMIC_MOVE may ignore REPLACE_EXISTING on some providers.
+        case _: AtomicMoveNotSupportedException | _: FileAlreadyExistsException =>
+          move(StandardCopyOption.REPLACE_EXISTING)
+      }
+    } finally {
+      val _ = Files.deleteIfExists(temporary)
+    }
+  }
 
   /** Where a game keeps the save named `filename`: in the user's data folder, in a folder
     * named after the file, unless `filename` is absolute.

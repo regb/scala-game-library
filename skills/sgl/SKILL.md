@@ -1,6 +1,6 @@
 ---
 name: sgl
-description: Build, modify, and verify cross-platform games using SGL (Scala Game Library) in Scala 3 and Bazel. Use whenever writing SGL game code, GameObject components/systems/scenes, Screen2D screens, typed Bazel assets, platform targets (JVM desktop, HTML5/WebGL, Scala Native, Android), or headless OpenGL integration tests with frame capture.
+description: Build, modify, and verify cross-platform games using SGL (Scala Game Library) in Scala 3 and Bazel. Use whenever writing SGL game code, GameObject components/systems/scenes, Screen2D screens, save slots, typed Bazel assets, platform targets (JVM desktop, HTML5/WebGL, Scala Native, Android), or headless OpenGL integration tests with frame capture.
 license: MIT
 ---
 
@@ -68,6 +68,42 @@ Follow this loop on every change rather than guessing whether rendering or gamep
    ```bash
    bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
    ```
+
+## Save slots and settings
+
+Require `SaveComponent` in the game trait's self-type and set
+`file_save = "mygame.save"` on the desktop app rule.
+
+```scala
+import sgl.SaveSlots
+
+// In the game trait. The game defines progressCodec: SaveSlots.Codec[Progress].
+private lazy val slots = new SaveSlots(Save, Vector("1", "2", "3"), progressCodec)
+val latest = slots.latest // Continue, ordered by use, not wall time
+slots.commit(slotId, checkpoint, System.currentTimeMillis) // Only on confirmation
+Save.putBoolean("settings.highContrast", draftHighContrast) // Only on Apply
+```
+
+`slots.entries` distinguishes empty, saved and unreadable slots. The codec
+takes the stored version and payload, returning `None` for unknown versions or
+corrupt data. The slot API won't overwrite those records. Reading doesn't
+change recency; call `markUsed(id)` if opening a slot should affect Continue.
+Use `SaveSlots.latest(entries)` to reuse your menu snapshot, or choose a
+readable entry yourself if your game has a different Continue policy.
+
+Each commit is one `putString`. Desktop `FileSave` attempts atomic replacement,
+with regular replacement as a fallback. Use a single writer and report I/O
+errors. This is not a power-loss guarantee.
+
+A relative `file_save` goes under the user's data directory, in a subdirectory named after the file stem. For `mygame.save`:
+
+- Linux: `$XDG_DATA_HOME/mygame/mygame.save` if `XDG_DATA_HOME` is absolute, otherwise `~/.local/share/mygame/mygame.save`.
+- macOS: `~/Library/Application Support/mygame/mygame.save`.
+- Windows: `%APPDATA%\mygame\mygame.save`, with `~/AppData/Roaming` as fallback.
+
+If the data file is absent, the desktop component copies an existing save from the old working-directory location. For headless tests, mix in `sgl.desktop.FileSaveComponent` and override `protected def saveFile: String` with `Files.createTempDirectory("save-test").resolve("game.save").toString`. Save the path and reuse it when constructing the replacement app or restarting the process. `new FileSave(path.toString)` uses its path directly. `MemorySaveComponent` is for session-only tests and `NoSaveComponent` ignores writes.
+
+Run `bazel run //engines/gameobject/examples/save-slots:desktop-lwjgl` or `bazel test //engines/gameobject/examples/save-slots:headless-test` in the SGL checkout.
 
 ## Canonical Reference Examples
 
