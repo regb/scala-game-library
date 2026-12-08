@@ -2,7 +2,7 @@ package sgl.engine.gameobject.render3d
 
 import sgl.engine.gameobject.Color
 import sgl.engine.gameobject.render2d.Texture2D
-import sgl.geometry.{Mat4, Vec3}
+import sgl.geometry.{Mat4, Vec2, Vec3}
 
 /** Where systems draw in 3D, the counterpart of `Render2D`.
   *
@@ -21,11 +21,23 @@ trait Render3D {
   def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit
 
   /** Submits a drawing made of points in world units, such as particles, a
-    * trail or a marker. Drawings can be translucent: they are drawn from the
-    * farthest `at` to the closest, and equal distances keep the order they were
-    * submitted in. Give `at` the middle of what is drawn.
+    * trail or a marker. Drawings can be translucent: they are drawn back to
+    * front, and ties keep submission order. Give `at` the middle of what is
+    * drawn. The order uses distance from the camera, or view depth if the
+    * frame has [[billboard]] drawings.
     */
   def painted(at: Vec3)(draw: Painter3D => Unit): Unit
+
+  /** Submits a camera-facing image at `at` with a size in world units.
+    * `frame` selects the crop and pivot; the default pivot is bottom center.
+    * Meshes in front of it hide it. It is drawn as it is, without shading.
+    * When the OpenGL renderer has any billboards,
+    * it sorts the painted pass by view depth, back to front, keeping
+    * submission order at equal depth.
+    */
+  def billboard(at: Vec3, texture: Texture2D, size: Vec2, color: Color = Color.White,
+      frame: Billboard.Frame = Billboard.Frame.Full): Unit =
+    if(Billboard.hasArea(size)) painted(at)(Billboard.paint(at, texture, size, color, frame))
 }
 
 object Render3D {

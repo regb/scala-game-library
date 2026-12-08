@@ -112,6 +112,54 @@ nearest world-space box in the frustum; the result has `value`, `point` and
 `distance`. See `engines/gameobject/examples/board-picking/` for mouse
 hover, left-button selection, panning, and a headless test with frame captures.
 
+### Billboards, world labels, and HUD layout
+
+Attach a `Billboard` to a `GameObject3D` in scene setup. It faces the camera,
+depth-tests against meshes, and draws back to front with the other billboards.
+Its bottom center follows the object, and its size is in world units. Use a
+transparent texture. Billboards draw without shading.
+`Billboard.Frame(u0, v0, u1, v1, pivot)` crops in image-local UVs and anchors
+at the normalized pivot of the displayed rectangle. Swap the U endpoints to flip.
+
+```scala
+import sgl.engine.gameobject.render3d.{Billboard, WorldLabels}
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.{Vec2, Vec3}
+
+// In a scene, with a Texture2D loaded by the renderer:
+val guard = context.spawn3D("Guard", Transform3D(position = Vec3(2f, 0f, 1f)))
+  .attach(new Billboard(_, guardTexture, Vec2(1.2f, 1.8f)))
+
+// In a Render system, each frame:
+val labels = new WorldLabels(nudgeApart = true, avoid = hud.panels ++ hud.notice)
+labels.onBillboard(guard.get[Billboard], "Guard", health = Some(0.75f))
+labels.submit(context)
+```
+
+Use `labels.on` with a local point to follow any `GameObject3D`. Use
+`labels.at(worldPoint, ...)` for a fixed world anchor. The camera's near and
+far planes clip label anchors. Plates and offsets are in screen pixels, and
+meshes cannot hide them. With `nudgeApart`, higher `priority` wins the space
+first (nearer plates break ties). Call `labels.placements(world, size)` for
+`id`, `clipped`, `anchor` and `nudged`; call `labels.paint(painter, plates)`
+in your screen draw to reuse the resolved boxes.
+
+In `sgl.engine.gameobject.extras`, use `HudLayout(Vector(panel), Some(toast))`
+with `UiBox` screen rectangles. It rejects a toast that overlaps a panel.
+Draw using those same boxes and call `hud.blockPanels(input)` on your
+`UiInput` after HUD widgets have taken their input. Send only the remaining taps
+to the board. If your notice also covers the board, take it with
+`hud.notice.foreach(input.takeAll)`. `hud.overPanel(point)` works for direct
+event handling.
+`ui.textBox(message, toast.inset(8f))` wraps within the reserved box with the
+built-in font. Submit HUD drawing at a higher screen order than the plates.
+
+Run `bazel run //engines/gameobject/examples/world-labels:desktop-lwjgl`.
+The example uses `Billboard.pick(world, viewportSize, point)` for frontmost
+sprite rectangles after filtering out HUD clicks. Picking ignores texture
+alpha and blocking meshes. Use `billboard.projectedBounds(camera, size)`
+for the unclipped and viewport-clipped boxes used by the picker.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:

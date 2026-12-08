@@ -704,6 +704,13 @@ object MenuSystem extends GameSystem {
 }
 ```
 
+Use the same `UiBox` rectangles for painting and input. For a HUD, put its panels and a
+reserved notice rectangle in `HudLayout`. The layout rejects notices that overlap any
+panel. Call `ui.textBox(message, notice.inset(8f))` to wrap text using the built-in font.
+It draws only full lines that fit vertically and clips glyphs to the box. Call
+`hud.blockPanels(input)` after HUD widgets have used their input, and pass
+`input.remainingTaps` to the game. For direct hit-testing, call `hud.overPanel(point)`.
+
 ## 3D
 
 `spatial3d` has `Spatial3D` (`Transform3D` with a quaternion rotation) and `GameObject3D`, with the
@@ -783,6 +790,65 @@ the helper does not consult the depth buffer. To work with an existing
 
 Run `bazel run //engines/gameobject/examples/board-picking:desktop-lwjgl` for
 a board with raised tiles, click selection, and projected 2D markers.
+
+### Billboards and world-anchored UI
+
+Attach a `Billboard` to give a `GameObject3D` a camera-facing sprite. A
+transparent PNG works well for a standee. The quad's bottom center follows the
+object's world position; rotation and scale do not affect the quad. Set its
+width and height in world units. Pass
+`frame = Billboard.Frame(u0, v0, u1, v1, pivot)` to crop or mirror the image.
+UVs are relative to the `Texture2D`, even in an atlas. The pivot is relative
+to the displayed rectangle, with (0.5, 1) at bottom center.
+
+```scala
+val scout = context.spawn3D("Scout", Transform3D(position = Vec3(1f, 0f, 2f)))
+  .attach(new Billboard(_, scoutTexture, Vec2(1.2f, 1.8f)))
+```
+
+Meshes in front hide billboards, which draw without shading. The OpenGL painted pass
+sorts billboards back to front by view depth, keeping submission order on ties.
+To submit one directly from a Render system, call `context.global[Render3D].billboard`.
+
+In a Render system, create one `WorldLabels` group per frame. Call `on` with an
+object-local anchor or `at` with a world point. Pass any `GameObject3D` to
+`on` to follow its transform. The projected point plus a
+`pixelOffset` gives the bottom center of the plate. Pass a health fraction to
+add a bar, or leave the text empty for a bar by itself. Use `onBillboard` to
+anchor above the displayed sprite, or `on` to use a point on the object.
+
+```scala
+val labels = new WorldLabels(nudgeApart = true, avoid = hud.panels ++ hud.notice)
+labels.onBillboard(scout.get[Billboard], "Scout", health = Some(0.8f))
+labels.at(Vec3(4f, 1f, 1f), "Beacon", pixelOffset = Vec2(0f, -12f))
+labels.submit(context, order = 0)
+```
+
+Plates behind the camera or outside the near and far planes are hidden.
+Visible plates draw in screen space without mesh occlusion. With
+`nudgeApart = true`, higher `priority` plates get first choice of space.
+Nearer plates break ties. Colliding plates move up, or are skipped when they
+cannot fit. The group avoids its own plates and any `avoid` boxes. To draw a
+leader to a moved plate, get `labels.placements(world, size)` and use its
+`anchor` and `nudged` fields, then call `labels.paint(painter, plates)`. For
+hit tests, use each placement's `clipped` box and caller-supplied `id`.
+Submit [HUD panels](#interfaces) at a higher screen order.
+
+For rectangle-based standee selection, call `Billboard.pick(world, viewportSize, point)`
+with the window size and a top-left-origin pointer position after testing the
+HUD. It returns the frontmost billboard component at that point, ignoring
+texture alpha and mesh occlusion. Use `billboard.projectedBounds(camera, size)`
+for the full and viewport-clipped rectangles used by the picker. A debug or
+accessibility view of that rectangle should only offer a click point if you
+know it lands on opaque art and passes your HUD and board checks.
+
+The example puts a reserved notice beside a five-standee board. Click a
+standee to select it or click the side panel to see that the selection stays put.
+
+```bash
+bazel run //engines/gameobject/examples/world-labels:desktop-lwjgl
+bazel test //engines/gameobject/examples/world-labels:headless-test
+```
 
 ### Drawing your own 3D components
 

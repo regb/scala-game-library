@@ -14,6 +14,12 @@ final case class UiBox(x: Float, y: Float, width: Float, height: Float) {
 
   def contains(p: Vec2): Boolean = p.x >= x && p.y >= y && p.x < x + width && p.y < y + height
 
+  /** Boxes that only touch at an edge do not overlap. */
+  def overlaps(other: UiBox): Boolean =
+    width > 0f && height > 0f && other.width > 0f && other.height > 0f &&
+      x < other.x + other.width && x + width > other.x &&
+      y < other.y + other.height && y + height > other.y
+
   /** What is left without a border of that width, if anything. */
   def inset(by: Float): UiBox =
     UiBox(x + by, y + by, scala.math.max(0f, width - 2 * by), scala.math.max(0f, height - 2 * by))
@@ -158,6 +164,27 @@ class Ui(val input: UiInput, val theme: UiTheme = UiTheme()) {
     val height = Text2D.lineHeight(size, font(bold))
     lines.zipWithIndex.foreach { case (line, i) => text(line, x, y + i * height, size, color, bold) }
     lines.size * height
+  }
+
+  /** Wraps measured text within a box. Draws only full lines that fit
+    * vertically and clips any glyph too wide to fit. Returns the height used.
+    */
+  def textBox(value: String, box: UiBox, size: Float = theme.textSize, color: Color = theme.text, bold: Boolean = false): Float = {
+    require(size.isFinite && size > 0f, "A text box needs a positive font size")
+    val lineHeight = Text2D.lineHeight(size, bold)
+    if(box.width <= 0f || box.height < lineHeight || value.isEmpty) 0f
+    else {
+      val lines = Text2D.wrap(value, box.width, size, bold).take((box.height / lineHeight).toInt)
+      val origin = Vec2(box.x, box.y)
+      paint { painter =>
+        painter.clip(origin, Vec2(box.width, box.height)) {
+          lines.zipWithIndex.foreach { case (line, row) =>
+            painter.text(line, Vec2(box.x, box.y + row * lineHeight), size, color, bold)
+          }
+        }
+      }
+      lines.size * lineHeight
+    }
   }
 
   /** A bar that is filled up to a part of it: 0 and less is empty, 1 and more is full. */

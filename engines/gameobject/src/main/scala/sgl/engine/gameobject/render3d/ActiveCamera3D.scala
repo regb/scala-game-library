@@ -19,4 +19,7 @@ private[gameobject] object ActiveCamera3D {
     Vec3(v(4 * i), v(4 * i + 1), v(4 * i + 2))
   }
 
+  // Clip w equals positive view depth for a perspective projection.
+  def depth(viewProjection: Mat4, point: Vec3): Float =
+    CameraViewport.transformComponent(viewProjection.values, point, 1f, 3)
 }

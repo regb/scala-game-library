@@ -281,7 +281,7 @@ final class OpenGLRenderer(
   }
 
   private final case class QueuedMesh(mesh: Mesh, material: Material, transform: Mat4)
-  private final case class Painted3D(at: Vec3, draw: Painter3D => Unit)
+  private final case class Painted3D(at: Vec3, billboard: Boolean, draw: Painter3D => Unit)
   private val queueMeshes = mutable.ArrayBuffer.empty[QueuedMesh]
   private val queue3D = mutable.ArrayBuffer.empty[Painted3D]
 
@@ -289,7 +289,9 @@ final class OpenGLRenderer(
     override def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit =
       queueMeshes += QueuedMesh(mesh, material, transform)
     override def painted(at: Vec3)(draw: Painter3D => Unit): Unit =
-      queue3D += Painted3D(at, draw)
+      queue3D += Painted3D(at, billboard = false, draw)
+    override def billboard(at: Vec3, texture: Texture2D, size: Vec2, color: Color, frame: Billboard.Frame): Unit =
+      if(Billboard.hasArea(size)) queue3D += Painted3D(at, billboard = true, Billboard.paint(at, texture, size, color, frame))
   }
 
   private def clearQueues(): Unit = {
@@ -849,7 +851,13 @@ final class OpenGLRenderer(
       // The columns of the camera's transform are its axes and its position.
       def column(i: Int): Vec3 = ActiveCamera3D.column(placed, i)
       val position = column(3)
-      val farthestFirst = queue3D.toVector.sortBy(drawing => -(drawing.at - position).length)
+      // Camera-facing quads have one view depth across their entire area.
+      // Radial distance can put an off-axis near quad behind a farther one.
+      val byViewDepth = queue3D.exists(_.billboard)
+      val farthestFirst = queue3D.toVector.sortBy { drawing =>
+        if(byViewDepth) -ActiveCamera3D.depth(viewProjection, drawing.at)
+        else -(drawing.at - position).length
+      }
 
       val (vertexArray, buffer) = buffers3D.getOrElse {
         val created = (GL.genVertexArray(), GL.genBuffer())
