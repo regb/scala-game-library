@@ -188,6 +188,31 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
       if(!complete) throw new RuntimeException("Could not draw into the texture")
       framebuffer
     }
+    override def createDepthTarget(width: Int, height: Int): (Framebuffer, Texture) = {
+      val texture = genTexture()
+      bindTexture(Texture2D, texture)
+      texParameteri(Texture2D, TextureMinFilter, Nearest)
+      texParameteri(Texture2D, TextureMagFilter, Nearest)
+      texParameteri(Texture2D, TextureWrapS, ClampToEdge)
+      texParameteri(Texture2D, TextureWrapT, ClampToEdge)
+      GL11C.glTexImage2D(Texture2D, 0, GL14C.GL_DEPTH_COMPONENT24, width, height, 0, GL11C.GL_DEPTH_COMPONENT, GL11C.GL_UNSIGNED_INT, 0L)
+      unbindTexture(Texture2D)
+
+      val framebuffer = GL30C.glGenFramebuffers()
+      bindFramebuffer(framebuffer)
+      GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, Texture2D, texture, 0)
+      GL11C.glDrawBuffer(GL11C.GL_NONE)
+      GL11C.glReadBuffer(GL11C.GL_NONE)
+      val status = GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER)
+      unbindFramebuffer()
+      if(status != GL30C.GL_FRAMEBUFFER_COMPLETE) {
+        deleteFramebuffer(framebuffer)
+        deleteTexture(texture)
+        throw new IllegalStateException(s"Could not create ${width}x${height} depth target: framebuffer status 0x${status.toHexString}")
+      }
+      (framebuffer, texture)
+    }
+
     override def bindFramebuffer(framebuffer: Framebuffer): Unit = GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer)
     override def unbindFramebuffer(): Unit = GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0)
     override def deleteFramebuffer(framebuffer: Framebuffer): Unit = GL30C.glDeleteFramebuffers(framebuffer)

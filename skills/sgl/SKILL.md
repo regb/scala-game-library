@@ -159,6 +159,42 @@ alpha modes and PBR inputs.
 See `engines/gameobject/examples/glb-model/` for two instances of a model with
 different materials and UV transforms, and a headless test.
 
+### Light the meshes
+
+With no light components, meshes keep their built-in lighting. Once you attach
+a light, only active scene lights and material emissive contribute. Turning the
+last light off does not switch back to the built-in lighting.
+
+```scala
+import sgl.engine.gameobject.Color
+import sgl.engine.gameobject.render3d.*
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+
+// In a scene's load or enter method, with a Scope:
+context.spawn3D("Ambient")
+  .attach(new AmbientLight3D(_, Color(0.8f, 0.9f, 1f), intensity = 0.2f))
+context.spawn3D("Sun", Transform3D.lookAt(Vec3.Zero, Vec3(1f, -2f, 1f)))
+  .attach(new DirectionalLight3D(_, intensity = 1.1f,
+    shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f, bias = 0.02f))))
+context.spawn3D("Torch", Transform3D(position = Vec3(2f, 1.5f, 0f)))
+  .attach(new PointLight3D(_, range = 5f, color = Color(1f, 0.25f, 0.05f), intensity = 3f))
+```
+
+A directional light shines along its object's local -Z. The first active
+directional light and up to four active point lights with positive intensity
+are used. Point lights follow their parents and fade to zero at their range.
+Start with 512×512 directional shadows and measure your scene before raising
+the resolution; offer a setting to turn shadows off. Center the sun's position and set `halfExtent`
+to enclose both casters and receivers. Only opaque mesh submissions cast and
+receive shadows. GLB instances use the same lighting and shadows as other
+meshes.
+
+Run `bazel run //engines/gameobject/examples/lit-tabletop:desktop-lwjgl`.
+Press S for shadows, L for point lights, or D for the sun.
+See `engines/gameobject/examples/kit-placement/` for a lit room of fitted GLB
+instances with Low and Medium lighting.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:

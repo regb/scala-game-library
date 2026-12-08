@@ -71,6 +71,7 @@ class OpenGLRendererSuite extends AnyFunSuite {
       type Shader = Int; type Program = Int; type Buffer = Int; type VertexArray = Int; type Texture = Int; type Framebuffer = Int
       override def createRenderTexture(width: Int, height: Int): Int = { nextTexture += 1; nextTexture }
       override def genFramebuffer(texture: Int): Int = texture
+      override def createDepthTarget(width: Int, height: Int): (Int, Int) = (0, 0)
       override def bindFramebuffer(framebuffer: Int): Unit = ()
       override def unbindFramebuffer(): Unit = ()
       override def deleteFramebuffer(framebuffer: Int): Unit = ()

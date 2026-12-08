@@ -115,6 +115,12 @@ final class OpenGLRenderer(
   private val textureLocation: GLUniformLocation = requireUniform(program, "u_texture")
   private val emissiveLocation: GLUniformLocation = requireUniform(program, "u_emissive")
   private val regionLocation: GLUniformLocation = requireUniform(program, "u_region")
+  private val configuredLightsLocation = requireUniform(program, "u_configuredLights")
+  private val lightsLocation = requireUniform(program, "u_lights")
+  private val pointPositionsLocation = requireUniform(program, "u_pointPositions")
+  private val pointColorsLocation = requireUniform(program, "u_pointColors")
+  private val lightViewProjectionLocation = requireUniform(program, "u_lightViewProjection")
+  private val shadowMapLocation = requireUniform(program, "u_shadowMap")
   private val viewProjection3DLocation: GLUniformLocation = requireUniform(paint3D.program, "u_viewProjection")
   private val placementLocation: GLUniformLocation = requireUniform(paint2D.program, "u_placement")
   // An effect is another program over the same vertices.
@@ -170,12 +176,18 @@ final class OpenGLRenderer(
     meshes += MeshLoading
     app.runOnOpenGLThread {
       if(!disposed && meshes(id) == MeshLoading) {
-        try meshes(id) = uploadMesh(data)
-        catch { case t: Throwable => if(meshes(id) != MeshReleased) meshes(id) = MeshFailed(t) }
+        try {
+          meshes(id) = uploadMesh(data)
+          meshUploads += 1
+        } catch { case t: Throwable => if(meshes(id) != MeshReleased) meshes(id) = MeshFailed(t) }
       }
     }
     new Mesh(id)
   }(releaseMesh)
+
+  private var meshUploads = 0
+  /** How many meshes were uploaded, for tests that check instances share them. */
+  private[gameobject] def uploadedMeshCount: Int = meshUploads
 
   private def uploadMesh(data: MeshData): MeshReady = {
     GL.useProgram(program)
@@ -274,8 +286,13 @@ final class OpenGLRenderer(
     if(material.id >= 0 && material.id < materials.size) materials(material.id) = None
   }
 
-  override def resize(width: Int, height: Int): Unit =
+  // The shadow pass draws to its own viewport, then restores this one.
+  private var renderSize: Option[(Int, Int)] = None
+
+  override def resize(width: Int, height: Int): Unit = {
+    renderSize = Some((width, height))
     GL.viewport(0, 0, width, height)
+  }
 
   // World drawings come first, ordered by z; screen drawings follow, ordered
   // by their order. Drawings that compare equal keep their submission order.
@@ -845,13 +862,35 @@ final class OpenGLRenderer(
     val placed = camera.spatial.globalMatrix
 
     if(queueMeshes.nonEmpty) {
-      GL.useProgram(program)
       GL.activeTexture(GL.Texture0)
+      val lighting = sceneLighting(world)
+      val shadow = lighting.flatMap(_.shadow)
+      val target = shadow.map(drawShadowMap)
+
+      GL.useProgram(program)
       GL.uniform1i(textureLocation, 0)
-      queueMeshes.foreach(drawMesh(viewProjection, _))
-      GL.unbindVertexArray()
-      GL.unbindTexture(GL.Texture2D)
-      GL.useNoProgram()
+      GL.uniform1i(configuredLightsLocation, if(lighting.isDefined) 1 else 0)
+      lighting.foreach { lights =>
+        GL.uniformMatrix4fv(lightsLocation, transpose = false, lights.light)
+        GL.uniformMatrix4fv(pointPositionsLocation, transpose = false, lights.pointPositions)
+        GL.uniformMatrix4fv(pointColorsLocation, transpose = false, lights.pointColors)
+      }
+      shadow.foreach(pass => GL.uniformMatrix4fv(lightViewProjectionLocation, transpose = false, pass.matrix.values))
+      // With shadows off both sampler uniforms refer to the material texture.
+      GL.uniform1i(shadowMapLocation, if(target.isDefined) 1 else 0)
+      target.foreach(t => bindUnit(1, t.texture))
+      GL.activeTexture(GL.Texture0)
+      try queueMeshes.foreach(drawMesh(viewProjection, _))
+      finally {
+        GL.unbindVertexArray()
+        GL.unbindTexture(GL.Texture2D)
+        if(target.isDefined) {
+          GL.activeTexture(GL.textureUnit(1))
+          GL.unbindTexture(GL.Texture2D)
+          GL.activeTexture(GL.Texture0)
+        }
+        GL.useNoProgram()
+      }
     }
 
     if(queue3D.nonEmpty) {
@@ -1262,34 +1301,165 @@ final class OpenGLRenderer(
     GL.uniformMatrix4fv(placementNow, transpose = false, placed)
   }
 
-  private def drawMesh(viewProjection: Mat4, drawing: QueuedMesh): Unit = {
-    val QueuedMesh(mesh, materialHandle, model) = drawing
+  private final case class ShadowPass(settings: ShadowMap3D, matrix: Mat4)
+  private final case class SceneLighting(
+      light: Array[Float], pointPositions: Array[Float], pointColors: Array[Float], shadow: Option[ShadowPass]
+  )
+
+  private def sceneLighting(world: World): Option[SceneLighting] = {
+    val ambient = world.index[AmbientLight3D]
+    val directional = world.index[DirectionalLight3D]
+    val points = world.index[PointLight3D]
+    if(ambient.size == 0 && directional.size == 0 && points.size == 0) return None
+
+    def addColor(values: Array[Float], offset: Int, color: Color, intensity: Float): Unit = {
+      values(offset) += color.red * intensity
+      values(offset + 1) += color.green * intensity
+      values(offset + 2) += color.blue * intensity
+    }
+
+    // Uniform matrix columns hold vec4s: ambient, direction to the sun,
+    // sun color with depth bias in w (-1 if there's no shadow map).
+    val light = new Array[Float](16)
+    light(11) = -1f
+    ambient.foreach { a =>
+      if(a.active && a.intensity > 0f) addColor(light, 0, a.color, a.intensity)
+    }
+    val shadow = directional.iterator.find(d => d.active && d.intensity > 0f).flatMap { d =>
+      val transform = d.obj.globalMatrix.values
+      val towardLight = Vec3(transform(8), transform(9), transform(10)).normalized
+      light(4) = towardLight.x
+      light(5) = towardLight.y
+      light(6) = towardLight.z
+      if(towardLight == Vec3.Zero) None
+      else {
+        addColor(light, 8, d.color, d.intensity)
+        d.shadows.map { settings =>
+          val center = Vec3(transform(12), transform(13), transform(14))
+          val up = if(scala.math.abs(towardLight.y) > 0.98f) Vec3.UnitZ else Vec3.UnitY
+          val view = Mat4.lookAt(Vec3.Zero, towardLight * -1f, up) * Mat4.translation(center * -1f)
+          val scale = 1f / settings.halfExtent
+          // Orthographic cube centered on the sun's position, with near depth
+          // on the side toward the sun. Window depth spans [0, 1].
+          val projection = Mat4.scale(scale, scale, -scale)
+          light(11) = 0.5f * settings.bias * scale
+          ShadowPass(settings, projection * view)
+        }
+      }
+    }
+
+    val pointPositions = new Array[Float](PointLight3D.MaxActive * 4)
+    val pointColors = new Array[Float](PointLight3D.MaxActive * 4)
+    var offset = 0
+    points.foreach { p =>
+      if(offset < pointPositions.length && p.active && p.intensity > 0f && p.range > 0f) {
+        val transform = p.obj.globalMatrix.values
+        pointPositions(offset) = transform(12)
+        pointPositions(offset + 1) = transform(13)
+        pointPositions(offset + 2) = transform(14)
+        pointPositions(offset + 3) = p.range
+        addColor(pointColors, offset, p.color, p.intensity)
+        offset += 4
+      }
+    }
+    Some(SceneLighting(light, pointPositions, pointColors, shadow))
+  }
+
+  private final class ShadowTarget(val resolution: Int) {
+    val (framebuffer, texture) = GL.createDepthTarget(resolution, resolution)
+
+    def delete(): Unit = {
+      GL.deleteFramebuffer(framebuffer)
+      GL.deleteTexture(texture)
+    }
+  }
+  private final class ShadowProgram {
+    val program: GLProgram = linkProgram("Shadow", """
+      layout(location = 0) in vec3 a_position;
+      uniform highp mat4 u_model;
+      uniform highp mat4 u_lightViewProjection;
+      void main() {
+        gl_Position = u_lightViewProjection * (u_model * vec4(a_position, 1.0));
+      }
+    """, "void main() {}\n")
+    val model = requireUniform(program, "u_model")
+    val viewProjection = requireUniform(program, "u_lightViewProjection")
+  }
+  private var shadowTarget: Option[ShadowTarget] = None
+  private var shadowProgram: Option[ShadowProgram] = None
+
+  private def drawShadowMap(pass: ShadowPass): ShadowTarget = {
+    val resolution = scala.math.min(maxTextureSize, pass.settings.resolution)
+    val program = shadowProgram.getOrElse {
+      val created = new ShadowProgram
+      shadowProgram = Some(created)
+      created
+    }
+    val target = shadowTarget.filter(_.resolution == resolution).getOrElse {
+      shadowTarget.foreach(_.delete())
+      shadowTarget = None
+      val created = new ShadowTarget(resolution)
+      shadowTarget = Some(created)
+      created
+    }
+    GL.bindFramebuffer(target.framebuffer)
+    try {
+      GL.viewport(0, 0, resolution, resolution)
+      GL.clear(GL.DepthBufferBit)
+      GL.useProgram(program.program)
+      GL.uniformMatrix4fv(program.viewProjection, transpose = false, pass.matrix.values)
+      queueMeshes.foreach { drawing =>
+        withReadyMesh(drawing) { (mesh, _, _) =>
+          GL.uniformMatrix4fv(program.model, transpose = false, drawing.transform.values)
+          drawGeometry(mesh)
+        }
+      }
+    } finally {
+      GL.unbindVertexArray()
+      GL.useNoProgram()
+      GL.unbindFramebuffer()
+      val (width, height) = renderSize.getOrElse((app.Window.width, app.Window.height))
+      GL.viewport(0, 0, width, height)
+    }
+    target
+  }
+
+  private def withReadyMesh(drawing: QueuedMesh)(f: (MeshReady, GLMaterial, Option[GLTexture]) => Unit): Unit = {
+    val QueuedMesh(mesh, materialHandle, _) = drawing
     if(mesh.id < 0 || mesh.id >= meshes.size) return
     if(materialHandle.id < 0 || materialHandle.id >= materials.size) return
 
     materials(materialHandle.id).foreach { material =>
       meshes(mesh.id) match {
         case ready: MeshReady =>
-          def draw(image: GLTexture): Unit = {
-            val mvp = viewProjection * model
-            GL.uniformMatrix4fv(mvpLocation, transpose = false, mvp.values)
-            GL.uniformMatrix4fv(modelLocation, transpose = false, model.values)
-            GL.uniformMatrix4fv(regionLocation, transpose = false, material.placement)
-            GL.uniform1f(emissiveLocation, material.emissive)
-            GL.bindTexture(GL.Texture2D, image)
-            GL.bindVertexArray(ready.vao)
-            GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
-          }
           material.texture match {
-            // A texture that is still loading, or was released, draws nothing.
-            case Some(texture) => resolve(texture).foreach(resolved => draw(resolved.texture))
-            case None => draw(white)
+            case Some(texture) =>
+              // A texture that is still loading, or was released, draws nothing and casts no shadow.
+              resolve(texture).foreach(r => f(ready, material, Some(r.texture)))
+            case None => f(ready, material, None)
           }
         case MeshLoading | MeshReleased =>
         case MeshFailed(cause) => throw cause
       }
     }
   }
+
+  private def drawGeometry(mesh: MeshReady): Unit = {
+    GL.bindVertexArray(mesh.vao)
+    GL.drawElements(GL.Triangles, mesh.indexCount, GL.UnsignedShortType, 0L)
+  }
+
+  private def drawMesh(viewProjection: Mat4, drawing: QueuedMesh): Unit =
+    withReadyMesh(drawing) { (mesh, material, texture) =>
+      val model = drawing.transform
+      val mvp = viewProjection * model
+      GL.uniformMatrix4fv(mvpLocation, transpose = false, mvp.values)
+      GL.uniformMatrix4fv(modelLocation, transpose = false, model.values)
+      GL.uniformMatrix4fv(regionLocation, transpose = false, material.placement)
+      GL.uniform1f(emissiveLocation, material.emissive)
+      GL.bindTexture(GL.Texture2D, texture.getOrElse(white))
+      drawGeometry(mesh)
+    }
 
   override def dispose(): Unit = {
     if(disposed) return
@@ -1328,6 +1498,8 @@ final class OpenGLRenderer(
 
     effects.foreach(deleteEffect)
     effects.clear()
+    shadowTarget.foreach(_.delete())
+    shadowProgram.foreach(p => GL.deleteProgram(p.program))
     glowTargets.foreach(_.delete())
     glowPrograms.foreach(_.delete())
     bakedDrawings.foreach(deleteCompiled)
@@ -1348,37 +1520,48 @@ final class OpenGLRenderer(
     if(disposed) throw new IllegalStateException("Renderer has been disposed")
   }
 
-  private def createProgram(): GLProgram = {
-    val vertexShaderSource = GL.ShaderHeader + """
+  private def createProgram(): GLProgram = linkProgram("Mesh", """
 
-      in vec3 a_position;
+      // The depth pass uses the same position attribute in the mesh's VAO.
+      layout(location = 0) in vec3 a_position;
       in vec3 a_normal;
       in vec2 a_uv;
 
       uniform mat4 u_mvp;
-      uniform mat4 u_model;
+      uniform highp mat4 u_model;
+      uniform highp mat4 u_lightViewProjection;
 
       out vec3 v_normal;
       out vec2 v_uv;
+      out highp vec3 v_world;
+      out highp vec3 v_shadow;
 
       void main() {
-        gl_Position = u_mvp * vec4(a_position, 1.0);
-        v_normal = normalize(transpose(inverse(mat3(u_model))) * a_normal);
+        vec4 position = vec4(a_position, 1.0);
+        gl_Position = u_mvp * position;
+        mat3 normalModel = mat3(u_model);
+        v_normal = normalize(transpose(inverse(normalModel)) * a_normal);
         v_uv = a_uv;
+        highp vec4 world = u_model * position;
+        v_world = world.xyz;
+        v_shadow = (u_lightViewProjection * world).xyz;
       }
-    """
-
-    val fragmentShaderSource = GL.ShaderHeader + """
+    """, s"""
 
       in vec3 v_normal;
       in vec2 v_uv;
+      in highp vec3 v_world;
+      in highp vec3 v_shadow;
 
       uniform sampler2D u_texture;
       uniform float u_emissive;
-      // Where the image is in the texture: offset and scale, then the bounds
-      // its coordinates are clamped to, then the linear RGB base color, then
-      // the material's own offset and scale of the mesh coordinates.
+      // Atlas region, clamp bounds, linear RGB tint, and local UV offset/scale.
       uniform mat4 u_region;
+      uniform bool u_configuredLights;
+      uniform highp mat4 u_lights;
+      uniform highp mat4 u_pointPositions;
+      uniform mat4 u_pointColors;
+      uniform highp sampler2D u_shadowMap;
 
       out vec4 out_color;
 
@@ -1390,35 +1573,78 @@ final class OpenGLRenderer(
         return mix(12.92 * color, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
       }
 
+      float sunVisibility(float diffuse) {
+        highp float bias = u_lights[2].w;
+        if (bias < 0.0) return 1.0;
+        highp vec3 uvz = v_shadow * 0.5 + 0.5;
+        if (any(lessThan(uvz, vec3(0.0))) || any(greaterThan(uvz, vec3(1.0)))) return 1.0;
+
+        // Average nine depth comparisons, not nine depth values.
+        highp vec2 texel = 1.0 / vec2(textureSize(u_shadowMap, 0));
+        highp float depth = uvz.z - bias * (3.0 - 2.0 * diffuse);
+        float visible = 0.0;
+        for (int y = -1; y <= 1; ++y) {
+          for (int x = -1; x <= 1; ++x) {
+            visible += step(depth, texture(u_shadowMap, uvz.xy + texel * vec2(x, y)).r);
+          }
+        }
+        return visible / 9.0;
+      }
+
+      vec3 sceneLight(vec3 normal) {
+        float diffuse = max(dot(normal, u_lights[1].xyz), 0.0);
+        vec3 light = u_lights[0].rgb;
+        if (diffuse > 0.0) light += u_lights[2].rgb * diffuse * sunVisibility(diffuse);
+        for (int i = 0; i < ${PointLight3D.MaxActive}; ++i) {
+          highp float range = u_pointPositions[i].w;
+          if (range <= 0.0) break;
+          highp vec3 toPoint = u_pointPositions[i].xyz - v_world;
+          highp float distanceToLight = length(toPoint);
+          if (distanceToLight >= range) continue;
+          float fade = 1.0 - distanceToLight / range;
+          float lambert = max(dot(normal, toPoint / max(distanceToLight, 0.00001)), 0.0);
+          light += u_pointColors[i].rgb * (lambert * fade * fade);
+        }
+        return light;
+      }
+
       void main() {
-        vec3 light_dir = normalize(vec3(-0.5, 0.4, 1.0));
-        float diffuse = max(dot(normalize(v_normal), light_dir), 0.0);
-        float light = max(u_emissive, 0.18 + diffuse * 0.9);
         vec2 local = u_region[3].xy + v_uv * u_region[3].zw;
         vec2 uv = clamp(u_region[0].xy + local * u_region[0].zw, u_region[1].xy, u_region[1].zw);
         vec3 color = texture(u_texture, uv).rgb;
         vec3 tint = u_region[2].rgb;
-        // Images are sRGB and the base color is linear. A white base color
-        // leaves the image as it is.
-        if (any(notEqual(tint, vec3(1.0)))) color = toSrgb(toLinear(color) * tint);
-        out_color = vec4(color * light, 1.0);
+        vec3 normal = normalize(v_normal);
+        if (!u_configuredLights) {
+          // Preserve the original shading (including its sRGB multiplication).
+          vec3 light_dir = normalize(vec3(-0.5, 0.4, 1.0));
+          float diffuse = max(dot(normal, light_dir), 0.0);
+          float light = max(u_emissive, 0.18 + diffuse * 0.9);
+          if (any(notEqual(tint, vec3(1.0)))) color = toSrgb(toLinear(color) * tint);
+          out_color = vec4(color * light, 1.0);
+        } else {
+          vec3 light = max(vec3(u_emissive), sceneLight(normal));
+          out_color = vec4(toSrgb(toLinear(color) * tint * light), 1.0);
+        }
       }
-    """
+    """)
 
-    val vertexShader = compileShader(GL.VertexShader, vertexShaderSource)
-    val fragmentShader = compileShader(GL.FragmentShader, fragmentShaderSource)
-
-    val shaderProgram = GL.createProgram()
-    GL.attachShader(shaderProgram, vertexShader)
-    GL.attachShader(shaderProgram, fragmentShader)
-    GL.linkProgram(shaderProgram)
-    if(GL.getProgramParameter(shaderProgram, GL.LinkStatus) == 0) {
-      throw new RuntimeException("Program link failed: " + GL.getProgramInfoLog(shaderProgram))
-    }
+  private def linkProgram(name: String, vertex: String, fragment: String): GLProgram = {
+    val vertexShader = compileShader(GL.VertexShader, GL.ShaderHeader + vertex)
+    val fragmentShader = compileShader(GL.FragmentShader, GL.ShaderHeader + fragment)
+    val program = GL.createProgram()
+    GL.attachShader(program, vertexShader)
+    GL.attachShader(program, fragmentShader)
+    GL.linkProgram(program)
     GL.deleteShader(vertexShader)
     GL.deleteShader(fragmentShader)
-    shaderProgram
+    if(GL.getProgramParameter(program, GL.LinkStatus) == 0) {
+      val message = GL.getProgramInfoLog(program)
+      GL.deleteProgram(program)
+      throw new RuntimeException(s"$name program link failed: $message")
+    }
+    program
   }
+
 
   // Colored or textured shapes, in 2D or 3D depending on their positions.
   private def createPaintProgram(name: String, positionType: String, uniforms: String, projected: String, color: String, effect: Option[String] = None): GLProgram = {

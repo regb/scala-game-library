@@ -883,6 +883,63 @@ bazel run //engines/gameobject/examples/glb-model:desktop-lwjgl
 bazel test //engines/gameobject/examples/glb-model:headless-test
 ```
 
+### Light a scene
+
+With no light components, meshes keep the built-in lighting. Attach a light
+component to switch to scene lighting. Set `active = false` to turn off a
+light without switching back to the built-in lighting.
+
+```scala
+import sgl.engine.gameobject.Color
+import sgl.engine.gameobject.render3d.*
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+
+// In a scene's load or enter method, with a Scope:
+context.spawn3D("Ambient")
+  .attach(new AmbientLight3D(_, Color(0.8f, 0.9f, 1f), intensity = 0.2f))
+context.spawn3D("Sun", Transform3D.lookAt(Vec3.Zero, Vec3(1f, -2f, 1f)))
+  .attach(new DirectionalLight3D(_, intensity = 1.1f,
+    shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f, bias = 0.02f))))
+context.spawn3D("Torch", Transform3D(position = Vec3(2f, 1.5f, 0f)))
+  .attach(new PointLight3D(_, range = 5f, color = Color(1f, 0.25f, 0.05f), intensity = 3f))
+```
+
+Ambient lights add together and have no position or direction. The first
+active directional light with positive intensity shines along its object's
+local -Z. The first four active point lights with positive intensity and range
+shine from their world positions, including any parent transforms. Their
+contribution fades by `(1 - distance / range)^2` inside the range and is zero
+outside it. Light colors are linear RGB; alpha is ignored. Material emissive
+sets a minimum brightness even in shadow. This applies to GLB textures and
+solid base colors too.
+
+Set the sun's `shadows` to `Some(ShadowMap3D(...))` to render a shadow map.
+Center the sun object on the area to shadow. Its `halfExtent` is the distance in
+world units from that center to each side of the light-aligned box. Include the
+objects that cast the shadows and the surfaces they land on. A smaller box or
+higher `resolution` sharpens shadows. Increase the depth `bias` if a surface
+shadows itself, and reduce it if a shadow pulls away from its caster. Objects
+outside the shadow box still receive directional light. Only opaque meshes,
+including GLB instances, cast and receive shadows. Point lights do not cast
+shadows.
+
+Shadows are opt-in. A 512×512 map is a reasonable start for a small scene:
+measure your own scene before raising the resolution, and offer a setting
+that turns shadows off on slower devices.
+
+Run `bazel run //engines/gameobject/examples/lit-tabletop:desktop-lwjgl`.
+Press S to toggle its 512×512 shadows, L for point lights, or D for the sun.
+
+The kit-placement example builds a room from fitted GLB instances, maps a floor
+texture across tiles, edits a retained node and compares Low and Medium
+lighting, with a headless test:
+
+```sh
+bazel run //engines/gameobject/examples/kit-placement:desktop-lwjgl
+bazel test //engines/gameobject/examples/kit-placement:headless-test
+```
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

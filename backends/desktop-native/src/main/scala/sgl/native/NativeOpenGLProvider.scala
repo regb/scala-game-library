@@ -72,6 +72,8 @@ private[native] object GLES3 {
   def glBindFramebuffer(target: UInt, framebuffer: UInt): Unit = extern
   def glFramebufferTexture2D(target: UInt, attachment: UInt, textureTarget: UInt, texture: UInt, level: CInt): Unit = extern
   def glCheckFramebufferStatus(target: UInt): UInt = extern
+  def glDrawBuffers(n: CInt, buffers: Ptr[UInt]): Unit = extern
+  def glReadBuffer(mode: UInt): Unit = extern
   def glGetIntegerv(pname: UInt, params: Ptr[CInt]): Unit = extern
 
   def glDrawArrays(mode: UInt, first: CInt, count: CInt): Unit = extern
@@ -368,6 +370,37 @@ trait NativeOpenGLProvider extends OpenGLProvider {
       if(!complete) throw new RuntimeException("Could not draw into the texture")
       framebuffer
     }
+    override def createDepthTarget(width: Int, height: Int): (Framebuffer, Texture) = {
+      val texture = genTexture()
+      bindTexture(Texture2D, texture)
+      texParameteri(Texture2D, TextureMinFilter, Nearest)
+      texParameteri(Texture2D, TextureMagFilter, Nearest)
+      texParameteri(Texture2D, TextureWrapS, ClampToEdge)
+      texParameteri(Texture2D, TextureWrapT, ClampToEdge)
+      // GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT and GL_UNSIGNED_INT.
+      GLES3.glTexImage2D(Texture2D.toUInt, 0, 0x81A6, width, height, 0, 0x1902.toUInt, 0x1405.toUInt, null)
+      unbindTexture(Texture2D)
+
+      val name = stackalloc[UInt]()
+      GLES3.glGenFramebuffers(1, name)
+      val framebuffer = (!name).toInt
+      bindFramebuffer(framebuffer)
+      // GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_NONE, GL_FRAMEBUFFER_COMPLETE.
+      GLES3.glFramebufferTexture2D(0x8D40.toUInt, 0x8D00.toUInt, Texture2D.toUInt, texture.toUInt, 0)
+      val none = stackalloc[UInt]()
+      !none = 0.toUInt
+      GLES3.glDrawBuffers(1, none)
+      GLES3.glReadBuffer(0.toUInt)
+      val status = GLES3.glCheckFramebufferStatus(0x8D40.toUInt).toInt
+      unbindFramebuffer()
+      if(status != 0x8CD5) {
+        deleteFramebuffer(framebuffer)
+        deleteTexture(texture)
+        throw new IllegalStateException(s"Could not create ${width}x${height} depth target: framebuffer status 0x${status.toHexString}")
+      }
+      (framebuffer, texture)
+    }
+
     override def bindFramebuffer(framebuffer: Framebuffer): Unit = GLES3.glBindFramebuffer(0x8D40.toUInt, framebuffer.toUInt)
     override def unbindFramebuffer(): Unit = GLES3.glBindFramebuffer(0x8D40.toUInt, 0.toUInt)
     override def deleteFramebuffer(framebuffer: Framebuffer): Unit = {
