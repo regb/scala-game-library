@@ -157,20 +157,18 @@ trait AbstractApp { this: Screen2DGameApp =>
 <div class="cheat-cols">
 
 ```scala title="Headless OpenGL test (no display/GPU)"
-import sgl.desktop.DesktopFrameIO
+import sgl.headless.opengl.HeadlessDriver
 
 object app extends HeadlessOpenGLApp
     with MyGameApp with DesktopSystemProvider with NoLoggingProvider {
   override val frameDimension = (320, 240)
 }
+val driver = new HeadlessDriver(app)
 app.start()
 try {
-  app.Controller.keyDown(Input.Keys.Right)
-  app.step(1.0 / 60.0)
-  val cap = app.captureNextFrame()
-  app.step(1.0 / 60.0)
-  cap.value.flatMap(_.toOption).foreach(f =>
-    DesktopFrameIO.writePng(f, Paths.get("/tmp/out.png")))
+  driver.hold(Input.Keys.Right, frames = 10)
+  driver.click(160, 120)
+  driver.savePng(Paths.get("/tmp/out.png"))
 } finally app.stop()
 ```
 

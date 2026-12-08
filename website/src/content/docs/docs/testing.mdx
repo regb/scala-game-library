@@ -49,6 +49,28 @@ try {
 `Controller` accepts keyboard, mouse, touch, scroll, and system-action events from any thread.
 `step` dispatches queued events on the OpenGL thread, then advances the game by one frame.
 
+`HeadlessDriver` plays the game the way a person would. Each action sends its events and steps the
+frames after them, so the game has seen all of it when the call returns:
+
+```scala
+val driver = new HeadlessDriver(app)            // frames of 1/60 s of game time
+app.start()
+try {
+  driver.waitUntil("the title is shown")(app.ready) // loading happens on other threads
+  driver.click(640, 360)                        // move, press, release
+  driver.text("Ada")
+  driver.press(Input.Keys.Enter)
+  driver.drag(100, 100, 300, 100)
+  driver.wheel(-2f)
+  driver.stepUntil("the turn is over", maxFrames = 600)(app.turnOver)
+  driver.savePng(Paths.get("shots/after.png"))
+} finally app.stop()
+```
+
+It also holds keys and buttons (`hold`), taps and swipes, and captures a frame (`capture()`). Positions
+are pixels of the frame. `stepUntil` counts frames of game time, while `waitUntil` waits in real time
+between frames, for assets that load on other threads.
+
 On Linux, set `EGL_PLATFORM=surfaceless` and `LIBGL_ALWAYS_SOFTWARE=1` to force Mesa's software
 renderer. The backend's own Bazel test also clears `DISPLAY` and `WAYLAND_DISPLAY`, and checks that
 the OpenGL renderer is llvmpipe.
@@ -94,7 +116,7 @@ test needs.
 import org.scalatest.funsuite.AnyFunSuite
 import sgl.{DesktopSystemProvider, Input}
 import sgl.engine.gameobject._
-import sgl.headless.opengl.HeadlessOpenGLApp
+import sgl.headless.opengl.{HeadlessDriver, HeadlessOpenGLApp}
 import sgl.geometry.Vec2
 import sgl.util.NoLoggingProvider
 
@@ -117,15 +139,13 @@ class GameTest extends AnyFunSuite {
 
   test("holding Right moves the player right") {
     val app = new TestApp
+    val driver = new HeadlessDriver(app)
     app.start()
     try {
       // An AsyncScene appears a few frames after the start.
-      var waited = 0
-      while(app.player.isEmpty && waited < 300) { app.step(1.0 / 60.0); waited += 1 }
-      val start = app.player.getOrElse(fail("the scene did not appear"))
-      app.Controller.keyDown(Input.Keys.Right)
-      for(_ <- 0 until 30) app.step(1.0 / 60.0)
-      app.Controller.keyUp(Input.Keys.Right)
+      driver.waitUntil("the player appears")(app.player.nonEmpty)
+      val start = app.player.get
+      driver.hold(Input.Keys.Right, frames = 30)
       assert(app.player.exists(_.x > start.x))
     } finally app.stop()
   }
@@ -141,7 +161,7 @@ checks the pixels of a captured frame.
 
 A few habits keep headless tests fast, deterministic, and genuinely useful for catching gameplay and visual bugs:
 
-- **Settle `AsyncScene` before frame 0.** An `AsyncScene` finishes `preload` asynchronously before `load(...)` populates the world. Keep any readiness flag unset until `load(...)` runs, and loop `app.step(1.0 / 60.0)` until the scene is ready before capturing initial screenshots or sending input—otherwise frame 0 is blank.
+- **Settle `AsyncScene` before frame 0.** An `AsyncScene` finishes `preload` asynchronously before `load(...)` populates the world. Keep any readiness flag unset until `load(...)` runs, and step until the scene is ready (`driver.waitUntil`) before capturing initial screenshots or sending input—otherwise frame 0 is blank.
 - **Drive simulation from virtual time.** Use `context.dt`, `ElapsedTime`, or `FixedUpdate` instead of `System.nanoTime()` or `System.currentTimeMillis()`. That lets `app.step(1.0 / 60.0)` fast-forward minutes of gameplay deterministically in milliseconds.
 - **Cover negative paths, endings, and persistence.** Test rejected actions, full win/game-over transitions (including frozen input after terminal states), and clean restarts. When testing `FileSaveComponent`, verify reload in a second fresh process so singleton state (such as `sgl.Input`) cannot mask save/load bugs.
 - **Inspect captured PNGs visually.** Pixel spot-checks catch missing renders, while opening saved PNGs catches HUD overlap, clipped sprites, and camera framing issues.

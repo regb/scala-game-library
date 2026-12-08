@@ -70,8 +70,7 @@ The [headless OpenGL backend](/docs/testing/#headless-opengl) closes the artifac
 ```scala
 import java.nio.file.Paths
 import sgl.{DesktopSystemProvider, Input}
-import sgl.desktop.DesktopFrameIO
-import sgl.headless.opengl.HeadlessOpenGLApp
+import sgl.headless.opengl.{HeadlessDriver, HeadlessOpenGLApp}
 import sgl.util.NoLoggingProvider
 
 object app extends HeadlessOpenGLApp
@@ -81,23 +80,17 @@ object app extends HeadlessOpenGLApp
   override val frameDimension: (Int, Int) = (320, 240)
 }
 
+val driver = new HeadlessDriver(app)
 app.start()
 try {
-  // Advance and capture initial frame (wait for AsyncScene.load() first if using AsyncScene)
-  val before = app.captureNextFrame()
-  app.step(1.0 / 60.0)
+  // Capture the first frame (wait for AsyncScene.load() first if using AsyncScene)
+  val before = driver.capture()
 
-  // Drive synthetic input for 10 frames
-  app.Controller.keyDown(Input.Keys.Right)
-  for(_ <- 0 until 10) app.step(1.0 / 60.0)
-  app.Controller.keyUp(Input.Keys.Right)
+  // Hold Right for 10 frames, as a player would
+  driver.hold(Input.Keys.Right, frames = 10)
 
-  // Capture and save PNG for pixel assertions or visual inspection
-  val after = app.captureNextFrame()
-  app.step(1.0 / 60.0)
-  after.value.flatMap(_.toOption).foreach { frame =>
-    DesktopFrameIO.writePng(frame, Paths.get("/tmp/after-move.png"))
-  }
+  // Capture and save a PNG for pixel assertions or visual inspection
+  driver.savePng(Paths.get("/tmp/after-move.png"))
 } finally app.stop()
 ```
 
