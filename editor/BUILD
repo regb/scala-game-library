@@ -71,3 +71,31 @@ scala_test(
         "@maven//:org_scalatest_scalatest_3",
     ],
 )
+
+# Screenshots of the editor for a visual review: the dialogs, the menus, the
+# Node dock, the tools, the remote tree, a paused game, an error.
+scala_test(
+    name = "editor-visual-test",
+    srcs = ["e2e/EditorVisualSuite.scala"],
+    data = ["//engines/scenetree/examples/dodge:editor-project"],
+    env = {
+        "DISPLAY": "",
+        "EGL_PLATFORM": "surfaceless",
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+        "WAYLAND_DISPLAY": "",
+    },
+    scalacopts = SGL_SCALACOPTS,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":sgl-editor",
+        "//backends/desktop-jvm-shared",
+        "//backends/headless-opengl:sgl-headless-opengl",
+        "//backends/lwjgl-shared:sgl-lwjgl-shared",
+        "//core:sgl-core",
+        "//editor/gui:sgl-editor-gui",
+        "//engines/render:sgl-render",
+        "//engines/scenetree:sgl-scenetree",
+        "//engines/scenetree/examples/dodge:core",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
+)
