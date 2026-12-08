@@ -85,12 +85,14 @@ object TilemapRenderSystem extends GameSystem {
 }
 
 /** Draws sprites and tilemaps, ordered by `z`, through the active
-  * [[Camera2D]]. Its systems run in the Render stage.
+  * [[Camera2D]]. Its systems run in the Render stage, after the one that moves
+  * each [[CameraRig2D]] in the PreRender stage.
   */
 object Render2DModule extends GameModule {
   override def install(setup: GameSetup): Unit = {
     setup
       .setGlobal[Render2DModule.type](this)
+      .addSystem(Stage.PreRender, CameraRig2DSystem)
       .addSystem(Stage.Render, SpriteRenderSystem)
       .addSystem(Stage.Render, TilemapRenderSystem)
   }

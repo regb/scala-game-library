@@ -648,6 +648,33 @@ class GameObjectSuite extends AnyFunSuite {
     assert(runtime.world.objects.isEmpty)
   }
 
+  test("systems have the size of the screen, and a camera rig is moved for it before the frame is drawn") {
+    val renderer = new RecordingRenderer
+    var seen = Vector.empty[Vec2]
+    val runtime = new GameBuilder()
+      .install(render2d.Render2DModule)
+      .addSystem(Stage.Update, GameSystem("screen") { seen :+= summon[GameContext].global[ScreenSize].size })
+      .build(new TestEngine(renderer))
+    assert(runtime.world.globals.get[ScreenSize] == ScreenSize(800f, 600f), "before the first frame")
+    runtime.startup()
+    val camera = runtime.world.spawn2D("camera")(using runtime.world.globalScope)
+      .attach(new render2d.Camera2D(_, Vec2(800f, 600f)))
+      .attach(new render2d.CameraRig2D(_, smoothing = Float.PositiveInfinity))
+    val rig = camera.get[render2d.CameraRig2D]
+    rig.lookAt(Vec2(50f, 20f))
+    runtime.frame(1.0 / 60.0)
+    assert(camera.local.position == Vec2(50f, 20f))
+    assert(camera.get[render2d.Camera2D].viewportSize == Vec2(800f, 600f))
+
+    // The window is made twice as wide.
+    renderer.screen = Vec2(1600f, 600f)
+    runtime.frame(1.0 / 60.0)
+    assert(seen == Vector(Vec2(800f, 600f), Vec2(1600f, 600f)))
+    assert(camera.get[render2d.Camera2D].viewportSize == Vec2(1600f, 600f))
+    assert(rig.screenToWorld(Vec2(1600f, 600f)) == Vec2(850f, 320f))
+    runtime.dispose()
+  }
+
   test("runtime lifecycle rejects invalid calls and disposal is idempotent") {
     val runtime = new GameBuilder().build(new TestEngine(new RecordingRenderer))
 
@@ -1396,6 +1423,8 @@ class GameObjectSuite extends AnyFunSuite {
   }
 
   private final class RecordingRenderer extends Renderer {
+    var screen: Vec2 = Vec2(800f, 600f)
+    override def screenSize: Vec2 = screen
     override def bake2D(draw: render2d.Painter2D => Unit)(using Scope): render2d.Baked2D = new render2d.Baked2D(draw)
     override def releaseBaked(baked: render2d.Baked2D): Unit = ()
     override def createEffect2D(source: String)(using Scope): render2d.Effect2D = new render2d.Effect2D

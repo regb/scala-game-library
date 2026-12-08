@@ -241,6 +241,8 @@ gameObject.component[Spatial2D].foreach { spatial =>
   `NoFontProvider` to only have the built-in font. An implementation of `Renderer` needs `loadFont`,
   one of `Painter2D` the `text` that takes a `FontFace`, and one of the core `OpenGL` trait
   `texSubImage2D`.
+- Systems read the size of the screen from the `ScreenSize` global, instead of keeping the one a
+  painter had in the previous frame. An implementation of `Renderer` needs `screenSize`.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

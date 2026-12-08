@@ -351,6 +351,10 @@ world.globals.getOption[Difficulty]  // also get, set, contains
 Type arguments are not part of the class: wrap a `List[Int]` in a class of its own instead of
 storing it directly.
 
+The engine sets a few globals itself at the start of each frame, among them `DeltaTime` (also
+`context.dt`), `ElapsedTime`, and `ScreenSize`, the size in pixels of what the game is drawn on:
+`context.global[ScreenSize].size`.
+
 A global set this way lives as long as the world. For state that belongs to one scene, set it from
 the scene with `context.setGlobal(value)`: it is bound to the scene's scope and goes away with it,
 giving back the value it replaced if there was one.
@@ -507,11 +511,37 @@ Render components:
 | `SpriteRenderer` | `SpriteVisual.Texture`, `Triangle`, or `Circle` at a size and `z` |
 | `Tilemap` | A batch of `TileQuad`s, typically from a Tiled map |
 | `Camera2D` | The view. The active camera with the highest `priority` wins. |
+| `CameraRig2D` | Nothing: it moves the `Camera2D` of its object, as a player looks at a map |
 
 A `SpriteRenderer` and a `TileQuad` have a `color` that multiplies what they draw. `Color` takes
 components between 0 and 1, and `Color.hex(0xff8800)` and `Color.argb(0x80ff8800)` make one from a
 color written in hexadecimal, as in a paint program or CSS. What the camera
 does not show of a map is not sent to the GPU, so a map can be much larger than the screen.
+
+A `CameraRig2D` glides to where it is told to look, zooms about a point of the screen, follows a
+drag, and keeps what the camera shows within bounds. The game tells it where to go, at any time, and
+`Render2DModule` moves it once a frame, before drawing:
+
+```scala
+val camera = context.spawn2D("camera")
+  .attach(new Camera2D(_, Vec2(1280f, 720f)))
+  .attach(new CameraRig2D(_, minZoom = 0.3f, maxZoom = 2f))
+val rig = camera.get[CameraRig2D]
+rig.boundsMin = Vec2(0f, 0f)
+rig.boundsMax = Vec2(mapWidth, mapHeight)
+
+rig.lookAt(hero.global.position)                // glides there
+rig.zoomAbout(1.2f, pointer)                   // a notch of the wheel, about the pointer
+rig.drag(pointer - previousPointer)            // the map follows the pointer
+val tapped = rig.screenToWorld(pointer)
+```
+
+At zoom 1 the camera shows the viewport it had when the rig was attached, on any screen: a screen of
+another shape shows all of it and more on one side, never stretched. So a game shows as much of its
+world in a small window, a large one, and on a high-density screen. For a unit of the world to take
+as many pixels everywhere instead, set `rig.baseView` to the size of the screen. `rig.offset` shakes
+the camera, and `rig.pixelsPerUnit` is the scale of the world on the screen now. The object of a rig
+cannot have a parent.
 
 The `extras` package has more, each with its own module to install:
 

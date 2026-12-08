@@ -890,12 +890,14 @@ final class OpenGLRenderer(
   // Shapes are placed on the screen as they are batched; baked ones are not.
   private val placed = placementOf(1f, 1f, 0f, 0f, Color.White)
 
+  override def screenSize: Vec2 = Vec2(app.Window.width.toFloat, app.Window.height.toFloat)
+
   private def draw2D(world: World): Unit = {
     val camera = active2DCamera(world)
     val cameraPosition = camera.map(_.position).getOrElse(Vec2(0f, 0f))
     val viewport = camera.map(_.viewportSize).getOrElse(Vec2(app.Window.width.toFloat, app.Window.height.toFloat))
 
-    val screenSize = Vec2(app.Window.width.toFloat, app.Window.height.toFloat)
+    val screenSize = this.screenSize
     val (screenDrawings, worldDrawings) = queue2D.toVector.sortBy(_.key).partition(_.screen)
     def paint(worldDrawings: Iterable[Queued2D], screenDrawings: Iterable[Queued2D]): Unit = paintWith(paint2D, vao2D, vbo2D) { batch =>
       GL.uniformMatrix4fv(placementLocation, transpose = false, placed)

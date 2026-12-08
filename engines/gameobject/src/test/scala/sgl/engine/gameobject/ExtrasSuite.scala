@@ -254,6 +254,7 @@ class ExtrasSuite extends AnyFunSuite {
   }
 
   private final class NoRenderer extends render3d.Renderer {
+    override def screenSize: sgl.geometry.Vec2 = sgl.geometry.Vec2(800f, 600f)
     override def bake2D(draw: Painter2D => Unit)(using Scope): Baked2D = new Baked2D(draw)
     override def releaseBaked(baked: Baked2D): Unit = ()
     override def createEffect2D(source: String)(using Scope): Effect2D = new Effect2D

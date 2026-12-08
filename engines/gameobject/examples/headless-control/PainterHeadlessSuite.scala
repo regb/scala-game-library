@@ -213,13 +213,47 @@ class PainterHeadlessSuite extends AnyFunSuite {
       assert(pixel(frame, 35, 35) == ((255, 0, 0)))
     } finally app.stop()
   }
+
+  test("a camera rig shows the world unstretched on a screen of another shape, and zooms about a pixel") {
+    // A base view of 64x64 on a screen of 128x64: all of it, and more on the sides.
+    val painted = new Painting(_ => painter => painter.rect(40f, 20f, 8f, 8f, Red), rigged = true)
+    object app extends HeadlessOpenGLApp with PainterApp with DesktopSystemProvider with NoLoggingProvider {
+      override val frameDimension: (Int, Int) = (128, 64)
+      override def painting: Painting = painted
+    }
+    app.start()
+    def capture(): CapturedFrame = {
+      val pending = app.captureNextFrame()
+      app.step(1.0 / 60.0)
+      pending.value.flatMap(_.toOption).get
+    }
+    def red(frame: CapturedFrame, x: Int, y: Int): Boolean = pixel(frame, x, y) == ((255, 0, 0))
+    try {
+      val rig = painted.camera.owner.component[CameraRig2D].get
+      val frame = capture()
+      assert(painted.camera.viewportSize == Vec2(128f, 64f))
+      assert(rig.worldToScreen(Vec2(40f, 20f)) == Vec2(72f, 20f))
+      // The square is 8 pixels wide and 8 high, from (72, 20).
+      assert(red(frame, 73, 21) && red(frame, 78, 26))
+      assert(!red(frame, 70, 24) && !red(frame, 81, 24) && !red(frame, 76, 18) && !red(frame, 76, 29))
+
+      // Twice as large about its top left corner, which stays where it is.
+      rig.zoomAbout(2f, Vec2(72f, 20f))
+      val zoomed = capture()
+      assert(red(zoomed, 73, 21) && red(zoomed, 86, 34))
+      assert(!red(zoomed, 70, 28) && !red(zoomed, 89, 28) && !red(zoomed, 80, 18) && !red(zoomed, 80, 37))
+      assert(rig.screenToWorld(Vec2(72f, 20f)) == Vec2(40f, 20f))
+    } finally app.stop()
+  }
 }
 
-private final class Painting(setup: GameContext => Scope ?=> Painter2D => Unit) {
+private final class Painting(setup: GameContext => Scope ?=> Painter2D => Unit, rigged: Boolean = false) {
   var camera: Camera2D = null
   def scene: Scene = new Scene {
     override def load(context: GameContext)(using Scope): Unit = {
-      camera = context.spawn2D("Camera", Transform2D(Vec2(32f, 32f))).attach(new Camera2D(_, Vec2(64f, 64f))).get[Camera2D]
+      val obj = context.spawn2D("Camera", Transform2D(Vec2(32f, 32f))).attach(new Camera2D(_, Vec2(64f, 64f)))
+      if(rigged) obj.attach(new CameraRig2D(_, smoothing = Float.PositiveInfinity))
+      camera = obj.get[Camera2D]
       val paint = setup(context)
       context.addSystem(Stage.Render, new GameSystem {
         override val id: SystemId = SystemId("test.paint")

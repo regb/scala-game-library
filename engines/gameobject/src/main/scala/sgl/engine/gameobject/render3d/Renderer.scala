@@ -5,7 +5,7 @@ import sgl.assets.{DrawableAsset, FontAsset, RawImageAsset}
 import sgl.engine.gameobject.{ComponentOf, Scope, World}
 import sgl.engine.gameobject.render2d.{Baked2D, Effect2D, Painter2D, Render2D, Texture2D}
 import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D}
-import sgl.geometry.Mat4
+import sgl.geometry.{Mat4, Vec2}
 import sgl.util.Loader
 
 /** A mesh uploaded to the renderer. */
@@ -62,6 +62,11 @@ final class MeshRenderer(
   * scene, with nothing to keep track of. A `release` method frees one earlier.
   */
 trait Renderer {
+  /** Size of what it draws on, in pixels. The engine gives it to the game as
+    * the [[sgl.engine.gameobject.ScreenSize]] global, once a frame.
+    */
+  def screenSize: Vec2
+
   def createMesh(data: MeshData)(using Scope): Mesh
 
   /** Loads the image of an asset, for sprites, tiles and materials alike. The

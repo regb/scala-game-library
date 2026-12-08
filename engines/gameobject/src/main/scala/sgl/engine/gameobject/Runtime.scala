@@ -21,6 +21,14 @@ object ClearColor {
 
 final case class DeltaTime(seconds: Double)
 
+/** Size of what the game is drawn on, in pixels, as the renderer has it at the
+  * start of the frame. It is what `Painter2D.screenSize` is while drawing, for
+  * the systems that run before: `context.global[ScreenSize].size`.
+  */
+final case class ScreenSize(width: Float, height: Float) {
+  def size: sgl.geometry.Vec2 = sgl.geometry.Vec2(width, height)
+}
+
 /** Length of a fixed step. A frame runs as many fixed steps as its duration
   * holds, up to `maxStepsPerFrame`: the time beyond that is dropped, so a long
   * frame or a return from the background slows the simulation down for a
@@ -491,6 +499,7 @@ final class GameRuntime private[gameobject] (
       elapsedSeconds += dt
       worldValue.globals.set(DeltaTime(dt))
       worldValue.globals.set(ElapsedTime(elapsedSeconds))
+      setScreenSize(worldValue)
 
       val frameScope = currentSceneScope.getOrElse(worldValue.globalScope)
 
@@ -704,6 +713,7 @@ final class GameRuntime private[gameobject] (
     val world = new World
     world.globals.set[Render2D](engine.renderer.render2D)
     world.globals.set[Render3D](engine.renderer.render3D)
+    setScreenSize(world)
     globalInitializers.foreach(_(world))
     if(world.globals.getOption[ClearColor].isEmpty) {
       world.globals.set(ClearColor(0f, 0f, 0f, 1f))
@@ -715,6 +725,11 @@ final class GameRuntime private[gameobject] (
       world.globals.set(FixedDeltaTime(defaultFixedStep))
     }
     world
+  }
+
+  private def setScreenSize(world: World): Unit = {
+    val size = engine.renderer.screenSize
+    world.globals.set(ScreenSize(size.x, size.y))
   }
 
   private def resetFrameGlobals(): Unit = {
