@@ -17,33 +17,51 @@ trait TextFields { this: Gui =>
     * keyboard with its text selected. It edits as text fields do: arrows
     * (with Ctrl, by words; with Shift, selecting), Home and End, Backspace
     * and Delete, Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V with the [[clipboard]],
-    * selection with the mouse, a double click selects a word. The text
-    * scrolls sideways to keep the caret in sight.
+    * Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo (before the commands
+    * of the application bound to them), selection with the mouse, a double
+    * click selects a word. The text scrolls sideways to keep the caret in
+    * sight, and is cut with "…" when it does not fit and is not typed in.
     *
     * Enter, Tab, or a click elsewhere, ends the edit and keeps the text, which
-    * [[lastItem]] tells as `committed`; Escape ends it and gives back the
-    * text it started with.
+    * [[lastItem]] tells as `committed` if it changed (Enter is told as
+    * `submitted` in any case); Escape ends it and gives back the text it
+    * started with.
+    *
+    * A field that is not drawn in a frame while it is typed in loses the
+    * keyboard and its edit is cancelled, without a commit. When the value
+    * given changes while it is typed in (an inspector showing another node),
+    * the edit starts again from the new value: what was typed is dropped,
+    * not committed onto it.
     *
     * @param live whether the text returned changes as it is typed, or only
     *   when the edit is committed: an inspector, which makes an undo step of
     *   each change, wants the latter.
     * @param hint shown, dimmed, while the field is empty.
+    * @param tooltip shown when the mouse rests on it, even disabled.
     */
-  def textField(label: String, value: String, hint: String = "", live: Boolean = true, enabled: Boolean = true): String = {
-    val id = idOf(label)
+  def textField(label: String, value: String, hint: String = "", live: Boolean = true, enabled: Boolean = true): String =
+    textField(label, value, hint, live, enabled, tooltip = "")
+
+  def textField(label: String, value: String, hint: String, live: Boolean, enabled: Boolean, tooltip: String): String = {
+    val id = widgetId(label)
     val box = nextBox(theme.metrics.rowHeight * 6, 0f)
-    if(!enabled) {
-      item.reset(id, box)
-      drawField(box, hovered = false, focused = false)
-      drawTextIn(box, value, theme.colors.textDisabled, theme.metrics.padding)
-      value
-    } else editText(id, box, value, hint, live, selectAllOnFocus = false)
+    val result =
+      if(!enabled) {
+        item.reset(id, box)
+        passiveHover(id, box)
+        drawField(box, hovered = false, focused = false)
+        clipped(box.inset(theme.metrics.lineWidth)) {
+          drawTextFit(box, value, theme.colors.textDisabled, theme.metrics.padding)
+        }
+        value
+      } else editText(id, box, value, hint, live, selectAllOnFocus = false)
+    if(tooltip.nonEmpty) this.tooltip(tooltip)
+    result
   }
 
-  private[gui] def drawField(box: Box, hovered: Boolean, focused: Boolean): Unit = {
-    drawRect(box, if(hovered && !focused) theme.colors.fieldHover else theme.colors.field)
-    drawFrame(box, if(focused) theme.colors.accent else theme.colors.border)
-  }
+  private[gui] def drawField(box: Box, hovered: Boolean, focused: Boolean): Unit =
+    drawRoundRect(box, if(hovered && !focused) theme.colors.fieldHover else theme.colors.field,
+      if(focused) theme.colors.accent else null)
 
   /** The editing of a text in a box, shared by every widget that is typed in.
     *
@@ -57,19 +75,20 @@ trait TextFields { this: Gui =>
     val bits = behavior(id, box, focusable = true)
     if((bits & Hovered) != 0 || activeId == id) wantCursor(CursorShape.Text)
     var result = value
-    var edited = false
     var committed = false
+    var submitted = false
     var activated = false
     textEnded = TextEnded.None
 
-    // The field lost the keyboard: what was typed is kept.
+    // The field lost the keyboard: what was typed is kept, unless the value
+    // changed meanwhile.
     if(focusedId != id) {
       val lost =
         if(textEdit != null && textEdit.id == id) textEdit
         else if(lostEdit != null && lostEdit.id == id) lostEdit
         else null
       if(lost != null) {
-        if(lost.changed) {
+        if(lost.changed && lost.text != lost.original && sameValue(lost, value)) {
           result = lost.text
           committed = true
         }
@@ -81,6 +100,13 @@ trait TextFields { this: Gui =>
     var e: TextEditState = null
     if(focusedId == id) {
       e = textEdit
+      // The value changed under the edit: it starts again from the new one.
+      var restartCaret = -1
+      if(e != null && e.id == id && !sameValue(e, value)) {
+        restartCaret = e.caret
+        textEdit = null
+        e = null
+      }
       if(e == null || e.id != id) {
         if(e != null) {
           e.lostFrame = frameCount
@@ -89,7 +115,8 @@ trait TextFields { this: Gui =>
         e = new TextEditState(id, value)
         textEdit = e
         e.blinkStart = time
-        if(selectAllOnFocus || focusByKeyboard) e.selectAll()
+        if(selectAllOnFocus || (focusByKeyboard && restartCaret < 0)) e.selectAll()
+        else if(restartCaret >= 0) { e.caret = restartCaret.min(value.length); e.anchor = e.caret }
         activated = true
       }
       e.lastSeenFrame = frameCount
@@ -106,6 +133,7 @@ trait TextFields { this: Gui =>
           e.caret = at
           if(!shiftHeld) e.anchor = at
         }
+        e.breakStep()
         e.blinkStart = time
       } else if((bits & Held) != 0 && (mouseDeltaX != 0f || mouseDeltaY != 0f)) {
         e.caret = TextMetrics.indexAt(e.buffer, mouseX - textX, size)
@@ -121,55 +149,24 @@ trait TextFields { this: Gui =>
             val mods = eventModifiers(i)
             // Ctrl alone makes shortcuts, not text; Ctrl and Alt is AltGr.
             if((mods & Modifiers.Ctrl) == 0 || (mods & Modifiers.Alt) != 0) {
-              val clean = sanitize(typed, filter)
-              if(clean.nonEmpty) e.insert(clean)
+              val clean = sanitize(typed, filter, multiline = false)
+              if(clean.nonEmpty) {
+                e.step(TextEditState.KindTyping)
+                e.insert(clean)
+              }
             }
             e.blinkStart = time
           case GuiEvent.Key(key, true, echo) =>
             val mods = eventModifiers(i)
-            val ctrl = (mods & Modifiers.Ctrl) != 0
-            val shift = (mods & Modifiers.Shift) != 0
             eventTaken(i) = true
             e.blinkStart = time
-            key match {
-              case Keys.Left =>
-                val to = if(e.hasSelection && !shift) e.selectionStart else if(ctrl) wordLeft(e, e.caret) else (e.caret - 1).max(0)
-                moveCaret(e, to, shift)
-              case Keys.Right =>
-                val to = if(e.hasSelection && !shift) e.selectionEnd else if(ctrl) wordRight(e, e.caret) else (e.caret + 1).min(e.buffer.length)
-                moveCaret(e, to, shift)
-              case Keys.Home | Keys.Up => moveCaret(e, 0, shift)
-              case Keys.End | Keys.Down => moveCaret(e, e.buffer.length, shift)
-              case Keys.Backspace =>
-                if(e.hasSelection) e.deleteSelection()
-                else if(e.caret > 0) {
-                  e.anchor = if(ctrl) wordLeft(e, e.caret) else e.caret - 1
-                  e.deleteSelection()
-                }
-              case Keys.Delete =>
-                if(e.hasSelection) e.deleteSelection()
-                else if(e.caret < e.buffer.length) {
-                  e.anchor = if(ctrl) wordRight(e, e.caret) else e.caret + 1
-                  e.deleteSelection()
-                }
-              case Keys.A if ctrl => e.selectAll()
-              case Keys.C if ctrl => if(e.hasSelection) clipboard.copyText(e.selected)
-              case Keys.X if ctrl =>
-                if(e.hasSelection) {
-                  clipboard.copyText(e.selected)
-                  e.deleteSelection()
-                }
-              case Keys.V if ctrl =>
-                val target = id
-                clipboard.pasteText().onLoad {
-                  case Success(text) =>
-                    pendingPaste = text
-                    pendingPasteId = target
-                  case _ => ()
-                }
+            if(!editKey(e, key, mods, id, filter, multiline = false)) key match {
+              case Keys.Up => moveCaret(e, 0, (mods & Modifiers.Shift) != 0)
+              case Keys.Down => moveCaret(e, e.buffer.length, (mods & Modifiers.Shift) != 0)
               case Keys.Enter | Keys.NumpadEnter if !echo =>
                 result = e.text
-                committed = true
+                committed = e.text != e.original
+                submitted = true
                 textEnded = TextEnded.Submitted
                 ended = true
               case Keys.Escape if !echo =>
@@ -180,7 +177,7 @@ trait TextFields { this: Gui =>
                 // Left for the focus to move on.
                 eventTaken(i) = false
                 result = e.text
-                committed = e.changed
+                committed = e.changed && e.text != e.original
                 textEnded = TextEnded.Tabbed
                 ended = true
                 byTab = true
@@ -189,16 +186,10 @@ trait TextFields { this: Gui =>
           case _ => ()
         }
         // A paste completes now, or in a later frame.
-        if(!ended && pendingPaste != null && pendingPasteId == id) {
-          e.insert(sanitize(pendingPaste, filter))
-          pendingPaste = null
-        }
+        if(!ended) takePaste(e, id, filter, multiline = false)
         i += 1
       }
-      if(!ended && pendingPaste != null && pendingPasteId == id) {
-        e.insert(sanitize(pendingPaste, filter))
-        pendingPaste = null
-      }
+      if(!ended) takePaste(e, id, filter, multiline = false)
 
       if(ended) {
         textEdit = null
@@ -207,37 +198,55 @@ trait TextFields { this: Gui =>
         e = null
       } else {
         if(live) result = e.text
+        e.lastResult = result
         // Keep the caret in sight.
         val inner = (box.width - 2 * m.padding).max(1f)
         val caretX = TextMetrics.prefixWidth(e.buffer, e.caret, size)
-        val total = TextMetrics.prefixWidth(e.buffer, e.buffer.length, size)
+        val total = if(e.caret == e.buffer.length) caretX else caretX + widthFrom(e.buffer, e.caret, size)
         if(caretX - e.scroll > inner) e.scroll = caretX - inner
         if(caretX - e.scroll < 0f) e.scroll = caretX
         e.scroll = e.scroll.min((total - inner + m.lineWidth * 2).max(0f)).max(0f)
       }
     }
-    edited = result != value
+    val edited = result != value
 
     // Drawing.
     val focused = e != null
     drawField(box, (bits & Hovered) != 0, focused)
     clipped(box.inset(m.lineWidth)) {
       val size = m.fontSize
-      val ty = box.y + (box.height - TextMetrics.lineHeight(size)) / 2f
+      val lineHeight = TextMetrics.lineHeight(size)
+      val ty = box.y + (box.height - lineHeight) / 2f
       if(focused) {
         val textX = box.x + m.padding - e.scroll
         if(e.hasSelection) {
           val x0 = textX + TextMetrics.prefixWidth(e.buffer, e.selectionStart, size)
-          val x1 = textX + TextMetrics.prefixWidth(e.buffer, e.selectionEnd, size)
-          drawRect(x0, ty, x1 - x0, TextMetrics.lineHeight(size), c.selection)
+          val x1 = x0 + widthBetween(e.buffer, e.selectionStart, e.selectionEnd, size)
+          drawRect(x0, ty, x1 - x0, lineHeight, c.selection)
         }
-        drawText(e.text, textX, ty, c.text, size)
+        // Only what is in sight is drawn: a field may hold a whole file.
+        val n = e.buffer.length
+        var start = 0
+        var startX = 0f
+        while(start < n && startX + TextMetrics.advanceAt(e.buffer, start, size) <= e.scroll) {
+          startX += TextMetrics.advanceAt(e.buffer, start, size)
+          start += 1
+        }
+        var end = start
+        var w = startX
+        val limit = e.scroll + box.width
+        while(end < n && w < limit) {
+          w += TextMetrics.advanceAt(e.buffer, end, size)
+          end += 1
+        }
+        if(end < n && Character.isLowSurrogate(e.buffer.charAt(end))) end += 1
+        drawText(e.slice(start, end), textX + startX, ty, c.text, size)
         if(((time - e.blinkStart) % 1.0) < 0.6) {
           val cx = textX + TextMetrics.prefixWidth(e.buffer, e.caret, size)
-          drawRect(cx, ty, m.lineWidth.max(1f), TextMetrics.lineHeight(size), c.text)
+          drawRect(cx, ty, m.lineWidth.max(1f), lineHeight, c.text)
         }
-      } else if(result.isEmpty) drawText(hint, box.x + m.padding, ty, c.textDisabled, size)
-      else drawText(result, box.x + m.padding, ty, c.text, size)
+      } else if(result.isEmpty) drawTextFit(box, hint, c.textDisabled, m.padding)
+      else drawTextFit(box, result, c.text, m.padding)
     }
 
     item.reset(id, box)
@@ -247,27 +256,137 @@ trait TextFields { this: Gui =>
     item._deactivated = textEnded != TextEnded.None
     item._edited = edited
     item._committed = committed
+    item._submitted = submitted
     result
   }
 
-  private def sanitize(text: String, filter: Char => Boolean): String = {
+  // Whether the value given is the one the edit started from or the one it
+  // returned last: anything else was changed by the caller under the edit.
+  private def sameValue(e: TextEditState, value: String): Boolean =
+    (value eq e.lastResult) || (value eq e.original) || value == e.lastResult || value == e.original
+
+  private def widthFrom(text: CharSequence, from: Int, size: Float): Float = widthBetween(text, from, text.length, size)
+
+  private[gui] def widthBetween(text: CharSequence, from: Int, to: Int, size: Float): Float = {
+    var w = 0f
+    var i = from
+    while(i < to) { w += TextMetrics.advanceAt(text, i, size); i += 1 }
+    w
+  }
+
+  private[gui] def takePaste(e: TextEditState, id: Long, filter: Char => Boolean, multiline: Boolean): Unit =
+    if(pendingPaste != null && pendingPasteId == id) {
+      val clean = sanitize(pendingPaste, filter, multiline)
+      pendingPaste = null
+      if(clean.nonEmpty || e.hasSelection) {
+        e.step(TextEditState.KindOther)
+        e.insert(clean)
+      }
+    }
+
+  /** The keys that edit any text: the caret, deletion, the clipboard, undo.
+    * Returns whether the key was one of them.
+    */
+  private[gui] def editKey(e: TextEditState, key: Keys.Key, mods: Int, id: Long, filter: Char => Boolean, multiline: Boolean): Boolean = {
+    val ctrl = (mods & Modifiers.Ctrl) != 0
+    val shift = (mods & Modifiers.Shift) != 0
+    var handled = true
+    key match {
+      case Keys.Left =>
+        val to = if(e.hasSelection && !shift) e.selectionStart else if(ctrl) wordLeft(e, e.caret) else prevIndex(e.buffer, e.caret)
+        moveCaret(e, to, shift)
+      case Keys.Right =>
+        val to = if(e.hasSelection && !shift) e.selectionEnd else if(ctrl) wordRight(e, e.caret) else nextIndex(e.buffer, e.caret)
+        moveCaret(e, to, shift)
+      case Keys.Home =>
+        moveCaret(e, if(multiline && !ctrl) lineStart(e.buffer, e.caret) else 0, shift)
+      case Keys.End =>
+        moveCaret(e, if(multiline && !ctrl) lineEnd(e.buffer, e.caret) else e.buffer.length, shift)
+      case Keys.Backspace =>
+        if(e.hasSelection) { e.step(TextEditState.KindDeleting); e.deleteSelection() }
+        else if(e.caret > 0) {
+          e.step(TextEditState.KindDeleting)
+          e.anchor = if(ctrl) wordLeft(e, e.caret) else prevIndex(e.buffer, e.caret)
+          e.deleteSelection()
+        }
+      case Keys.Delete =>
+        if(e.hasSelection) { e.step(TextEditState.KindDeleting); e.deleteSelection() }
+        else if(e.caret < e.buffer.length) {
+          e.step(TextEditState.KindDeleting)
+          e.anchor = if(ctrl) wordRight(e, e.caret) else nextIndex(e.buffer, e.caret)
+          e.deleteSelection()
+        }
+      case Keys.A if ctrl && !shift => e.selectAll()
+      case Keys.C if ctrl && !shift => if(e.hasSelection) clipboard.copyText(e.selected)
+      case Keys.X if ctrl && !shift =>
+        if(e.hasSelection) {
+          clipboard.copyText(e.selected)
+          e.step(TextEditState.KindOther)
+          e.deleteSelection()
+        }
+      case Keys.V if ctrl && !shift =>
+        val target = id
+        clipboard.pasteText().onLoad {
+          case Success(text) =>
+            pendingPaste = text
+            pendingPasteId = target
+          case _ => ()
+        }
+      case Keys.Z if ctrl && !shift => val _ = e.undo()
+      case Keys.Z if ctrl && shift => val _ = e.redo()
+      case Keys.Y if ctrl && !shift => val _ = e.redo()
+      case _ => handled = false
+    }
+    handled
+  }
+
+  private[gui] def sanitize(text: String, filter: Char => Boolean, multiline: Boolean): String = {
     val b = new java.lang.StringBuilder(text.length)
     var i = 0
     while(i < text.length) {
       val ch = text.charAt(i)
-      val c = if(ch == '\n' || ch == '\t') ' ' else ch
-      if(c >= ' ' && c != '\u007f' && (filter == null || filter(c))) b.append(c)
+      if(multiline && ch == '\n') b.append(ch)
+      else {
+        // A carriage return is dropped: "\r\n" is one line break.
+        val c = if(ch == '\n' || ch == '\t') ' ' else ch
+        if(c >= ' ' && c != '\u007f' && (filter == null || filter(c))) b.append(c)
+      }
       i += 1
     }
     b.toString
   }
 
-  private def moveCaret(e: TextEditState, to: Int, extend: Boolean): Unit = {
+  private[gui] def moveCaret(e: TextEditState, to: Int, extend: Boolean): Unit = {
     e.caret = to
     if(!extend) e.anchor = to
+    e.breakStep()
+    e.goalX = -1f
   }
 
-  private def isWord(c: Char): Boolean = c.isLetterOrDigit || c == '_'
+  /** The index before `i`, by whole characters: a pair of surrogates is one. */
+  private[gui] def prevIndex(b: CharSequence, i: Int): Int =
+    if(i <= 0) 0
+    else if(i >= 2 && Character.isLowSurrogate(b.charAt(i - 1)) && Character.isHighSurrogate(b.charAt(i - 2))) i - 2
+    else i - 1
+
+  private[gui] def nextIndex(b: CharSequence, i: Int): Int =
+    if(i >= b.length) b.length
+    else if(i + 1 < b.length && Character.isHighSurrogate(b.charAt(i)) && Character.isLowSurrogate(b.charAt(i + 1))) i + 2
+    else i + 1
+
+  private[gui] def lineStart(b: CharSequence, i: Int): Int = {
+    var j = i.min(b.length)
+    while(j > 0 && b.charAt(j - 1) != '\n') j -= 1
+    j
+  }
+
+  private[gui] def lineEnd(b: CharSequence, i: Int): Int = {
+    var j = i.max(0)
+    while(j < b.length && b.charAt(j) != '\n') j += 1
+    j
+  }
+
+  private def isWord(c: Char): Boolean = c.isLetterOrDigit || c == '_' || Character.isSurrogate(c)
 
   private def wordLeft(e: TextEditState, from: Int): Int = {
     var i = from
@@ -284,7 +403,7 @@ trait TextFields { this: Gui =>
     i
   }
 
-  private def selectWord(e: TextEditState, at: Int): Unit = {
+  private[gui] def selectWord(e: TextEditState, at: Int): Unit = {
     val n = e.buffer.length
     var start = at.min(n)
     var end = at.min(n)
@@ -292,6 +411,7 @@ trait TextFields { this: Gui =>
     while(end < n && isWord(e.buffer.charAt(end))) end += 1
     e.anchor = start
     e.caret = end
+    e.breakStep()
   }
 }
 
@@ -306,4 +426,18 @@ private[gui] object TextEnded {
   final val FocusLost = 3
   /** With Tab, to the next field: the text is kept. */
   final val Tabbed = 4
+
+  /** Whether a chord is the text field's while one has the keyboard, before
+    * any command bound to it: undo and redo, the clipboard, the caret.
+    */
+  def reserved(key: Keys.Key, modifiers: Int): Boolean = {
+    val ctrl = (modifiers & Modifiers.Ctrl) != 0
+    val alt = (modifiers & Modifiers.Alt) != 0
+    !alt && (key match {
+      case Keys.Z | Keys.Y | Keys.A | Keys.C | Keys.X | Keys.V => ctrl
+      case Keys.Left | Keys.Right | Keys.Up | Keys.Down | Keys.Home | Keys.End | Keys.Backspace | Keys.Delete => true
+      case Keys.Enter | Keys.NumpadEnter | Keys.Escape => !ctrl
+      case _ => false
+    })
+  }
 }

@@ -35,6 +35,7 @@ final class ItemStatus private[gui] () {
   private[gui] var _edited = false
   private[gui] var _committed = false
   private[gui] var _clicked = false
+  private[gui] var _submitted = false
 
   private[gui] def reset(id: Long, box: Box): Unit = {
     _id = id
@@ -46,6 +47,7 @@ final class ItemStatus private[gui] () {
     _edited = false
     _committed = false
     _clicked = false
+    _submitted = false
   }
 
   /** Where the widget is on the screen. */
@@ -60,12 +62,17 @@ final class ItemStatus private[gui] () {
   def deactivated: Boolean = _deactivated
   /** Its value changed in this frame, during a drag or as it is typed. */
   def edited: Boolean = _edited
-  /** An edit ended in this frame with a value to keep: the mouse was released
-    * after a drag that changed it, Enter was pressed, or the field lost the
-    * keyboard after a change. Escape cancels instead.
+  /** An edit ended in this frame with a changed value to keep: the mouse was
+    * released after a drag that changed it, Enter was pressed, or the field
+    * lost the keyboard after a change. An edit that leaves the value as it
+    * was commits nothing, so it makes no empty undo step; Escape cancels.
     */
   def committed: Boolean = _committed
   def clicked: Boolean = _clicked
+  /** Enter was pressed in a field that was typed in, whether its text
+    * changed or not: what a search field or a dialog reacts to.
+    */
+  def submitted: Boolean = _submitted
 }
 
 /** The machinery of [[Gui]]: input, identifiers, interaction, layers, layout
@@ -94,6 +101,12 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
 
   /** The number of the current frame, or of the last one. */
   def frameNumber: Long = frameCount
+
+  /** A size given for a scale of 1, in pixels at the scale of the theme: every
+    * constant of a drawing goes through it, so a fractional scale keeps the
+    * proportions.
+    */
+  private[gui] def px(v: Float): Float = v * theme.scale
 
   /** Runs one frame of the interface: consumes the input given since the last
     * one, runs `body`, in which widgets are called, and records what they
@@ -152,6 +165,19 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   private[gui] var wheelTaken = false
   /** Whether a widget took the press of a button in this frame. */
   private[gui] var pressTaken = false
+  /** The frame in which the window lost the keyboard and mouse. The buttons
+    * it releases click nothing, and a drag ends without a drop.
+    */
+  private[gui] var focusLostFrame = -1L
+  private[gui] def windowFocusLost: Boolean = focusLostFrame == frameCount
+
+  /** Whether a widget dragged with the mouse would like the pointer to wrap
+    * around the edges of the window and to be hidden, as Godot does while a
+    * number is dragged. Core cannot move or hide the pointer yet: a host
+    * applies it when it can.
+    */
+  def wantsMouseWrap: Boolean = mouseWrapWanted
+  private[gui] var mouseWrapWanted = false
 
   private var ctrlLeft, ctrlRight, shiftLeft, shiftRight, altLeft, altRight = false
 
@@ -261,6 +287,7 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
         wheelX += scrollPixels(delta.x, unit)
         wheelY += scrollPixels(delta.y, unit)
       case GuiEvent.FocusLost =>
+        focusLostFrame = frameCount
         ctrlLeft = false; ctrlRight = false; shiftLeft = false; shiftRight = false; altLeft = false; altRight = false
         var i = 0
         while(i < 3) {
@@ -348,6 +375,131 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
     finally popId()
   }
 
+  // Identifiers claimed by widgets in this frame: an open addressing table
+  // stamped with the frame, so it is never cleared, and the order of claims,
+  // to take back those of a body run again.
+  private var claimKeys = new Array[Long](512)
+  private var claimCounts = new Array[Int](512)
+  private var claimFrames = new Array[Long](512)
+  private var claimUsed = 0
+  private var claimLog = new Array[Long](256)
+  private[gui] var claimLogCount = 0
+  private val reportedDuplicates = mutable.HashSet.empty[Long]
+  // The identifiers given to widgets that came second, and where they are.
+  private var duplicateIds = new Array[Long](8)
+  private[gui] var duplicateCount = 0
+  private var duplicateMarks = new Array[Float](32)
+  private[gui] var duplicateMarkCount = 0
+
+  /** Where the toolkit reports mistakes of the code that calls it, each one
+    * once: two widgets of the same identifier in a frame, for now. Prints to
+    * the standard error by default.
+    */
+  var diagnostics: String => Unit = GuiCore.printDiagnostic
+
+  /** Whether widgets that share an identifier with one before them are
+    * outlined in the error color, as Dear ImGui does.
+    */
+  var showDiagnostics: Boolean = true
+
+  /** The identifier of a widget labelled `label` here, claimed for this
+    * frame. A second widget of the same identifier in a frame gets another
+    * one, derived from it and from how many came before, so it still works
+    * while it keeps its place among them; it is reported to [[diagnostics]].
+    */
+  private[gui] def widgetId(label: String): Long = claimId(idOf(label), label)
+
+  private[gui] def claimId(id: Long, label: String): Long = {
+    val n = claim(id)
+    if(n == 0) id
+    else {
+      val other = hashLong(id, 0x0d0dL + n)
+      if(duplicateCount == duplicateIds.length) duplicateIds = java.util.Arrays.copyOf(duplicateIds, duplicateCount * 2)
+      duplicateIds(duplicateCount) = other
+      duplicateCount += 1
+      if(reportedDuplicates.add(id) && diagnostics != null)
+        diagnostics(s"Two widgets have the identifier of '$label' in one frame; the second one is told apart by its order. " +
+          "Give it another label, a '##' suffix, or put it in withId.")
+      other
+    }
+  }
+
+  // How many times the identifier was claimed before in this frame.
+  private def claim(id: Long): Int = {
+    if((claimUsed + 1) * 2 > claimKeys.length) growClaims()
+    val mask = claimKeys.length - 1
+    var i = (mix(id) & mask).toInt
+    while(claimFrames(i) == frameCount && claimKeys(i) != id) i = (i + 1) & mask
+    if(claimLogCount == claimLog.length) claimLog = java.util.Arrays.copyOf(claimLog, claimLogCount * 2)
+    claimLog(claimLogCount) = id
+    claimLogCount += 1
+    if(claimFrames(i) != frameCount) {
+      claimFrames(i) = frameCount
+      claimKeys(i) = id
+      claimCounts(i) = 1
+      claimUsed += 1
+      0
+    } else {
+      claimCounts(i) += 1
+      claimCounts(i) - 1
+    }
+  }
+
+  private def growClaims(): Unit = {
+    val keys = claimKeys
+    val counts = claimCounts
+    val frames = claimFrames
+    claimKeys = new Array[Long](keys.length * 2)
+    claimCounts = new Array[Int](keys.length * 2)
+    claimFrames = new Array[Long](keys.length * 2)
+    val mask = claimKeys.length - 1
+    var j = 0
+    while(j < keys.length) {
+      if(frames(j) == frameCount) {
+        var i = (mix(keys(j)) & mask).toInt
+        while(claimFrames(i) == frameCount) i = (i + 1) & mask
+        claimFrames(i) = frameCount
+        claimKeys(i) = keys(j)
+        claimCounts(i) = counts(j)
+      }
+      j += 1
+    }
+  }
+
+  /** Takes back the claims made since `mark`, a [[claimLogCount]], for a body
+    * that is run again in the same frame.
+    */
+  private[gui] def unclaimSince(mark: Int, duplicatesMark: Int, marksMark: Int): Unit = {
+    val mask = claimKeys.length - 1
+    while(claimLogCount > mark) {
+      claimLogCount -= 1
+      val id = claimLog(claimLogCount)
+      var i = (mix(id) & mask).toInt
+      while(claimFrames(i) == frameCount && claimKeys(i) != id) i = (i + 1) & mask
+      // A count of 0 keeps the slot, so the probes of others still find them.
+      if(claimFrames(i) == frameCount && claimCounts(i) > 0) claimCounts(i) -= 1
+    }
+    duplicateCount = duplicatesMark
+    duplicateMarkCount = marksMark
+  }
+
+  private def isDuplicate(id: Long): Boolean = {
+    var i = 0
+    var found = false
+    while(!found && i < duplicateCount) { found = duplicateIds(i) == id; i += 1 }
+    found
+  }
+
+  // Outlines a widget that came second with its identifier, in the overlay.
+  private def markDuplicate(box: Box): Unit = {
+    if(duplicateMarkCount + 4 > duplicateMarks.length) duplicateMarks = java.util.Arrays.copyOf(duplicateMarks, duplicateMarks.length * 2)
+    duplicateMarks(duplicateMarkCount) = box.x
+    duplicateMarks(duplicateMarkCount + 1) = box.y
+    duplicateMarks(duplicateMarkCount + 2) = box.width
+    duplicateMarks(duplicateMarkCount + 3) = box.height
+    duplicateMarkCount += 4
+  }
+
   /** The text shown for a label: what is before "##". */
   private[gui] def shown(label: String): String = {
     val at = label.indexOf("##")
@@ -370,7 +522,7 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   private[gui] var focusGainedFrame = 0L
   // The widgets that take the keyboard, in the order of this frame, for Tab.
   private var focusOrder = new Array[Long](64)
-  private var focusCount = 0
+  private[gui] var focusCount = 0
   private var focusRequest = 0L
   private var hoverStartId = 0L
   private var hoverStartTime = 0.0
@@ -438,6 +590,14 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
     if(id == focusedId) focusSeen = true
   }
 
+  /** Whether a modal dialog is open, anywhere. */
+  def modalOpen: Boolean = {
+    var i = 0
+    var found = false
+    while(!found && i < popupStack.length) { found = popupStack(i).modal; i += 1 }
+    found
+  }
+
   /** Whether a modal dialog is open over the layer the code draws in. */
   private[gui] def underModal: Boolean = {
     var i = popupStack.length - 1
@@ -494,10 +654,11 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
       if(buttonDown(button)) result |= Held
       if(buttonReleased(button)) {
         result |= Released
-        if(box.contains(mouseX, mouseY) && clipContains(mouseX, mouseY)) result |= Clicked
+        if(box.contains(mouseX, mouseY) && clipContains(mouseX, mouseY) && !windowFocusLost) result |= Clicked
         clearActive()
       }
     }
+    if(duplicateCount > 0 && isDuplicate(id)) markDuplicate(box)
     item.reset(id, box)
     item._hovered = hovered
     item._active = activeId == id || focusedId == id
@@ -510,6 +671,15 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   /** Whether the tooltip of the last widget is due. */
   private[gui] def tooltipDue: Boolean =
     item.hovered && activeId == 0L && hoverStartId == item.id && time - hoverStartTime >= theme.tooltipDelay
+
+  /** The hover of a widget that does not take the mouse, such as a disabled
+    * one: enough for its tooltip.
+    */
+  private[gui] def passiveHover(id: Long, box: Box): Unit = {
+    val hovered = hovers(id, box)
+    if(hovered) hoveredThisFrame = id
+    item._hovered = hovered
+  }
 
   // ---------------------------------------------------------------------------
   // Text editing: one field at a time has the keyboard
@@ -825,6 +995,92 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   def drawGradient(box: Box, topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color): Unit =
     if(!isClippedOut(box.x, box.y, box.width, box.height)) drawList.gradient(box.x, box.y, box.width, box.height, topLeft, topRight, bottomRight, bottomLeft)
 
+  // Colors made more transparent, kept: Color.withAlpha makes a new one.
+  private val fadedFrom = new Array[Color](64)
+  private val fadedAlpha = new Array[Float](64)
+  private val fadedTo = new Array[Color](64)
+
+  /** `color` with that alpha, made once for a color of the theme. */
+  private[gui] def faded(color: Color, alpha: Float): Color = {
+    val slot = (System.identityHashCode(color) * 31 + java.lang.Float.floatToIntBits(alpha)) & 63
+    if((fadedFrom(slot) eq color) && fadedAlpha(slot) == alpha) fadedTo(slot)
+    else {
+      val made = color.withAlpha(alpha)
+      fadedFrom(slot) = color
+      fadedAlpha(slot) = alpha
+      fadedTo(slot) = made
+      made
+    }
+  }
+
+  /** A rectangle with rounded corners, of the theme's radius by default,
+    * filled, and outlined with `border` unless it is null.
+    *
+    * The painter's triangles take points, which a frame would allocate, so
+    * the corners are bands of rectangles, one per pixel of the radius: a few
+    * more rectangles per box, and nothing allocated.
+    */
+  def drawRoundRect(box: Box, fill: Color, border: Color): Unit =
+    drawRoundRect(box.x, box.y, box.width, box.height, fill, border, theme.metrics.cornerRadius)
+
+  def drawRoundRect(box: Box, fill: Color): Unit =
+    drawRoundRect(box.x, box.y, box.width, box.height, fill, null, theme.metrics.cornerRadius)
+
+  def drawRoundRect(x: Float, y: Float, width: Float, height: Float, fill: Color, border: Color,
+      radius: Float = theme.metrics.cornerRadius): Unit =
+    if(width > 0f && height > 0f && !isClippedOut(x, y, width, height)) {
+      if(border != null && border.alpha > 0f) {
+        val t = theme.metrics.lineWidth
+        roundBands(x, y, width, height, radius, border)
+        if(fill != null && fill.alpha > 0f) roundBands(x + t, y + t, width - 2 * t, height - 2 * t, (radius - t * 0.5f).max(0f), fill)
+      } else if(fill != null && fill.alpha > 0f) roundBands(x, y, width, height, radius, fill)
+    }
+
+  private def roundBands(x: Float, y: Float, w: Float, h: Float, radius: Float, color: Color): Unit =
+    if(w > 0f && h > 0f) {
+      val r = radius.min(w / 2f).min(h / 2f)
+      if(r < 0.75f) { val _ = drawList.rect(x, y, w, h, color) }
+      else {
+        // As many bands at every scale: what is drawn scales with it.
+        val n = scala.math.ceil((r / theme.scale).toDouble).toInt.max(1)
+        val step = r / n
+        var k = 0
+        while(k < n) {
+          val dy = r - (k + 0.5f) * step
+          val inset = r - scala.math.sqrt((r * r - dy * dy).toDouble).toFloat
+          drawList.rect(x + inset, y + k * step, w - 2 * inset, step, color)
+          drawList.rect(x + inset, y + h - (k + 1) * step, w - 2 * inset, step, color)
+          k += 1
+        }
+        val _ = drawList.rect(x, y + r, w, h - 2 * r, color)
+      }
+    }
+
+  /** Draws an icon in the square of side `size` at (`x`, `y`): in `color`, or
+    * in its own color when it has one and `color` is null, or else in the
+    * text color.
+    */
+  def drawIcon(icon: Icon, x: Float, y: Float, size: Float, color: Color = null): Unit =
+    if(icon != null && !isClippedOut(x, y, size, size)) {
+      val tint = if(color != null) color else if(icon.color != null) icon.color else theme.colors.text
+      Icon.draw(drawList, icon, x, y, size, tint)
+    }
+
+  /** Draws an icon centered in a box, at the theme's icon size or smaller. */
+  def drawIcon(icon: Icon, box: Box, color: Color): Unit = {
+    val s = theme.metrics.iconSize.min(box.width).min(box.height)
+    drawIcon(icon, box.x + (box.width - s) / 2f, box.y + (box.height - s) / 2f, s, color)
+  }
+
+  /** Draws a line of text centered vertically in a box from its left plus
+    * `inset`, cut with "…" where it does not fit in the box.
+    */
+  private[gui] def drawTextFit(box: Box, text: String, color: Color, inset: Float, bold: Boolean = false,
+      size: Float = theme.metrics.fontSize, rightInset: Float = -1f): Unit = {
+    val room = box.width - inset - (if(rightInset >= 0f) rightInset else inset)
+    drawTextIn(box, TextMetrics.ellipsize(text, room, size, bold), color, inset, bold, size)
+  }
+
   /** A small triangle pointing right, or down when `open`: tree and section arrows. */
   private[gui] def drawArrow(cx: Float, cy: Float, size: Float, open: Boolean, color: Color): Unit = {
     val h = size / 2f
@@ -853,7 +1109,8 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   // ---------------------------------------------------------------------------
   // Persistent state of widgets, by identifier
 
-  private val states = mutable.HashMap.empty[Long, AnyRef]
+  // By identifier, in a map of Longs that does not box them.
+  private val states = mutable.LongMap.empty[AnyRef]
 
   private[gui] def state[S <: AnyRef](id: Long)(make: => S): S = {
     val existing = states.getOrElse(id, null)
@@ -900,23 +1157,32 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
     droppedPayload = null
     dropTaken = false
     item.reset(0L, Box.Empty)
+    claimUsed = 0
+    claimLogCount = 0
+    duplicateCount = 0
+    duplicateMarkCount = 0
+    mouseWrapWanted = false
 
+    // Under a modal dialog, keys are for the dialog: no command runs.
     shortcuts.beginFrame(frameCount)
-    val editing = isEditingText
-    i = 0
-    while(i < events.length) {
-      events(i) match {
-        case GuiEvent.Key(key, true, echo) =>
-          if(shortcuts.dispatch(key, eventModifiers(i), echo, editing)) eventTaken(i) = true
-        case _ => ()
+    if(!modalOpen) {
+      val editing = isEditingText
+      i = 0
+      while(i < events.length) {
+        events(i) match {
+          case GuiEvent.Key(key, true, echo) =>
+            if(shortcuts.dispatch(key, eventModifiers(i), echo, editing)) eventTaken(i) = true
+          case _ => ()
+        }
+        i += 1
       }
-      i += 1
     }
 
     // A drag ends with the release of the button that holds it; the value is
-    // dropped where the mouse is, for whoever accepts it in this frame.
+    // dropped where the mouse is, for whoever accepts it in this frame. The
+    // window losing the mouse ends it without a drop.
     if(dragPayloadValue != null && !buttonDown(0)) {
-      droppedPayload = dragPayloadValue
+      if(!windowFocusLost) droppedPayload = dragPayloadValue
       dragPayloadValue = null
       dragLabel = null
     }
@@ -1013,19 +1279,30 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
       val w = TextMetrics.width(text, m.fontSize) + 2 * m.padding
       val h = TextMetrics.lineHeight(m.fontSize) + m.padding
       val bx = x.min(screenWidth - w).max(0f)
-      val by = (if(y + h > screenHeight) y - h - 24f else y).max(0f)
-      drawRect(bx + 2f, by + 2f, w, h, c.shadow)
-      drawRect(bx, by, w, h, c.tooltip)
-      drawFrame(Box(bx, by, w, h), c.border)
+      val by = (if(y + h > screenHeight) y - h - px(24f) else y).max(0f)
+      drawRect(bx + px(2f), by + px(2f), w, h, c.shadow)
+      drawRoundRect(bx, by, w, h, c.tooltip, c.border)
       drawText(text, bx + m.padding, by + m.padding / 2f, color)
     }
-    if(dragLabel != null) note(dragLabel, mouseX + 14f, mouseY + 10f, c.text)
-    else if(tooltipText != null) note(tooltipText, mouseX + 12f, mouseY + 20f, c.text)
+    if(dragLabel != null) note(dragLabel, mouseX + px(14f), mouseY + px(10f), c.text)
+    else if(tooltipText != null) note(tooltipText, mouseX + px(12f), mouseY + px(20f), c.text)
+    if(showDiagnostics) {
+      var i = 0
+      while(i < duplicateMarkCount) {
+        val b = Box(duplicateMarks(i), duplicateMarks(i + 1), duplicateMarks(i + 2), duplicateMarks(i + 3))
+        drawFrame(b, c.error, px(2f))
+        drawText("!", b.right - px(8f), b.y, c.error, m.smallFontSize, bold = true)
+        i += 4
+      }
+    }
     drawList = previous
   }
 
   /** Asks for the keyboard to go to a widget at the end of the frame. */
   private[gui] def requestFocus(id: Long): Unit = focusRequest = id
+
+  /** Scrolls an area with the wheel and its bar: see [[ScrollAreas]]. */
+  private[gui] def scrollFinish(id: Long, outer: Box, st: ScrollState, content: Float): Unit
 
   // Popups -------------------------------------------------------------------
 
@@ -1074,11 +1351,14 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
       p.seen = true
       val m = theme.metrics
       val c = theme.colors
+      // Taller than the screen, it scrolls, with the wheel or its bar.
+      val scrolls = p.measuredHeight > screenHeight + 0.5f
+      val bar = if(scrolls) m.scrollbarWidth else 0f
       val w = p.measuredWidth.max(minWidth).min(screenWidth)
       val h = p.measuredHeight.min(screenHeight)
-      val px = x.min(screenWidth - w).max(0f)
-      val py = y.min(screenHeight - h).max(0f)
-      p.box = Box(px, py, w, h)
+      val left = x.min(screenWidth - w).max(0f)
+      val top = y.min(screenHeight - h).max(0f)
+      p.box = Box(left, top, w, h)
       // Shown once it has been measured, so it never shows at a wrong size.
       p.shown = p.openedFrame < frameCount
 
@@ -1093,22 +1373,28 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
       clipX0 = 0f; clipY0 = 0f; clipX1 = screenWidth; clipY1 = screenHeight
       pushId(p.id)
       if(p.modal) drawRect(0f, 0f, screenWidth, screenHeight, c.modalDim)
-      val shadowMark = drawList.rect(px + 3f, py + 3f, w, h, c.shadow)
-      val backMark = drawList.rect(px, py, w, h, c.popup)
-      val l = pushLayout(Layout.Vertical, px + pad, py + pad, (w - 2 * pad).max(0f), screenHeight)
+      val shadowMark = drawList.rect(left + px(3f), top + px(3f), w, h, c.shadow)
+      val backMark = drawList.rect(left, top, w, h, c.popup)
+      if(scrolls) pushClip(Box(left, top + m.lineWidth, w - bar, h - 2 * m.lineWidth))
+      val offset = if(scrolls) p.scroll.offset else 0f
+      val l = pushLayout(Layout.Vertical, left + pad, top + pad - offset, (w - bar - 2 * pad).max(0f), screenHeight + offset)
       try body
       finally {
-        val measuredW = (l.naturalWidth + 2 * pad).max(minWidth).max(m.rowHeight)
+        val measuredW = (l.naturalWidth + 2 * pad).max(minWidth).max(m.rowHeight) + bar
         val measuredH = l.usedHeight + 2 * pad
         val _ = popLayout()
+        if(scrolls) {
+          popClip()
+          scrollFinish(hashLong(p.id, 0x5c), p.box, p.scroll, measuredH)
+        } else p.scroll.offset = 0f
         popId()
         p.measuredWidth = measuredW
         p.measuredHeight = measuredH
         val finalH = measuredH.min(screenHeight)
         drawList.resizeRect(shadowMark, w, finalH)
         drawList.resizeRect(backMark, w, finalH)
-        drawFrame(Box(px, py, w, finalH), c.border)
-        p.box = Box(px, py, w, finalH)
+        drawFrame(Box(left, top, w, finalH), c.border)
+        p.box = Box(left, top, w, finalH)
         drawList = savedList
         currentLayer = savedLayer
         popupDepth = savedDepth
@@ -1153,6 +1439,13 @@ object GuiCore {
   }
 
   private def avoidReserved(h: Long): Long = if(h == 0L || h == -1L) 1L else h
+
+  private[gui] def mix(id: Long): Long = {
+    val h = id * 0x9e3779b97f4a7c15L
+    h ^ (h >>> 29)
+  }
+
+  private[gui] val printDiagnostic: String => Unit = message => System.err.println(s"[sgl.editor.gui] $message")
 }
 
 /** An open popup, from the frame it was opened in. */
@@ -1174,6 +1467,39 @@ private[gui] final class PopupState(val id: Long, val modal: Boolean, val opened
     * item closes with it.
     */
   var menuRoot = 0
+  /** Its scrolling, when it is taller than the screen. */
+  val scroll = new ScrollState
+
+  // For a menu: the items of this frame and the last, by order.
+  var itemCounter = 0
+  var itemCount = 0
+  var itemEnabled = new Array[Boolean](16)
+  var itemSubmenu = new Array[Boolean](16)
+  /** The item the keyboard is on, or -1. */
+  var navIndex = -1
+  /** The item that Enter or Right activates in this frame, or -1. */
+  var activateIndex = -1
+  /** Whether the keyboard moved in this frame, to scroll the item in sight. */
+  var navMoved = false
+  /** Opened by a press still held: releasing it over an item picks it. */
+  var pickOnRelease = false
+  var pickButton = 0
+  /** Until when moving over another item keeps the submenu open, while the
+    * mouse heads to it.
+    */
+  var submenuGrace = 0.0
+
+  def noteItem(enabled: Boolean, submenu: Boolean): Int = {
+    val i = itemCounter
+    if(i >= itemEnabled.length) {
+      itemEnabled = java.util.Arrays.copyOf(itemEnabled, i * 2)
+      itemSubmenu = java.util.Arrays.copyOf(itemSubmenu, i * 2)
+    }
+    itemEnabled(i) = enabled
+    itemSubmenu(i) = submenu
+    itemCounter += 1
+    i
+  }
 }
 
 /** A layout in the stack: a column, a flow or cells. Reused across frames. */
@@ -1318,9 +1644,15 @@ private[gui] object Layout {
   * the selection between the anchor and the caret.
   */
 private[gui] final class TextEditState(val id: Long, initial: String) {
+  import TextEditState._
+
   val buffer = new java.lang.StringBuilder(initial)
   /** The text when the edit started, for Escape. */
   val original: String = initial
+  /** What the field returned in the last frame: the value given to it in the
+    * next one, unless the caller changed it under the edit.
+    */
+  var lastResult: String = initial
   var caret: Int = initial.length
   var anchor: Int = initial.length
   var scroll = 0f
@@ -1328,20 +1660,84 @@ private[gui] final class TextEditState(val id: Long, initial: String) {
   var lostFrame = 0L
   var changed = false
   var blinkStart = 0.0
+  /** The first line in sight, for a text of several lines. */
+  var scrollY = 0f
+  /** Where Up and Down aim, in pixels from the left, or -1 for the caret. */
+  var goalX = -1f
 
-  def text: String = buffer.toString
+  // The text as a String, made again only after a change.
+  private var cached: String = initial
+  private var cachedValid = true
+  /** Counts the changes, for caches of what is derived from the text. */
+  var version = 0
+
+  // Undo and redo: the text, caret and anchor before each step. Typing
+  // continues a step until something else is done.
+  private val undoTexts = new scala.collection.mutable.ArrayBuffer[String]
+  private val undoCarets = new scala.collection.mutable.ArrayBuffer[Long]
+  private val redoTexts = new scala.collection.mutable.ArrayBuffer[String]
+  private val redoCarets = new scala.collection.mutable.ArrayBuffer[Long]
+  private var lastKind = KindNone
+
+  def text: String = {
+    if(!cachedValid) {
+      cached = buffer.toString
+      cachedValid = true
+    }
+    cached
+  }
+
+  // The part of the text in sight, made again when it moves or changes.
+  private var sliceFrom = -1
+  private var sliceTo = -1
+  private var sliceVersion = -1
+  private var sliceText = ""
+
+  def slice(from: Int, to: Int): String =
+    if(from <= 0 && to >= buffer.length) text
+    else {
+      if(from != sliceFrom || to != sliceTo || version != sliceVersion) {
+        sliceText = buffer.substring(from.max(0), to.min(buffer.length).max(from.max(0)))
+        sliceFrom = from
+        sliceTo = to
+        sliceVersion = version
+      }
+      sliceText
+    }
+
+  private def touched(): Unit = {
+    changed = true
+    cachedValid = false
+    version += 1
+  }
+
   def hasSelection: Boolean = caret != anchor
   def selectionStart: Int = caret.min(anchor)
   def selectionEnd: Int = caret.max(anchor)
 
-  def selectAll(): Unit = { anchor = 0; caret = buffer.length }
+  def selectAll(): Unit = { anchor = 0; caret = buffer.length; lastKind = KindNone }
+
+  /** Starts an undo step of that kind, unless it continues the last one. */
+  def step(kind: Int): Unit = {
+    if(kind != lastKind || kind == KindOther) {
+      undoTexts += text
+      undoCarets += (caret.toLong << 32) | (anchor.toLong & 0xffffffffL)
+      if(undoTexts.length > MaxSteps) { undoTexts.remove(0); undoCarets.remove(0) }
+      redoTexts.clear()
+      redoCarets.clear()
+    }
+    lastKind = kind
+  }
+
+  /** Ends the step being typed: the next change starts another one. */
+  def breakStep(): Unit = lastKind = KindNone
 
   def deleteSelection(): Unit = if(hasSelection) {
     val s = selectionStart
     buffer.delete(s, selectionEnd)
     caret = s
     anchor = s
-    changed = true
+    touched()
   }
 
   def insert(text: String): Unit = {
@@ -1349,8 +1745,36 @@ private[gui] final class TextEditState(val id: Long, initial: String) {
     buffer.insert(caret, text)
     caret += text.length
     anchor = caret
-    changed = true
+    touched()
   }
 
   def selected: String = buffer.substring(selectionStart, selectionEnd)
+
+  def undo(): Boolean = restore(undoTexts, undoCarets, redoTexts, redoCarets)
+  def redo(): Boolean = restore(redoTexts, redoCarets, undoTexts, undoCarets)
+
+  private def restore(from: scala.collection.mutable.ArrayBuffer[String], fromCarets: scala.collection.mutable.ArrayBuffer[Long],
+      to: scala.collection.mutable.ArrayBuffer[String], toCarets: scala.collection.mutable.ArrayBuffer[Long]): Boolean =
+    if(from.isEmpty) false
+    else {
+      to += text
+      toCarets += (caret.toLong << 32) | (anchor.toLong & 0xffffffffL)
+      val t = from.remove(from.length - 1)
+      val c = fromCarets.remove(fromCarets.length - 1)
+      buffer.setLength(0)
+      buffer.append(t)
+      caret = ((c >>> 32).toInt).min(buffer.length).max(0)
+      anchor = (c.toInt).min(buffer.length).max(0)
+      lastKind = KindNone
+      touched()
+      true
+    }
+}
+
+private[gui] object TextEditState {
+  final val KindNone = 0
+  final val KindTyping = 1
+  final val KindDeleting = 2
+  final val KindOther = 3
+  final val MaxSteps = 100
 }

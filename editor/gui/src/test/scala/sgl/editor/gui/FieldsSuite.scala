@@ -170,11 +170,13 @@ class FieldsSuite extends AnyFunSuite {
     h.focusAtEnd()
     h.d.key(Keys.End)
     h.step()
-    val painted = h.d.painter.textAt(h.text).get
-    assert(painted.x < 10f)
+    // Only what is in sight is drawn: the end of the text, then its start.
+    val painted = h.d.painter.texts.find(t => t.text.length > 4 && h.text.endsWith(t.text)).get
+    assert(painted.text.length < h.text.length)
     h.d.key(Keys.Home)
     h.step()
-    assert(h.d.painter.textAt(h.text).get.x == 16f)
+    val start = h.d.painter.texts.find(t => t.text.length > 4 && h.text.startsWith(t.text)).get
+    assert(start.x == 16f)
   }
 
   test("a number field is dragged sideways, by its step, between its bounds") {

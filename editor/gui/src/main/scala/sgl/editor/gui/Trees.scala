@@ -90,6 +90,17 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
   private var scrollToKey: Any = null
   private var buttonsWidth = 0f
   private var buttonsWidthNext = 0f
+  private var contentWidthNext = 0f
+  // The keys of the rows over each depth while rows are declared, and the
+  // last known parent of the selected rows and of their ancestors: a row
+  // that is not declared again is gone when its parent is open.
+  private var ancestors = new Array[Any](32)
+  private val parentOf = mutable.HashMap.empty[Any, Any]
+  private var seenSelected = 0
+  // While rows are declared during a drag: the depth of the dragged row whose
+  // subtree they are in, or -1. Nothing is dropped inside what is dragged.
+  private var insideDragDepth = -1
+  private var dropInvalid = false
 
   // The rows of this frame and of the last one, in order.
   private var rows = mutable.ArrayBuffer.empty[Any]
@@ -105,6 +116,7 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
   private[gui] var multiSelect = true
   private[gui] var renameOnDoubleClick = true
   private[gui] var dragEnabled = true
+  private[gui] var pruneSelection = true
   private var lastVisible = false
   private var lastBox: Box = Box.Empty
   private var lastKey: Any = null
@@ -123,6 +135,7 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
   private var toggledKey: Option[K] = None
 
   private def rowsId: Long = hashLong(id, 0x52)
+  private val NoParent: AnyRef = new Object
   private def renameId: Long = hashLong(id, 0x4e)
 
   // ---------------------------------------------------------------------------
@@ -136,8 +149,10 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     * @param depth 0 for the roots.
     * @param defaultOpen whether it is open until the user says otherwise.
     * @param color of its label, the theme's text color by default.
+    * @param icon shown before its label, such as the glyph of a node type.
     */
-  def row(key: K, label: String, depth: Int, hasChildren: Boolean = false, defaultOpen: Boolean = false, color: Color = null): Boolean = {
+  def row(key: K, label: String, depth: Int, hasChildren: Boolean = false, defaultOpen: Boolean = false, color: Color = null,
+      icon: Icon = null): Boolean = {
     resolveCandidate()
     val m = gui.theme.metrics
     val c = gui.theme.colors
@@ -149,22 +164,50 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     hasChildrenFlags(index) = hasChildren
     lastKey = key
     buttonsOnRow = 0
+    // Where it is in the tree, for the selection and for drops.
+    if(depth >= ancestors.length) ancestors = java.util.Arrays.copyOf(ancestors.asInstanceOf[Array[AnyRef]], (depth + 1) * 2).asInstanceOf[Array[Any]]
+    ancestors(depth) = key
+    val selected = selectedKeys.contains(key)
+    if(selected) {
+      seenSelected += 1
+      var d = depth
+      while(d >= 0) {
+        val parent = if(d > 0) ancestors(d - 1) else null
+        val at = ancestors(d)
+        if(parentOf.getOrElse(at, NoParent) != parent) {
+          if(parentOf.size > 4096) parentOf.clear()
+          parentOf(at) = parent
+        }
+        d -= 1
+      }
+    }
+    if(dragging) {
+      if(insideDragDepth >= 0 && depth <= insideDragDepth) insideDragDepth = -1
+      if(insideDragDepth < 0 && dragKeys.contains(key)) insideDragDepth = depth
+    }
+    val insideDragged = dragging && insideDragDepth >= 0 && insideDragDepth < depth
     val y = view.y + index * rowHeight - scroll.offset
     lastVisible = y + rowHeight > view.y && y < view.bottom
     if(lastVisible) {
       val box = Box(view.x, y, view.width, rowHeight)
       lastBox = box
-      val selected = selectedKeys.contains(key)
       val hovered = gui.mouseIn(box) && (gui.activeId == 0L || gui.activeId == rowsId)
       if(selected) {
-        gui.drawRect(box, if(gui.focusedId == id) c.selection else c.selection.withAlpha(c.selection.alpha * 0.6f))
-        if(gui.focusedId == id && cursorKey == key) gui.drawFrame(box, c.accent.withAlpha(0.6f))
+        gui.drawRect(box, if(gui.focusedId == id) c.selection else gui.faded(c.selection, c.selection.alpha * 0.6f))
+        if(gui.focusedId == id && cursorKey == key) gui.drawFrame(box, gui.faded(c.accent, 0.6f))
       } else if(hovered && !dragging) gui.drawRect(box, c.hover)
 
-      val indentX = view.x + m.padding / 2f + depth * m.indent
+      val indentX = view.x + m.padding / 2f + depth * m.indent - scroll.offsetX
       val arrowBox = Box(indentX, y, m.indent, rowHeight)
       if(hasChildren) gui.drawArrow(arrowBox.centerX, arrowBox.centerY, m.fontSize * 0.5f, open, c.textDim)
-      val labelBox = Box(arrowBox.right + 2f, y, (box.right - arrowBox.right - 2f - buttonsWidth).max(0f), rowHeight)
+      val iconRoom = if(icon != null) m.iconSize + gui.px(4f) else 0f
+      if(icon != null) gui.drawIcon(icon, arrowBox.right + gui.px(2f), y + (rowHeight - m.iconSize) / 2f, m.iconSize)
+      val labelBox = Box(arrowBox.right + gui.px(2f) + iconRoom, y,
+        (box.right - arrowBox.right - gui.px(2f) - iconRoom - buttonsWidth).max(0f), rowHeight)
+      if(scroll.horizontal) {
+        val natural = labelBox.x + TextMetrics.width(label, m.fontSize) + m.padding + buttonsWidth - view.x + scroll.offsetX
+        contentWidthNext = contentWidthNext.max(natural)
+      }
 
       if(renamingKey == key) renameRow(key, label, labelBox)
       else {
@@ -193,19 +236,25 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
       }
 
       // Where rows dragged over this one would go.
+      // Into what is dragged (above, onto or below one of its descendants),
+      // nothing goes: it is shown refused.
       if((dragging || externalDrag) && box.contains(gui.mouseX, gui.mouseY) && gui.layerHovered) {
         val f = (gui.mouseY - y) / rowHeight
         val position = if(f < 0.25f) DropPosition.Above else if(f > 0.75f) DropPosition.Below else DropPosition.Onto
-        if(dragging && dragKeys.contains(key)) dropKey = null
-        else {
+        if(dragging && (dragKeys.contains(key) || insideDragged)) {
+          dropKey = null
+          dropInvalid = insideDragged
+        } else {
           dropKey = key
           dropPosition = position
         }
+        val t = gui.px(2f)
         if(dropKey != null) position match {
-          case DropPosition.Above => gui.drawRect(labelBox.x, y, box.right - labelBox.x, 2f, c.accent)
-          case DropPosition.Below => gui.drawRect(labelBox.x, y + rowHeight - 2f, box.right - labelBox.x, 2f, c.accent)
+          case DropPosition.Above => gui.drawRect(labelBox.x, y, box.right - labelBox.x, t, c.accent)
+          case DropPosition.Below => gui.drawRect(labelBox.x, y + rowHeight - t, box.right - labelBox.x, t, c.accent)
           case DropPosition.Onto => gui.drawFrame(box, c.accent)
         }
+        else if(insideDragged) gui.drawFrame(box, gui.faded(c.error, 0.6f))
       }
     }
     openFlags(index) = open
@@ -218,8 +267,9 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     * sight.
     *
     * @param on draws it in the accent color, for a state that is on.
+    * @param icon drawn instead of the text, such as Godot's eye.
     */
-  def button(text: String, tooltip: String = "", on: Boolean = false): Boolean = {
+  def button(text: String, tooltip: String = "", on: Boolean = false, icon: Icon = null): Boolean = {
     if(!lastVisible) false
     else {
       val m = gui.theme.metrics
@@ -230,8 +280,9 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
       buttonsWidthNext = buttonsWidthNext.max(buttonsOnRow * w + m.padding)
       val bid = hashLong(hashLong(id, lastKey.##.toLong), buttonsOnRow.toLong)
       val bits = gui.behavior(bid, box)
-      if((bits & (Hovered | Held)) != 0) gui.drawRect(box.inset(2f), c.hover)
-      gui.drawTextCentered(box, text, if(on) c.accent else c.textDim)
+      if((bits & (Hovered | Held)) != 0) gui.drawRoundRect(box.inset(gui.px(2f)), c.hover)
+      if(icon != null) gui.drawIcon(icon, box, if(on) c.accent else c.textDim)
+      else gui.drawTextCentered(box, text, if(on) c.accent else c.textDim)
       if(tooltip.nonEmpty) gui.tooltip(tooltip)
       (bits & Clicked) != 0
     }
@@ -332,6 +383,10 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     lastVisible = false
     buttonsWidth = buttonsWidthNext
     buttonsWidthNext = 0f
+    contentWidthNext = 0f
+    seenSelected = 0
+    insideDragDepth = -1
+    dropInvalid = false
     selectionChangedFlag = false
     activatedKey = None
     renamedTo = None
@@ -451,10 +506,12 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
       dropOnEmpty = true
       dropKey = null
     }
+    if(dropInvalid && dropKey == null && !dropOnEmpty) gui.wantCursor(CursorShape.Forbidden)
     if(gui.activeId == rowsId && gui.buttonReleased(0)) {
       gui.clearActive()
       if(dragging) {
-        if(dropKey != null || dropOnEmpty) {
+        // The window losing the mouse ends a drag without a drop.
+        if((dropKey != null || dropOnEmpty) && !gui.windowFocusLost) {
           droppedRows = Some(TreeDrop(dragKeys.asInstanceOf[Vector[K]], Option(dropKey).asInstanceOf[Option[K]],
             if(dropOnEmpty) DropPosition.Onto else dropPosition))
           gui.dropTaken = true
@@ -505,7 +562,50 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
       }
       scrollToKey = null
     }
+    if(pruneSelection && seenSelected < selectedKeys.size) prune()
+    if(scroll.horizontal) scroll.contentWidth = contentWidthNext
     gui.scrollFinish(id, outer, scroll, content + m.padding)
+  }
+
+  // Drops from the selection the rows that are gone: those not declared in
+  // this frame whose parent was, open. Those under a closed row, or whose
+  // parent is not known, are kept: closing a row keeps what is selected in
+  // it, as the scene dock of Godot does.
+  private def prune(): Unit = {
+    val it = selectedKeys.iterator
+    var gone: List[Any] = Nil
+    while(it.hasNext) {
+      val key = it.next()
+      if(indexIn(rows, key) < 0 && isGone(key)) gone = key :: gone
+    }
+    if(gone.nonEmpty) {
+      gone.foreach { key =>
+        selectedKeys -= key
+        parentOf -= key
+        if(anchorKey == key) anchorKey = null
+        if(cursorKey == key) cursorKey = null
+      }
+      selectionChangedFlag = true
+    }
+  }
+
+  private def isGone(key: Any): Boolean = {
+    var at = key
+    // 0: not known yet, 1: gone, 2: kept.
+    var result = 0
+    var steps = 0
+    while(result == 0 && steps < 256) {
+      val parent = parentOf.getOrElse(at, NoParent)
+      if(parent.asInstanceOf[AnyRef] eq NoParent) result = 2
+      else if(parent == null) result = 1
+      else {
+        val i = indexIn(rows, parent)
+        if(i >= 0) result = if(openFlags(i)) 1 else 2
+        else at = parent
+      }
+      steps += 1
+    }
+    result == 1
   }
 
   // The keys of this frame, in order. Opening or closing a row changes the
@@ -577,18 +677,26 @@ trait Trees { this: Gui =>
     * @param renameOnDoubleClick whether a double click renames a row, as in
     *   the scene dock, or only activates it, as in the file dock.
     * @param draggable whether rows can be dragged.
+    * @param horizontal whether it scrolls sideways, with Shift and the wheel
+    *   or a bar, when its rows are wider than it: deep trees.
+    * @param pruneSelection whether a selected row that is gone (not declared
+    *   while its parent is declared and open) leaves the selection, which is
+    *   then told as changed. A row under a closed one stays selected.
     */
   def tree[K](label: String, height: Float = Fill.Remaining, multiSelect: Boolean = true,
-      renameOnDoubleClick: Boolean = true, draggable: Boolean = true)(body: TreeView[K] => Unit): TreeView[K] = {
-    val id = idOf(label)
+      renameOnDoubleClick: Boolean = true, draggable: Boolean = true, horizontal: Boolean = false,
+      pruneSelection: Boolean = true)(body: TreeView[K] => Unit): TreeView[K] = {
+    val id = widgetId(label)
     val t = state(id)(new TreeView[Any](id, this)).asInstanceOf[TreeView[K]]
     val outer = nextBox(remaining.width, height)
     t.multiSelect = multiSelect
     t.renameOnDoubleClick = renameOnDoubleClick
     t.dragEnabled = draggable
+    t.pruneSelection = pruneSelection
+    t.scroll.horizontal = horizontal
     focusable(id)
-    drawRect(outer, theme.colors.field)
-    if(focusedId == id) drawFrame(outer, theme.colors.accent.withAlpha(0.35f))
+    drawRoundRect(outer, theme.colors.field)
+    if(focusedId == id) drawFrame(outer, faded(theme.colors.accent, 0.35f))
     t.begin(outer)
     pushClip(t.view)
     pushId(id)

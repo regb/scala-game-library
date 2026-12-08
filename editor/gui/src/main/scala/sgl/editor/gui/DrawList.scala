@@ -45,6 +45,17 @@ final class DrawList {
   /** The number of drawings recorded, clips included. */
   def size: Int = opCount
 
+  private[gui] def floatMark: Int = floatCount
+  private[gui] def objectMark: Int = objectCount
+
+  /** Drops what was recorded after the marks, for what is drawn again. */
+  private[gui] def truncate(ops: Int, floatsAt: Int, objectsAt: Int): Unit = {
+    java.util.Arrays.fill(objects.asInstanceOf[Array[Object]], objectsAt, objectCount, null)
+    opCount = ops
+    floatCount = floatsAt
+    objectCount = objectsAt
+  }
+
   private def op(code: Int): Unit = {
     if(opCount == ops.length) ops = java.util.Arrays.copyOf(ops, ops.length * 2)
     ops(opCount) = code
@@ -206,9 +217,11 @@ object TextMetrics {
     if(text.isEmpty) 0f
     else {
       val cache = unitWidths(if(bold) 1 else 0)
-      val unit = cache.get(text) match {
-        case Some(w) => w
-        case None =>
+      // Without an Option, which a lookup a frame would allocate.
+      val known = cache.getOrElse(text, Float.NaN)
+      val unit = known match {
+        case w if !w.isNaN => w
+        case _ =>
           if(cache.size >= MaxCached) cache.clear()
           val w = Text2D.width(text, 1f, bold)
           cache(text) = w
@@ -237,44 +250,111 @@ object TextMetrics {
 
   def lineHeight(size: Float, bold: Boolean = false): Float = Text2D.lineHeight(size, bold)
 
+  private val pairAdvances = Array(mutable.HashMap.empty[Int, Float], mutable.HashMap.empty[Int, Float])
+
+  /** The advance of the character at `i` of a text: a pair of surrogates is
+    * one character, measured on its first half; its second half has none.
+    */
+  def advanceAt(text: CharSequence, i: Int, size: Float, bold: Boolean = false): Float = {
+    val c = text.charAt(i)
+    if(Character.isHighSurrogate(c) && i + 1 < text.length && Character.isLowSurrogate(text.charAt(i + 1))) {
+      val face = if(bold) 1 else 0
+      val code = Character.toCodePoint(c, text.charAt(i + 1))
+      pairAdvances(face).getOrElseUpdate(code, Text2D.width(new String(Character.toChars(code)), 1f, bold)) * size
+    } else if(Character.isLowSurrogate(c) && i > 0 && Character.isHighSurrogate(text.charAt(i - 1))) 0f
+    else advance(c, size, bold)
+  }
+
   /** The width of the first `count` characters of a text. */
   def prefixWidth(text: CharSequence, count: Int, size: Float, bold: Boolean = false): Float = {
     var w = 0f
     var i = 0
     val n = count.min(text.length)
     while(i < n) {
-      w += advance(text.charAt(i), size, bold)
+      w += advanceAt(text, i, size, bold)
       i += 1
     }
     w
   }
 
-  /** The index in a text closest to `x` pixels from its start. */
+  /** The index in a text closest to `x` pixels from its start, never between
+    * the halves of a pair of surrogates.
+    */
   def indexAt(text: CharSequence, x: Float, size: Float, bold: Boolean = false): Int = {
     var w = 0f
     var i = 0
     var found = -1
     while(found < 0 && i < text.length) {
-      val a = advance(text.charAt(i), size, bold)
-      if(x < w + a / 2f) found = i
+      val a = advanceAt(text, i, size, bold)
+      if(a > 0f && x < w + a / 2f) found = i
       w += a
       i += 1
     }
     if(found < 0) text.length else found
   }
 
+  /** The index of the first character that ends after `x` pixels from the
+    * start of a text, or its length.
+    */
+  def indexAfter(text: CharSequence, x: Float, from: Int, size: Float, bold: Boolean = false): Int = {
+    var w = 0f
+    var i = from
+    while(i < text.length && w <= x) {
+      w += advanceAt(text, i, size, bold)
+      i += 1
+    }
+    i
+  }
+
+  // The last texts cut, by their text and width: the same labels are cut in
+  // every frame, so this allocates only when one changes.
+  private final val EllipsisSlots = 1024
+  private val ellipsisTexts = new Array[String](EllipsisSlots)
+  private val ellipsisWidths = new Array[Float](EllipsisSlots)
+  private val ellipsisSizes = new Array[Float](EllipsisSlots)
+  private val ellipsisBold = new Array[Boolean](EllipsisSlots)
+  private val ellipsisResults = new Array[String](EllipsisSlots)
+
   /** The longest start of a text that fits in `maxWidth`, with "…" when cut. */
-  def ellipsize(text: String, maxWidth: Float, size: Float, bold: Boolean = false): String = {
-    if(width(text, size, bold) <= maxWidth) text
+  def ellipsize(text: String, maxWidth: Float, size: Float, bold: Boolean = false): String =
+    if(text.isEmpty) text
     else {
-      val dots = width("...", size, bold)
+      val slot = ((text.hashCode * 31 + java.lang.Float.floatToIntBits(maxWidth)) * 31 +
+        java.lang.Float.floatToIntBits(size) + (if(bold) 7 else 0)) & (EllipsisSlots - 1)
+      val known = ellipsisTexts(slot)
+      if(known != null && ellipsisWidths(slot) == maxWidth && ellipsisSizes(slot) == size && ellipsisBold(slot) == bold &&
+          ((known eq text) || known == text)) ellipsisResults(slot)
+      else {
+        val result = cut(text, maxWidth, size, bold)
+        ellipsisTexts(slot) = text
+        ellipsisWidths(slot) = maxWidth
+        ellipsisSizes(slot) = size
+        ellipsisBold(slot) = bold
+        ellipsisResults(slot) = result
+        result
+      }
+    }
+
+  private def cut(text: String, maxWidth: Float, size: Float, bold: Boolean): String = {
+    // A long text is measured only as far as it fits; a short one as a whole,
+    // as it is measured to be laid out, so what was given room fits.
+    val fits =
+      if(text.length <= 256) width(text, size, bold) <= maxWidth + 0.01f
+      else indexAfter(text, maxWidth, 0, size, bold) >= text.length && prefixWidth(text, text.length, size, bold) <= maxWidth
+    if(fits) text
+    else {
+      val dots = advance(Ellipsis, size, bold)
       var w = 0f
       var i = 0
-      while(i < text.length && w + advance(text.charAt(i), size, bold) + dots <= maxWidth) {
-        w += advance(text.charAt(i), size, bold)
+      while(i < text.length && w + advanceAt(text, i, size, bold) + dots <= maxWidth) {
+        w += advanceAt(text, i, size, bold)
         i += 1
       }
-      text.substring(0, i) + "..."
+      // Not between the halves of a pair.
+      if(i > 0 && i < text.length && Character.isLowSurrogate(text.charAt(i))) i -= 1
+      if(i == 0) String.valueOf(Ellipsis) else text.substring(0, i) + Ellipsis
     }
   }
+
+  final val Ellipsis = '…'
 }

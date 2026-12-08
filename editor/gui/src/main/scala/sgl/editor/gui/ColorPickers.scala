@@ -111,7 +111,7 @@ trait ColorPickers { this: Gui =>
   def colorField(label: String, color: Color, alpha: Boolean = true): Color = {
     val m = theme.metrics
     val c = theme.colors
-    val id = idOf(label)
+    val id = widgetId(label)
     val popupId = hashLong(id, 0x63)
     val st = state(popupId)(new PickerState)
     val box = nextBox(m.rowHeight * 3, 0f)

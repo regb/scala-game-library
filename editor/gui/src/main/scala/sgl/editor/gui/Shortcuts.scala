@@ -88,6 +88,18 @@ final class Command private[gui] (
     val whileEditingText: Boolean,
     val repeat: Boolean
 ) {
+  // The presses not taken yet: those of the frame `newerFrame`, and those of
+  // the frame before it. Older ones are dropped.
+  private[gui] var older = 0
+  private[gui] var newer = 0
+  private[gui] var newerFrame = Long.MinValue
+
+  private[gui] def age(frame: Long): Unit = if(newerFrame != frame) {
+    older = if(newerFrame == frame - 1) newer else 0
+    newer = 0
+    newerFrame = frame
+  }
+
   def chords: Vector[KeyChord] = chordList
 
   /** The first chord, as menus show it, or "". */
@@ -102,21 +114,23 @@ final class Command private[gui] (
   * val save = gui.shortcuts.register("scene.save", "Save Scene", KeyChord.parse("Ctrl+S"))
   * // each frame, wherever it is handled:
   * if(gui.shortcuts.pressed(save)) saveScene()
+  * // a command that repeats runs once per press: a slow frame can see several
+  * while(gui.shortcuts.pressed(undo)) history.undo()
   * // and in a menu, which shows the chord and runs the same command:
   * m.item(save)
   * }}}
   *
   * At the start of each frame, key presses that match a chord trigger its
   * command, unless a text field has the keyboard (see
-  * [[Command.whileEditingText]]); the key is then taken from the widgets.
-  * Menus and code trigger commands too. A triggered command is pending until
-  * [[pressed]] takes it, which can be later in the same frame or in the next
-  * one; after that it is dropped.
+  * [[Command.whileEditingText]]; the chords a text field edits with, such as
+  * Ctrl+Z, stay the field's even then), or a modal dialog is open; the key is
+  * then taken from the widgets. Menus and code trigger commands too. Each
+  * press is pending until [[pressed]] takes it, which can be later in the
+  * same frame or in the next one; after that it is dropped.
   */
 final class Shortcuts private[gui] () {
   private val byName = mutable.LinkedHashMap.empty[String, Command]
-  // When each pending command was triggered.
-  private val pending = mutable.HashMap.empty[Command, Long]
+  private val ordered = mutable.ArrayBuffer.empty[Command]
   private var frame = 0L
 
   /** Adds a command, or replaces the one of that name. */
@@ -124,6 +138,10 @@ final class Shortcuts private[gui] () {
 
   def register(name: String, label: String, whileEditingText: Boolean, repeat: Boolean, chords: KeyChord*): Command = {
     val command = new Command(name, label, chords.toVector, whileEditingText, repeat)
+    byName.get(name) match {
+      case Some(old) => ordered(ordered.indexOf(old)) = command
+      case None => ordered += command
+    }
     byName(name) = command
     command
   }
@@ -139,31 +157,63 @@ final class Shortcuts private[gui] () {
   def commandFor(chord: KeyChord): Option[Command] = byName.values.find(_.chordList.contains(chord))
 
   /** Runs a command as if its chord was pressed. */
-  def trigger(command: Command): Unit = pending(command) = frame
-
-  /** Whether the command was triggered and not taken yet. Takes it. */
-  def pressed(command: Command): Boolean = pending.remove(command).isDefined
-
-  /** Whether the command is pending, without taking it. */
-  def isPending(command: Command): Boolean = pending.contains(command)
-
-  private[gui] def beginFrame(frameNumber: Long): Unit = {
-    frame = frameNumber
-    // A command triggered before the previous frame was never taken.
-    pending.filterInPlace((_, at) => at >= frameNumber - 1)
+  def trigger(command: Command): Unit = {
+    command.age(frame)
+    command.newer += 1
   }
 
+  /** Whether the command was triggered and not taken yet. Takes one press:
+    * a key held down that repeats can press it several times in a frame.
+    */
+  def pressed(command: Command): Boolean = {
+    command.age(frame)
+    if(command.older > 0) { command.older -= 1; true }
+    else if(command.newer > 0) { command.newer -= 1; true }
+    else false
+  }
+
+  /** Takes every press of the command pending, and tells how many there were. */
+  def pressedCount(command: Command): Int = {
+    command.age(frame)
+    val n = command.older + command.newer
+    command.older = 0
+    command.newer = 0
+    n
+  }
+
+  /** Whether the command is pending, without taking it. */
+  def isPending(command: Command): Boolean = {
+    command.age(frame)
+    command.older + command.newer > 0
+  }
+
+  private[gui] def beginFrame(frameNumber: Long): Unit = frame = frameNumber
+
   /** Triggers the command of a key press, and tells whether there was one. */
-  private[gui] def dispatch(key: Keys.Key, modifiers: Int, echo: Boolean, editingText: Boolean): Boolean = {
-    val it = byName.valuesIterator
-    var found = false
-    while(!found && it.hasNext) {
-      val command = it.next()
-      if((!editingText || command.whileEditingText) && (!echo || command.repeat) &&
-          command.chordList.exists(c => c.key == key && c.modifiers == modifiers)) {
-        trigger(command)
-        found = true
+  private[gui] def dispatch(key: Keys.Key, modifiers: Int, echo: Boolean, editingText: Boolean): Boolean =
+    if(editingText && TextEnded.reserved(key, modifiers)) false
+    else {
+      var found = false
+      var i = 0
+      while(!found && i < ordered.length) {
+        val command = ordered(i)
+        if((!editingText || command.whileEditingText) && (!echo || command.repeat) && matches(command, key, modifiers)) {
+          trigger(command)
+          found = true
+        }
+        i += 1
       }
+      found
+    }
+
+  private def matches(command: Command, key: Keys.Key, modifiers: Int): Boolean = {
+    val chords = command.chordList
+    var i = 0
+    var found = false
+    while(!found && i < chords.length) {
+      val c = chords(i)
+      found = c.key == key && c.modifiers == modifiers
+      i += 1
     }
     found
   }

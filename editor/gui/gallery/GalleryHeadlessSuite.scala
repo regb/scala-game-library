@@ -124,7 +124,7 @@ class GalleryHeadlessSuite extends AnyFunSuite {
       app.click(sceneTree.x + 90f, sceneTree.y + toolbar + 2.5f * rowHeight)
       assert(app.state.sceneSelection.length == 1)
       val selected = app.state.byId(app.state.sceneSelection.head)
-      assert(selected.name == "Group0", selected.name)
+      assert(selected.name == "HUD", selected.name)
 
       // Typing a new name in the inspector: Ctrl+A, text, Enter.
       val name = app.state.nameFieldBox
@@ -159,6 +159,14 @@ class GalleryHeadlessSuite extends AnyFunSuite {
       app.click(view.x + view.width / 4f, view.y + view.height / 2f)
       assert(app.state.viewportEvents > events)
       assert((app.state.marker.x - 120f).abs < 4f && (app.state.marker.y - 135f).abs < 4f, app.state.marker.toString)
+
+      // The panel of every icon, next to the output.
+      app.state.showIcons = true
+      app.steps(3)
+      val icons = app.capture()
+      save(icons, "icons")
+      assert(app.state.panelBoxes.contains("Icons"))
+      assert(hasLightPixel(icons, app.state.panelBoxes("Icons")), "No icons drawn")
 
       // The About dialog, from the History dock, dims the screen.
       app.state.wantMessage = true

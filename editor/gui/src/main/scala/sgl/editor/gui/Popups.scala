@@ -30,6 +30,12 @@ final class Menu private[gui] (gui: Gui) {
   def item(label: String, shortcut: String = "", enabled: Boolean = true, checked: Option[Boolean] = None): Boolean =
     gui.menuItem(label, shortcut, enabled, checked)
 
+  /** An item with an icon left of its label. */
+  def item(icon: Icon, label: String): Boolean = gui.menuItem(label, "", enabled = true, None, icon = icon)
+
+  def item(icon: Icon, label: String, shortcut: String, enabled: Boolean): Boolean =
+    gui.menuItem(label, shortcut, enabled, None, icon = icon)
+
   /** The item of a command, with its chord. A click triggers the command, as
     * its chord would, and returns true.
     */
@@ -47,16 +53,28 @@ final class Menu private[gui] (gui: Gui) {
 
   def separator(): Unit = gui.menuSeparator()
 
-  /** An item that opens a menu next to it when the mouse is over it. */
-  def submenu(label: String, enabled: Boolean = true)(body: Menu => Unit): Unit = gui.submenu(label, enabled)(body)
+  /** An item that opens a menu next to it when the mouse is over it, or with
+    * Right or Enter.
+    */
+  def submenu(label: String, enabled: Boolean = true)(body: Menu => Unit): Unit = gui.submenu(label, enabled, null)(body)
+
+  def submenu(icon: Icon, label: String)(body: Menu => Unit): Unit = gui.submenu(label, enabled = true, icon)(body)
 }
 
 /** The menus of a [[Gui.menuBar]]. */
 final class MenuBar private[gui] (gui: Gui) {
   private[gui] var barId = 0L
+  // The titles of this frame and of the last one, and the title that Left or
+  // Right in an open menu goes to.
+  private[gui] var index = 0
+  private[gui] var count = 0
+  private[gui] var openIndex = -1
+  private[gui] var switchTo = -1
+  private[gui] var switchFrame = 0L
 
   /** A menu title. Its menu opens on a press, or when the mouse comes over
-    * it while another menu of the bar is open.
+    * it while another menu of the bar is open. A press dragged down to an
+    * item and released there picks it.
     */
   def menu(title: String, enabled: Boolean = true)(body: Menu => Unit): Unit = gui.barMenu(this, title, enabled)(body)
 }
@@ -67,7 +85,13 @@ final class MenuBar private[gui] (gui: Gui) {
   * a call that declares it every frame, wherever is convenient: it shows over
   * everything, and takes the mouse before what is under it. A popup that is
   * not declared in a frame closes. A press outside of every popup closes them
-  * and does nothing else; Escape closes the top one.
+  * and does nothing else; Escape closes the top one. A popup taller than the
+  * screen scrolls, with the wheel or its bar.
+  *
+  * Menus are used with the keyboard as in Godot: Up and Down go through the
+  * items, Enter picks one, Right opens a submenu (or the next menu of a bar),
+  * Left closes it (or goes to the previous menu), Escape closes. Going over
+  * another item on the way to a submenu does not close it.
   */
 trait Popups { this: Gui =>
   import GuiCore._
@@ -130,39 +154,121 @@ trait Popups { this: Gui =>
     item.reset(id, box)
     drawRect(box, c.background)
     bar.barId = id
+    bar.index = 0
+    if(bar.switchFrame < frameCount - 1) bar.switchTo = -1
     pushId(id)
     pushLayout(Layout.Horizontal, box.x + m.padding / 2f, box.y, box.width - m.padding, h).lineHeight = h
     try body(bar)
     finally {
       val _ = popLayout()
       popId()
+      bar.count = bar.index
     }
   }
 
   private[gui] def barMenu(owner: MenuBar, title: String, enabled: Boolean)(body: Menu => Unit): Unit = {
     val text = shown(title)
-    val id = idOf(title)
+    val id = widgetId(title)
+    val index = owner.index
+    owner.index += 1
     val popupId = hashLong(id, 0x6d)
     val box = nextBox(TextMetrics.width(text, m.fontSize) + 2 * m.padding * 1.5f, 0f)
     val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
     val open = popupIndex(popupId) >= 0
     // Another menu of this bar is open: the mouse going over this one opens it.
     val barOpen = popupStack.nonEmpty && popupStack(0).ownerId == owner.barId
-    if(enabled && !open && ((bits & Pressed) != 0 || ((bits & Hovered) != 0 && barOpen && popupDepth == 0))) {
+    val switched = enabled && owner.switchTo == index && !open
+    // The mouse going over it switches only when it moves: not after a switch by keys.
+    val movedOver = (bits & Hovered) != 0 && barOpen && popupDepth == 0 && (mouseDeltaX != 0f || mouseDeltaY != 0f)
+    if(enabled && !open && ((bits & Pressed) != 0 || movedOver || switched)) {
       val p = openPopupId(popupId, modal = false)
       p.ownerId = owner.barId
       p.menuRoot = 0
+      if(switched) {
+        p.navIndex = -2
+        owner.switchTo = -1
+      }
+      // Pressed, and held: a release over an item picks it.
+      if((bits & Pressed) != 0) {
+        clearActive()
+        p.pickOnRelease = true
+        p.pickButton = 0
+      } else if(barOpen && popupStack(0).pickOnRelease && buttonDown(0)) {
+        p.pickOnRelease = true
+        p.pickButton = 0
+      }
+      if(isEditingText) clearFocus()
     }
     val isOpen = popupIndex(popupId) >= 0
-    if(isOpen) drawRect(box, c.buttonHover)
-    else if((bits & Hovered) != 0) drawRect(box, c.hover)
+    if(isOpen) {
+      owner.openIndex = index
+      drawRoundRect(box, c.buttonHover)
+    } else if((bits & Hovered) != 0) drawRoundRect(box, c.hover)
     drawTextCentered(box, text, if(enabled) c.text else c.textDisabled)
     if(isOpen) {
-      val _ = inPopup(popupId, box.x, box.bottom, m.rowHeight * 6, m.padding / 2f) {
-        layout.spacing = 0f
-        body(menu)
+      val p = popupStack(popupIndex(popupId))
+      val _ = menuPopup(p, box.x, box.bottom, m.rowHeight * 6, owner)(body)
+    }
+  }
+
+  /** Runs the items of a menu in its popup, after the keys of the frame. */
+  private def menuPopup(p: PopupState, x: Float, y: Float, minWidth: Float, owner: MenuBar)(body: Menu => Unit): Boolean =
+    inPopup(p.id, x, y, minWidth, m.padding / 2f) {
+      layout.spacing = 0f
+      if(popupIndex(p.id) == popupStack.length - 1 && p.shown) menuKeys(p, owner)
+      p.itemCounter = 0
+      try body(menu)
+      finally {
+        p.itemCount = p.itemCounter
+        p.activateIndex = -1
+        p.navMoved = false
+        if(!buttonDown(p.pickButton)) p.pickOnRelease = false
       }
     }
+
+  private def nextEnabled(p: PopupState, from: Int, step: Int): Int = {
+    val n = p.itemCount
+    if(n == 0) -1
+    else {
+      var i = from
+      var k = 0
+      var found = -1
+      while(found < 0 && k < n) {
+        i = ((i + step) % n + n) % n
+        if(p.itemEnabled(i)) found = i
+        k += 1
+      }
+      found
+    }
+  }
+
+  // The keys of the menu on top.
+  private def menuKeys(p: PopupState, owner: MenuBar): Unit = {
+    if(p.navIndex == -2 && p.itemCount > 0) p.navIndex = nextEnabled(p, -1, 1)
+    while(keyPressed(Keys.Down)) { p.navIndex = nextEnabled(p, p.navIndex.max(-1), 1); p.navMoved = true }
+    while(keyPressed(Keys.Up)) { p.navIndex = nextEnabled(p, if(p.navIndex < 0) 0 else p.navIndex, -1); p.navMoved = true }
+    if(keyPressed(Keys.Home)) { p.navIndex = nextEnabled(p, -1, 1); p.navMoved = true }
+    if(keyPressed(Keys.End)) { p.navIndex = nextEnabled(p, 0, -1); p.navMoved = true }
+    if(p.navIndex >= 0 && (keyPressed(Keys.Enter, repeat = false) || keyPressed(Keys.NumpadEnter, repeat = false) ||
+        keyPressed(Keys.Space, repeat = false))) p.activateIndex = p.navIndex
+    val at = popupIndex(p.id)
+    val isSubmenu = at > p.menuRoot
+    if(keyPressed(Keys.Right)) {
+      if(p.navIndex >= 0 && p.navIndex < p.itemCount && p.itemSubmenu(p.navIndex)) p.activateIndex = p.navIndex
+      else if(owner != null && owner.count > 0) switchBar(owner, 1)
+      else if(owner == null && p.menuRoot < popupStack.length && popupStack(p.menuRoot).ownerId == bar.barId && bar.count > 0)
+        switchBar(bar, 1)
+    }
+    if(keyPressed(Keys.Left)) {
+      if(isSubmenu) closePopupsFrom(at)
+      else if(owner != null && owner.count > 0) switchBar(owner, -1)
+    }
+  }
+
+  private def switchBar(owner: MenuBar, direction: Int): Unit = {
+    owner.switchTo = ((owner.openIndex + direction) % owner.count + owner.count) % owner.count
+    owner.switchFrame = frameCount
+    closePopupsFrom(0)
   }
 
   /** Declares a menu opened by [[openPopup]], where the mouse was then: the
@@ -170,84 +276,133 @@ trait Popups { this: Gui =>
     */
   def popupMenu(label: String)(body: Menu => Unit): Boolean = popupMenuId(idOf(label))(body)
 
-  private def popupMenuId(id: Long)(body: Menu => Unit): Boolean = {
+  private[gui] def popupMenuId(id: Long)(body: Menu => Unit): Boolean = {
     val at = popupIndex(id)
     if(at < 0) false
     else {
       val p = popupStack(at)
       p.menuRoot = at
-      inPopup(id, p.openX, p.openY, m.rowHeight * 6, m.padding / 2f) {
-        layout.spacing = 0f
-        body(menu)
-      }
+      // A menu takes the keyboard from a field under it.
+      if(!p.wasShown && isEditingText) clearFocus()
+      menuPopup(p, p.openX, p.openY, m.rowHeight * 6, null)(body)
     }
   }
 
   /** A menu that a right click in `area` opens where the mouse is, by default
-    * on the last widget. Returns whether it is open.
+    * on the last widget. Returns whether it is open. The right button held
+    * from the click, dragged to an item and released there, picks it.
     */
   def contextMenu(label: String, area: Box = null)(body: Menu => Unit): Boolean = {
     val id = idOf(label)
     val box = if(area == null) item.box else area
     if(buttonPressed(1) && !pressTaken && mouseIn(box)) {
       pressTaken = true
-      val _ = openPopupId(id, modal = false)
+      val p = openPopupId(id, modal = false)
+      p.pickOnRelease = true
+      p.pickButton = 1
     }
     popupMenuId(id)(body)
   }
 
-  private[gui] def menuItem(label: String, shortcut: String, enabled: Boolean, checked: Option[Boolean], submenu: Boolean = false): Boolean = {
+  private[gui] def menuItem(label: String, shortcut: String, enabled: Boolean, checked: Option[Boolean], submenu: Boolean = false,
+      icon: Icon = null): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
+    val id = widgetId(label)
     val gutter = m.checkboxSize + m.padding
     val shortcutWidth = if(shortcut.isEmpty) 0f else TextMetrics.width(shortcut, m.fontSize) + m.padding * 6
     val natural = gutter + TextMetrics.width(text, m.fontSize) + shortcutWidth + (if(submenu) m.indent else 0f) + m.padding * 2
     val box = nextBox(natural, m.menuItemHeight)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
+    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); passiveHover(id, box); 0 }
     val hovered = (bits & Hovered) != 0
-    // Going over another item closes a submenu open from this menu.
-    if(hovered && !submenu && popupStack.length > popupDepth && (mouseDeltaX != 0f || mouseDeltaY != 0f))
-      closePopupsFrom(popupDepth)
-    val clicked = enabled && !submenu && (bits & Clicked) != 0
-    if(hovered || (submenu && enabled && popupIndex(hashLong(id, 0x5b)) >= 0)) drawRect(box, c.selection)
+    // The menu the code is in; none once an item before closed it.
+    val p = if(popupDepth > 0 && popupDepth <= popupStack.length) popupStack(popupDepth - 1) else null
+    val index = if(p != null) p.noteItem(enabled, submenu) else -1
+    val moved = mouseDeltaX != 0f || mouseDeltaY != 0f
+    if(p != null && hovered && (moved || p.navIndex < 0)) p.navIndex = index
+    // Going over another item closes a submenu open from this menu, unless
+    // the mouse is on its way to it.
+    if(hovered && !submenu && popupStack.length > popupDepth && moved && !headingToSubmenu(p)) closePopupsFrom(popupDepth)
+    val root = if(p != null && p.menuRoot < popupStack.length) popupStack(p.menuRoot.min(popupDepth - 1)) else null
+    val dragged = root != null && root.pickOnRelease && buttonReleased(root.pickButton) && enabled && mouseIn(box) &&
+      ((mouseX - pressX(root.pickButton)).abs > theme.dragThreshold || (mouseY - pressY(root.pickButton)).abs > theme.dragThreshold)
+    val keyed = p != null && index >= 0 && p.activateIndex == index
+    val clicked = enabled && !submenu && ((bits & Clicked) != 0 || keyed || dragged)
+    if(keyed && submenu) item._clicked = true
+    // In sight, when the keyboard moves to it in a menu that scrolls.
+    if(p != null && p.navMoved && p.navIndex == index && p.measuredHeight > screenHeight) {
+      val content = box.y - (p.box.y - p.scroll.offset)
+      if(box.y < p.box.y) p.scroll.offset = content - m.padding
+      else if(box.bottom > p.box.bottom) p.scroll.offset = content + box.height - p.box.height + m.padding
+    }
+    val highlighted = (p != null && p.navIndex == index && enabled) || (hovered && p == null) ||
+      (submenu && enabled && popupIndex(hashLong(id, 0x5b)) >= 0)
+    if(highlighted) drawRoundRect(box, c.selection)
     checked.foreach { on =>
       val tick = Box(box.x + m.padding, box.y + (box.height - m.checkboxSize) / 2f, m.checkboxSize, m.checkboxSize)
-      if(on) drawCheck(tick.inset(2f), if(enabled) c.text else c.textDisabled)
+      if(on) drawCheck(tick.inset(px(2f)), if(enabled) c.text else c.textDisabled)
     }
     val color = if(enabled) c.text else c.textDisabled
-    drawTextIn(box, text, color, m.padding + gutter)
+    if(icon != null && checked.isEmpty)
+      drawIcon(icon, box.x + m.padding, box.y + (box.height - m.iconSize) / 2f, m.iconSize, if(enabled) null else c.textDisabled)
+    drawTextFit(box, text, color, m.padding + gutter, rightInset = m.padding + shortcutWidth + (if(submenu) m.indent else 0f))
     if(shortcut.nonEmpty) drawTextIn(box, shortcut, c.textDim, box.width - m.padding - TextMetrics.width(shortcut, m.fontSize))
     if(submenu) drawArrow(box.right - m.padding - m.indent / 3f, box.centerY, m.fontSize * 0.5f, open = false, color)
     if(clicked) closeMenus()
+    item._clicked = item._clicked || clicked
     clicked
+  }
+
+  // Whether the mouse moves towards the submenu open from the menu `p`: then
+  // going over other items on the way keeps it open, for a while.
+  private def headingToSubmenu(p: PopupState): Boolean =
+    if(p == null || popupStack.length <= popupDepth) false
+    else {
+      val sub = popupStack(popupDepth).lastBox
+      val px0 = mouseX - mouseDeltaX
+      val py0 = mouseY - mouseDeltaY
+      val edgeX = if(sub.x >= px0) sub.x else sub.right
+      val toward = (mouseDeltaX != 0f || mouseDeltaY != 0f) &&
+        inTriangle(mouseX, mouseY, px0, py0, edgeX, sub.y - px(8f), edgeX, sub.bottom + px(8f))
+      if(toward) p.submenuGrace = time + 0.3
+      toward || time < p.submenuGrace
+    }
+
+  private def inTriangle(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float): Boolean = {
+    val d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by)
+    val d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy)
+    val d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay)
+    val negative = d1 < 0f || d2 < 0f || d3 < 0f
+    val positive = d1 > 0f || d2 > 0f || d3 > 0f
+    !(negative && positive)
   }
 
   // Closes the menu the code is in, with the menus it was opened from.
   private def closeMenus(): Unit =
-    if(popupDepth > 0) closePopupsFrom(popupStack(popupDepth - 1).menuRoot.min(popupDepth - 1))
+    if(popupDepth > 0 && popupDepth <= popupStack.length) closePopupsFrom(popupStack(popupDepth - 1).menuRoot.min(popupDepth - 1))
 
   private[gui] def menuSeparator(): Unit = {
-    val box = nextBox(0f, m.spacing * 2 + 1f)
+    val box = nextBox(0f, m.spacing * 2 + px(1f))
     drawRect(box.x + m.padding, box.centerY, box.width - 2 * m.padding, m.lineWidth, c.separator)
   }
 
-  private[gui] def submenu(label: String, enabled: Boolean)(body: Menu => Unit): Unit = {
-    val _ = menuItem(label, "", enabled, None, submenu = true)
+  private[gui] def submenu(label: String, enabled: Boolean, icon: Icon)(body: Menu => Unit): Unit = {
+    val _ = menuItem(label, "", enabled, None, submenu = true, icon = icon)
     val box = item.box
     val subId = hashLong(item.id, 0x5b)
-    if(enabled && (item.hovered || item.clicked) && popupIndex(subId) < 0) {
-      val root = if(popupDepth > 0) popupStack(popupDepth - 1).menuRoot else 0
+    val parent = if(popupDepth > 0 && popupDepth <= popupStack.length) popupStack(popupDepth - 1) else null
+    val byKey = item.clicked
+    val other = popupStack.length > popupDepth && popupStack(popupDepth).id != subId
+    if(enabled && (item.hovered || byKey) && popupIndex(subId) < 0 && (byKey || !other || !headingToSubmenu(parent))) {
+      val root = if(parent != null) parent.menuRoot else 0
       val p = openPopupId(subId, modal = false)
       p.menuRoot = root
+      if(byKey) p.navIndex = -2
     }
     val at = popupIndex(subId)
     if(at >= 0) {
       val p = popupStack(at)
       val x = if(box.right + p.measuredWidth > screenWidth) box.x - p.measuredWidth else box.right
-      val _ = inPopup(subId, x, box.y - m.padding / 2f, m.rowHeight * 6, m.padding / 2f) {
-        layout.spacing = 0f
-        body(menu)
-      }
+      val _ = menuPopup(p, x, box.y - m.padding / 2f, m.rowHeight * 6, null)(body)
     }
   }
 
@@ -255,29 +410,38 @@ trait Popups { this: Gui =>
   // Dropdown
 
   /** A button that shows the selected option and opens the list of all of
-    * them, Godot's `OptionButton`. Returns the index selected.
+    * them, Godot's `OptionButton`. Returns the index selected. The list is
+    * used with the keyboard as a menu, and a press dragged to an option and
+    * released there picks it.
     */
   def dropdown(label: String, selected: Int, options: collection.IndexedSeq[String], enabled: Boolean = true): Int = {
-    val id = idOf(label)
+    val id = widgetId(label)
     val popupId = hashLong(id, 0x64)
     val current = if(selected >= 0 && selected < options.length) options(selected) else ""
     val box = nextBox(TextMetrics.width(current, m.fontSize) + m.padding * 3 + m.indent, 0f)
     if(enabled) focusable(id)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
-    if(enabled && ((bits & Pressed) != 0 || keyActivated(id))) {
-      val _ = openPopupId(popupId, modal = false)
+    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); passiveHover(id, box); 0 }
+    if(enabled && ((bits & Pressed) != 0 || keyActivated(id)) && popupIndex(popupId) < 0) {
+      val p = openPopupId(popupId, modal = false)
+      p.navIndex = selected
+      if((bits & Pressed) != 0) {
+        clearActive()
+        p.pickOnRelease = true
+        p.pickButton = 0
+      }
     }
     val open = popupIndex(popupId) >= 0
-    drawRect(box, if(!enabled) c.buttonPressed else if(open || (bits & Hovered) != 0) c.buttonHover else c.button)
-    if(focusedId == id && focusByKeyboard) drawFrame(box, c.accent)
+    drawRoundRect(box, if(!enabled) c.buttonPressed else if(open || (bits & Hovered) != 0) c.buttonHover else c.button,
+      if(focusedId == id && focusByKeyboard) c.accent else null)
     clipped(box.withoutRight(m.indent + m.padding)) {
-      drawTextIn(box, current, if(enabled) c.text else c.textDisabled, m.padding)
+      drawTextFit(box.withoutRight(m.indent), current, if(enabled) c.text else c.textDisabled, m.padding)
     }
     drawArrow(box.right - m.padding - m.indent / 3f, box.centerY, m.fontSize * 0.5f, open = true, c.textDim)
     var result = selected
     if(open) {
-      val _ = inPopup(popupId, box.x, box.bottom, box.width, m.padding / 2f) {
-        layout.spacing = 0f
+      val p = popupStack(popupIndex(popupId))
+      p.menuRoot = popupIndex(popupId)
+      val _ = menuPopup(p, box.x, box.bottom, box.width, null) { _ =>
         var i = 0
         while(i < options.length) {
           if(withId(i)(menuItem(options(i), "", enabled = true, Some(i == selected)))) result = i
@@ -286,6 +450,7 @@ trait Popups { this: Gui =>
       }
     }
     item.reset(id, box)
+    item._hovered = (bits & Hovered) != 0
     item._edited = result != selected
     item._committed = result != selected
     result
@@ -295,7 +460,8 @@ trait Popups { this: Gui =>
   // Modal dialogs
 
   /** Opens a modal dialog: it shows from the next frame, over a dimmed
-    * screen, and nothing under it can be used until it closes.
+    * screen, and nothing under it can be used until it closes. The commands
+    * of [[shortcuts]] do not run while it is open.
     */
   def openModal(label: String): Unit = { val _ = openPopupId(idOf(label), modal = true) }
 
@@ -316,13 +482,39 @@ trait Popups { this: Gui =>
         layout.spacing = 0f
         val titleBox = nextBox(w, m.rowHeight)
         drawRect(titleBox, c.panelDark)
-        drawTextIn(titleBox, title, c.text, m.padding * 2, bold = true)
+        drawTextFit(titleBox, title, c.text, m.padding * 2, bold = true)
         padded(m.padding * 2) {
           layout.spacing = m.spacing * 2
           body
         }
       }
     }
+  }
+
+  /** A row of buttons sized to their text and centered, as Godot's dialogs
+    * have. Returns the index of the button clicked, or -1.
+    */
+  def dialogButtons(labels: String*): Int = {
+    val minimum = px(80f)
+    var total = 0f
+    var i = 0
+    while(i < labels.length) {
+      total += (TextMetrics.width(shown(labels(i)), m.fontSize) + 3 * m.padding).max(minimum)
+      i += 1
+    }
+    total += m.spacing * 2 * (labels.length - 1).max(0)
+    var result = -1
+    horizontal() {
+      layout.spacing = m.spacing * 2
+      val room = remaining.width
+      if(room > total) space(((room - total) / 2f - layout.spacing).max(0f))
+      var k = 0
+      while(k < labels.length) {
+        if(withId(k)(sizedButton(labels(k), minimum))) result = k
+        k += 1
+      }
+    }
+    result
   }
 
   /** A modal dialog with a message and buttons. Returns the index of the
@@ -333,13 +525,7 @@ trait Popups { this: Gui =>
     var result = -1
     val _ = modal(label, title) {
       paragraph(message)
-      row(buttons.map(_ => Size.Flex())*) {
-        var i = 0
-        while(i < buttons.length) {
-          if(withId(i)(button(buttons(i)))) result = i
-          i += 1
-        }
-      }
+      result = dialogButtons(buttons*)
       if(result < 0 && buttons.nonEmpty) {
         if(keyPressed(Keys.Enter, repeat = false) || keyPressed(Keys.NumpadEnter, repeat = false)) result = 0
         else if(keyPressed(Keys.Escape, repeat = false)) result = buttons.length - 1
@@ -369,9 +555,10 @@ trait Popups { this: Gui =>
       st.text = editText(fieldId, nextBox(m.rowHeight * 10, 0f), st.text, "", live = true, selectAllOnFocus = true)
       if(textEnded == TextEnded.Submitted) result = PromptResult.Accepted(st.text)
       else if(textEnded == TextEnded.Cancelled) result = PromptResult.Cancelled
-      row(Size.Flex(), Size.Flex()) {
-        if(button(ok)) result = PromptResult.Accepted(st.text)
-        if(button(cancel)) result = PromptResult.Cancelled
+      dialogButtons(ok, cancel) match {
+        case 0 => result = PromptResult.Accepted(st.text)
+        case 1 => result = PromptResult.Cancelled
+        case _ => ()
       }
       if(result == PromptResult.Waiting && keyPressed(Keys.Escape, repeat = false)) result = PromptResult.Cancelled
       result match {

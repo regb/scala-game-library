@@ -1,5 +1,7 @@
 package sgl.editor.gui
 
+import scala.collection.mutable
+
 /** The tabs of a [[Gui.tabBar]], declared in order by its body. What the
   * user did is told after the body, until the next frame.
   */
@@ -14,6 +16,15 @@ final class TabBar private[gui] (gui: Gui) {
   private[gui] var moveTo = -1
   private[gui] var dragged = -1
   private[gui] var reorderable = true
+  // Scrolling, when the tabs are wider than the bar.
+  private[gui] var scroll = 0f
+  private[gui] var totalWidth = 0f
+  private[gui] var startX = 0f
+  private[gui] var selectedFrom = 0f
+  private[gui] var selectedTo = 0f
+  private[gui] var shownSelected = -1
+  private[gui] var measured = -1
+  private[gui] val titles = mutable.ArrayBuffer.empty[String]
 
   /** Declares the next tab. Returns whether it is the selected one.
     *
@@ -21,14 +32,19 @@ final class TabBar private[gui] (gui: Gui) {
     * @param closable gives it a close button, which shows on the selected tab
     *   and the one under the mouse. A middle click closes it too.
     */
-  def tab(title: String, dirty: Boolean = false, closable: Boolean = true): Boolean = {
+  def tab(title: String, dirty: Boolean = false, closable: Boolean = true): Boolean = tab(null, title, dirty, closable)
+
+  /** A tab with an icon before its title, such as the type of a scene's root. */
+  def tab(icon: Icon, title: String, dirty: Boolean, closable: Boolean): Boolean = {
     val m = gui.theme.metrics
     val c = gui.theme.colors
     val index = count
     count += 1
+    titles += title
     val text = if(dirty) title + "(*)" else title
     val closeSize = m.tabHeight * 0.5f
-    val width = TextMetrics.width(text, m.fontSize) + m.padding * 3 + (if(closable) closeSize + m.padding else 0f)
+    val iconRoom = if(icon != null) m.iconSize + m.spacing else 0f
+    val width = TextMetrics.width(text, m.fontSize) + m.padding * 3 + iconRoom + (if(closable) closeSize + m.padding else 0f)
     val box = gui.nextBox(width, m.tabHeight)
     val id = hashLong(barId, index.toLong)
     val closeBox = Box(box.right - m.padding - closeSize, box.centerY - closeSize / 2f, closeSize, closeSize)
@@ -62,12 +78,17 @@ final class TabBar private[gui] (gui: Gui) {
 
     val isSelected = index == current
     if(isSelected) {
-      gui.drawRect(box, c.panel)
+      measured = index
+      selectedFrom = box.x - startX
+      selectedTo = box.right - startX
+      gui.drawRoundRect(box.x, box.y, box.width, box.height + m.cornerRadius, c.panel, null)
       gui.drawRect(box.x, box.y, box.width, m.accentWidth, c.accent)
-    } else gui.drawRect(box, if(hovered) c.buttonHover.withAlpha(0.5f) else c.panelDark)
-    gui.drawTextIn(box, text, if(isSelected) c.text else c.textDim, m.padding * 1.5f)
+    } else gui.drawRoundRect(box.x, box.y, box.width, box.height + m.cornerRadius, if(hovered) gui.faded(c.buttonHover, 0.5f) else c.panelDark, null)
+    if(icon != null) gui.drawIcon(icon, box.x + m.padding * 1.5f, box.y + (box.height - m.iconSize) / 2f, m.iconSize)
+    gui.drawTextFit(box, text, if(isSelected) c.text else c.textDim, m.padding * 1.5f + iconRoom,
+      rightInset = if(closable) closeSize + m.padding * 1.5f else m.padding)
     if(closable && (isSelected || hovered)) {
-      if((closeBits & (Hovered | Held)) != 0) gui.drawRect(closeBox, c.hover)
+      if((closeBits & (Hovered | Held)) != 0) gui.drawRoundRect(closeBox, c.hover)
       gui.drawCross(closeBox.centerX, closeBox.centerY, closeSize * 0.45f, if((closeBits & Hovered) != 0) c.text else c.textDim)
     }
     isSelected
@@ -90,6 +111,7 @@ final class TabBar private[gui] (gui: Gui) {
 
 /** Bars of tabs, for the open scenes. */
 trait TabBars { this: Gui =>
+  import GuiCore._
 
   private val bars = scala.collection.mutable.HashMap.empty[Long, TabBar]
 
@@ -104,14 +126,19 @@ trait TabBars { this: Gui =>
     * bar.moved.foreach((from, to) => moveScene(from, to))
     * }}}
     *
+    * Tabs wider than the bar scroll, with the wheel or the arrows at its end,
+    * and the button after them lists them all; the selected one is kept in
+    * sight.
+    *
     * @param selected the tab selected, as the application has it.
     */
   def tabBar(label: String, selected: Int, reorderable: Boolean = true)(body: TabBar => Unit): TabBar = {
-    val id = idOf(label)
+    val id = widgetId(label)
     val bar = bars.getOrElseUpdate(id, new TabBar(this))
     val m = theme.metrics
+    val c = theme.colors
     val box = nextBox(remaining.width, m.tabHeight)
-    drawRect(box, theme.colors.panelDark.withAlpha(0.6f))
+    drawRect(box, faded(c.panelDark, 0.6f))
     bar.barId = id
     bar.current = selected
     bar.count = 0
@@ -119,12 +146,72 @@ trait TabBars { this: Gui =>
     bar.moveFrom = -1
     bar.moveTo = -1
     bar.reorderable = reorderable
+    bar.titles.clear()
+    bar.measured = -1
     if(activeId == 0L) bar.dragged = -1
-    pushLayout(Layout.Horizontal, box.x, box.y, box.width, box.height).lineHeight = box.height
-    layout.spacing = 1f
-    try clipped(box)(body(bar))
-    finally { val _ = popLayout() }
+
+    // Wider than the bar: arrows and a list at its end.
+    val overflow = bar.totalWidth > box.width + 0.5f
+    val buttonWidth = m.tabHeight * 0.8f
+    val strip = if(overflow) box.withoutRight(buttonWidth * 3) else box
+    if(overflow) {
+      if(mouseIn(strip) && !wheelTaken && (wheelY != 0f || wheelX != 0f)) {
+        bar.scroll += wheelY + wheelX
+        wheelTaken = true
+      }
+    } else bar.scroll = 0f
+    bar.scroll = bar.scroll.min((bar.totalWidth - strip.width).max(0f)).max(0f)
+    bar.startX = strip.x - bar.scroll
+
+    val l = pushLayout(Layout.Horizontal, bar.startX, box.y, (bar.totalWidth + strip.width).max(box.width), box.height)
+    l.lineHeight = box.height
+    layout.spacing = px(1f)
+    var used = 0f
+    try clipped(strip)(body(bar))
+    finally used = popLayout().usedWidth
+    bar.totalWidth = used
+
+    if(overflow) {
+      val bx = strip.right
+      val left = Box(bx, box.y, buttonWidth, box.height)
+      val right = Box(bx + buttonWidth, box.y, buttonWidth, box.height)
+      val list = Box(bx + buttonWidth * 2, box.y, buttonWidth, box.height)
+      val step = (strip.width / 3f).max(m.rowHeight * 2)
+      if(arrowButton(hashLong(id, 0x3c), left, Icon.ChevronLeft, bar.scroll > 0.5f)) bar.scroll -= step
+      if(arrowButton(hashLong(id, 0x3e), right, Icon.ChevronRight, bar.scroll < bar.totalWidth - strip.width - 0.5f)) bar.scroll += step
+      val listId = hashLong(id, 0x4c)
+      val popupId = hashLong(listId, 0x70)
+      if(arrowButton(listId, list, Icon.ChevronDown, enabled = true) && popupIndex(popupId) < 0) {
+        val p = openPopupId(popupId, modal = false)
+        p.openX = list.x
+        p.openY = list.bottom
+        p.navIndex = bar.current
+      }
+      if(popupIndex(popupId) >= 0) {
+        val _ = popupMenuId(popupId) { menu =>
+          var k = 0
+          while(k < bar.titles.length) {
+            if(withId(k)(menu.item(bar.titles(k), "", enabled = true, checked = Some(k == bar.current)))) bar.current = k
+            k += 1
+          }
+        }
+      }
+    }
+    // The selected tab in sight, when the selection changes.
+    if(bar.current != bar.shownSelected && bar.measured == bar.current) {
+      val visible = strip.width
+      if(bar.selectedFrom < bar.scroll) bar.scroll = bar.selectedFrom
+      else if(bar.selectedTo > bar.scroll + visible) bar.scroll = bar.selectedTo - visible
+      bar.shownSelected = bar.current
+    }
     item.reset(id, box)
     bar
+  }
+
+  private def arrowButton(id: Long, box: Box, icon: Icon, enabled: Boolean): Boolean = {
+    val bits = if(enabled) behavior(id, box) else 0
+    if((bits & (Hovered | Held)) != 0) drawRoundRect(box.inset(px(2f)), theme.colors.hover)
+    drawIcon(icon, box, if(enabled) theme.colors.textDim else theme.colors.textDisabled)
+    (bits & Clicked) != 0
   }
 }

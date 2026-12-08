@@ -56,7 +56,8 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
     with PropertyGrids
     with TabBars
     with Docking
-    with ColorPickers {
+    with ColorPickers
+    with TextAreas {
   import GuiCore._
 
   private def m = theme.metrics
@@ -65,32 +66,76 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
   // ---------------------------------------------------------------------------
   // Text
 
-  /** A line of text. */
+  /** A line of text, cut with "…" where the layout is narrower. */
   def label(text: String, color: Color = null, bold: Boolean = false): Unit = {
     val shownText = shown(text)
     val box = nextBox(TextMetrics.width(shownText, m.fontSize, bold) + m.spacing, 0f)
     item.reset(0L, box)
-    drawTextIn(box, shownText, if(color == null) c.text else color, 0f, bold)
+    drawTextFit(box, shownText, if(color == null) c.text else color, 0f, bold, rightInset = 0f)
+  }
+
+  /** A line of text after an icon. */
+  def label(icon: Icon, text: String): Unit = label(icon, text, null)
+
+  def label(icon: Icon, text: String, color: Color): Unit = {
+    val shownText = shown(text)
+    val s = m.iconSize
+    val box = nextBox(s + m.spacing * 2 + TextMetrics.width(shownText, m.fontSize), 0f)
+    item.reset(0L, box)
+    drawIcon(icon, box.x, box.y + (box.height - s) / 2f, s)
+    drawTextFit(box, shownText, if(color == null) c.text else color, s + m.spacing, rightInset = 0f)
+  }
+
+  /** An icon alone, in its own color or in `color`. */
+  def icon(icon: Icon, color: Color = null): Unit = {
+    val s = m.iconSize
+    val box = nextBox(s, 0f)
+    item.reset(0L, box)
+    drawIcon(icon, box.x, box.y + (box.height - s) / 2f, s, color)
+  }
+
+  // The lines of the last paragraphs, by text and width: wrapping allocates.
+  private val wrapTexts = new Array[String](32)
+  private val wrapWidths = new Array[Float](32)
+  private val wrapSizes = new Array[Float](32)
+  private val wrapLines = new Array[Vector[String]](32)
+
+  private[gui] def wrapped(text: String, width: Float, size: Float): Vector[String] = {
+    val slot = (text.hashCode * 31 + java.lang.Float.floatToIntBits(width)) & 31
+    val known = wrapTexts(slot)
+    if(known != null && wrapWidths(slot) == width && wrapSizes(slot) == size && ((known eq text) || known == text)) wrapLines(slot)
+    else {
+      val lines = sgl.render.Text2D.wrap(text, width, size)
+      wrapTexts(slot) = text
+      wrapWidths(slot) = width
+      wrapSizes(slot) = size
+      wrapLines(slot) = lines
+      lines
+    }
   }
 
   /** A text broken into lines that fit the width of the layout. */
   def paragraph(text: String, color: Color = null): Unit = {
     val width = remaining.width.max(m.fontSize * 4f)
     val lineHeight = TextMetrics.lineHeight(m.fontSize)
-    val lines = sgl.render.Text2D.wrap(text, width, m.fontSize)
+    val lines = wrapped(text, width, m.fontSize)
     val box = nextBox(width, (lines.length * lineHeight).max(lineHeight))
     item.reset(0L, box)
     var y = box.y
-    lines.foreach { line =>
-      drawText(line, box.x, y, if(color == null) c.text else color)
+    var i = 0
+    while(i < lines.length) {
+      drawText(lines(i), box.x, y, if(color == null) c.text else color)
       y += lineHeight
+      i += 1
     }
   }
 
   /** A dimmer text, for what a status bar says. */
   def statusText(text: String, color: Color = null): Unit = label(text, if(color == null) c.textDim else color)
 
-  /** Shows a tooltip for the last widget when the mouse rests on it. */
+  /** Shows a tooltip for the last widget when the mouse rests on it, also
+    * when it is disabled.
+    */
   def tooltip(text: String): Unit = if(tooltipDue) showTooltip(text)
 
   // ---------------------------------------------------------------------------
@@ -108,33 +153,75 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
   private[gui] def keyActivated(id: Long): Boolean =
     focusedId == id && (keyPressed(Keys.Enter, repeat = false) || keyPressed(Keys.Space, repeat = false) || keyPressed(Keys.NumpadEnter, repeat = false))
 
+  // The behavior of a widget, or for a disabled one, its hover alone, for its tooltip.
+  private def pressable(id: Long, box: Box, enabled: Boolean): Int =
+    if(enabled) behavior(id, box)
+    else {
+      item.reset(id, box)
+      passiveHover(id, box)
+      0
+    }
+
   /** A button with a text. Returns whether it was clicked. */
-  def button(label: String, enabled: Boolean = true): Boolean = {
+  def button(label: String, enabled: Boolean = true): Boolean = button(null, label, enabled)
+
+  /** A button with an icon, left of the text if there is one: a label that
+    * is only "##name" makes a button of the icon alone.
+    */
+  def button(icon: Icon, label: String): Boolean = button(icon, label, true)
+
+  def button(icon: Icon, label: String, enabled: Boolean): Boolean = buttonOf(icon, label, enabled, 0f)
+
+  /** A button at least `minWidth` wide, as those of dialogs. */
+  private[gui] def sizedButton(label: String, minWidth: Float): Boolean = buttonOf(null, label, true, minWidth)
+
+  private def buttonOf(icon: Icon, label: String, enabled: Boolean, minWidth: Float): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
-    val box = nextBox(buttonWidth(text), 0f)
+    val id = widgetId(label)
+    val iconRoom = iconRoomOf(icon, text)
+    val box = nextBox((if(text.isEmpty && icon != null) m.rowHeight else buttonWidth(text) + iconRoom).max(minWidth), 0f)
     if(enabled) focusable(id)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
+    val bits = pressable(id, box, enabled)
     val clicked = enabled && ((bits & Clicked) != 0 || keyActivated(id))
-    drawRect(box, buttonBack(bits, on = false, enabled))
-    if(focusedId == id && focusByKeyboard) drawFrame(box, c.accent)
-    drawTextCentered(box, text, if(enabled) c.text else c.textDisabled)
+    drawRoundRect(box, buttonBack(bits, on = false, enabled), if(focusedId == id && focusByKeyboard) c.accent else null)
+    drawContent(box, icon, text, if(enabled) c.text else c.textDisabled, null)
     item._clicked = clicked
     clicked
   }
 
+  private def iconRoomOf(icon: Icon, text: String): Float =
+    if(icon == null) 0f else if(text.isEmpty) m.iconSize else m.iconSize + m.spacing
+
+  // An icon and a text centered in a box, the text cut with "…" if it must.
+  private def drawContent(box: Box, icon: Icon, text: String, color: Color, iconColor: Color): Unit =
+    if(icon == null) {
+      val w = TextMetrics.width(text, m.fontSize)
+      if(w <= box.width - m.padding) drawTextCentered(box, text, color)
+      else drawTextFit(box, text, color, m.padding / 2f)
+    } else {
+      val s = m.iconSize.min(box.height)
+      val room = iconRoomOf(icon, text)
+      val w = (room + TextMetrics.width(text, m.fontSize)).min(box.width - m.padding)
+      val x = box.x + (box.width - w) / 2f
+      val ic = if(iconColor != null) iconColor else if(color eq c.textDisabled) c.textDisabled else null
+      drawIcon(icon, x, box.y + (box.height - s) / 2f, s, ic)
+      if(text.nonEmpty) drawTextFit(Box(x + room, box.y, (box.right - x - room).max(0f), box.height), text, color, 0f, rightInset = m.padding / 2f)
+    }
+
   /** A button that stays down while `on`. Returns the new state. */
-  def toggleButton(label: String, on: Boolean, enabled: Boolean = true): Boolean = {
+  def toggleButton(label: String, on: Boolean, enabled: Boolean = true): Boolean = toggleButton(null, label, on, enabled)
+
+  def toggleButton(icon: Icon, label: String, on: Boolean, enabled: Boolean): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
-    val box = nextBox(buttonWidth(text), 0f)
+    val id = widgetId(label)
+    val box = nextBox(if(text.isEmpty && icon != null) m.rowHeight else buttonWidth(text) + iconRoomOf(icon, text), 0f)
     if(enabled) focusable(id)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
+    val bits = pressable(id, box, enabled)
     val clicked = enabled && ((bits & Clicked) != 0 || keyActivated(id))
-    drawRect(box, buttonBack(bits, on, enabled))
-    if(on) drawRect(box.x, box.bottom - m.accentWidth, box.width, m.accentWidth, c.accent)
-    if(focusedId == id && focusByKeyboard) drawFrame(box, c.accent)
-    drawTextCentered(box, text, if(!enabled) c.textDisabled else if(on) c.accent else c.text)
+    drawRoundRect(box, buttonBack(bits, on, enabled), if(focusedId == id && focusByKeyboard) c.accent else null)
+    if(on) drawRect(box.x + m.cornerRadius, box.bottom - m.accentWidth, box.width - 2 * m.cornerRadius, m.accentWidth, c.accent)
+    val color = if(!enabled) c.textDisabled else if(on) c.accent else c.text
+    drawContent(box, icon, text, color, if(on && enabled) c.accent else null)
     item._clicked = clicked
     if(clicked) { item._edited = true; !on } else on
   }
@@ -142,36 +229,46 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
   /** A flat button, for toolbars: no background until the mouse is over it,
     * the accent color while `selected`. Returns whether it was clicked.
     */
-  def toolButton(label: String, selected: Boolean = false, enabled: Boolean = true): Boolean = {
+  def toolButton(label: String, selected: Boolean = false, enabled: Boolean = true): Boolean =
+    toolButton(null, label, selected, enabled)
+
+  /** A flat button with an icon, as Godot's toolbars: `toolButton(Icon.Play, "##play")`. */
+  def toolButton(icon: Icon, label: String): Boolean = toolButton(icon, label, false, true)
+
+  def toolButton(icon: Icon, label: String, selected: Boolean, enabled: Boolean): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
-    val box = nextBox(TextMetrics.width(text, m.fontSize) + 2 * m.padding, 0f)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
+    val id = widgetId(label)
+    val natural =
+      if(text.isEmpty && icon != null) m.iconSize + m.padding * 1.5f
+      else TextMetrics.width(text, m.fontSize) + 2 * m.padding + iconRoomOf(icon, text)
+    val box = nextBox(natural, 0f)
+    val bits = pressable(id, box, enabled)
     val clicked = enabled && (bits & Clicked) != 0
-    if((bits & Held) != 0) drawRect(box, c.buttonPressed)
-    else if((bits & Hovered) != 0 || selected) drawRect(box, c.hover)
-    drawTextCentered(box, text, if(!enabled) c.textDisabled else if(selected) c.accent else c.text)
+    if((bits & Held) != 0) drawRoundRect(box, c.buttonPressed)
+    else if((bits & Hovered) != 0 || selected) drawRoundRect(box, c.hover)
+    val color = if(!enabled) c.textDisabled else if(selected) c.accent else c.text
+    drawContent(box, icon, text, color, if(selected && enabled) c.accent else null)
     clicked
   }
 
   /** A box to tick, with a label right of it. Returns the new value. */
   def checkbox(label: String, value: Boolean, enabled: Boolean = true): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
+    val id = widgetId(label)
     val size = m.checkboxSize
     val box = nextBox(size + m.spacing * 2 + TextMetrics.width(text, m.fontSize), 0f)
     if(enabled) focusable(id)
-    val bits = if(enabled) behavior(id, box) else { item.reset(id, box); 0 }
+    val bits = pressable(id, box, enabled)
     val toggled = enabled && ((bits & Clicked) != 0 || keyActivated(id))
     val now = if(toggled) !value else value
-    val tick = Box(box.x + 2f, box.y + (box.height - size) / 2f, size, size)
-    drawRect(tick, if((bits & Hovered) != 0) c.fieldHover else c.field)
-    drawFrame(tick, if(focusedId == id && focusByKeyboard) c.accent else c.border)
+    val tick = Box(box.x + px(2f), box.y + (box.height - size) / 2f, size, size)
     if(now) {
-      drawRect(tick.inset(2f), if(enabled) c.accent else c.textDisabled)
-      drawCheck(tick.inset(2f), c.textOnAccent)
-    }
-    drawTextIn(box, text, if(enabled) c.text else c.textDisabled, size + 2f + m.spacing * 2)
+      drawRoundRect(tick, if(enabled) c.accent else c.textDisabled, if(focusedId == id && focusByKeyboard) c.text else null)
+      drawCheck(tick.inset(px(2f)), c.textOnAccent)
+    } else
+      drawRoundRect(tick, if((bits & Hovered) != 0) c.fieldHover else c.field,
+        if(focusedId == id && focusByKeyboard) c.accent else c.textDisabled)
+    drawTextFit(box, text, if(enabled) c.text else c.textDisabled, size + px(2f) + m.spacing * 2, rightInset = 0f)
     item._edited = toggled
     item._committed = toggled
     now
@@ -180,10 +277,10 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
   /** A thin line across a column, or down a flow. */
   def separator(): Unit = {
     if(layout.kind == Layout.Horizontal) {
-      val box = nextBox(m.spacing * 2 + 1f, 0f)
-      drawRect(box.centerX, box.y + 3f, m.lineWidth, box.height - 6f, c.separator)
+      val box = nextBox(m.spacing * 2 + px(1f), 0f)
+      drawRect(box.centerX, box.y + px(3f), m.lineWidth, box.height - px(6f), c.separator)
     } else {
-      val box = nextBox(0f, m.spacing * 2 + 1f)
+      val box = nextBox(0f, m.spacing * 2 + px(1f))
       drawRect(box.x, box.centerY, box.width, m.lineWidth, c.separator)
     }
   }
@@ -199,14 +296,14 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
     */
   def header(label: String, defaultOpen: Boolean = true): Boolean = {
     val text = shown(label)
-    val id = idOf(label)
+    val id = widgetId(label)
     val st = state(id)(new OpenState(defaultOpen))
     val box = nextBox(TextMetrics.width(text, m.fontSize, bold = true) + m.indent + m.padding * 2, 0f)
     val bits = behavior(id, box)
     if((bits & Clicked) != 0) st.open = !st.open
-    drawRect(box, if((bits & Hovered) != 0) c.buttonHover.withAlpha(0.6f) else c.panelDark)
-    drawArrow(box.x + m.padding + m.indent / 2f - 2f, box.centerY, m.fontSize * 0.55f, st.open, c.textDim)
-    drawTextIn(box, text, c.text, m.padding + m.indent, bold = true)
+    drawRoundRect(box, if((bits & Hovered) != 0) c.buttonHover else faded(c.button, 0.6f))
+    drawArrow(box.x + m.padding + m.indent / 2f - px(2f), box.centerY, m.fontSize * 0.55f, st.open, c.textDim)
+    drawTextFit(box, text, c.text, m.padding + m.indent, bold = true, rightInset = m.padding)
     item._edited = (bits & Clicked) != 0
     st.open
   }
@@ -214,12 +311,22 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
   /** A bar with a centered title, Godot's inspector categories (the class of
     * the properties below it).
     */
-  def category(title: String, accent: Color = null): Unit = {
+  def category(title: String, accent: Color = null): Unit = category(null, title, accent)
+
+  /** A category with the icon of the class. */
+  def category(icon: Icon, title: String, accent: Color): Unit = {
     val box = nextBox(TextMetrics.width(title, m.fontSize, bold = true) + 2 * m.padding, 0f)
     item.reset(0L, box)
-    drawRect(box, c.panelDark)
+    drawRoundRect(box, c.panelDark)
     if(accent != null) drawRect(box.x, box.y, m.accentWidth * 2, box.height, accent)
-    drawTextCentered(box, title, c.text, bold = true)
+    if(icon == null) drawTextCentered(box, title, c.text, bold = true)
+    else {
+      val s = m.iconSize
+      val w = s + m.spacing + TextMetrics.width(title, m.fontSize, bold = true)
+      val x = box.x + (box.width - w) / 2f
+      drawIcon(icon, x, box.y + (box.height - s) / 2f, s)
+      drawText(title, x + s + m.spacing, box.y + (box.height - TextMetrics.lineHeight(m.fontSize, bold = true)) / 2f, c.text, bold = true)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -227,12 +334,12 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
 
   /** A horizontal slider from `min` to `max`. Returns the new value. */
   def slider(label: String, value: Float, min: Float, max: Float): Float = {
-    val id = idOf(label)
+    val id = widgetId(label)
     val box = nextBox(m.rowHeight * 5, 0f)
     focusable(id)
     val bits = behavior(id, box)
     val grab = m.rowHeight * 0.5f
-    val track = Box(box.x + grab / 2f, box.centerY - 2f, (box.width - grab).max(1f), 4f)
+    val track = Box(box.x + grab / 2f, box.centerY - px(2f), (box.width - grab).max(1f), px(4f))
     var v = value
     if((bits & (Pressed | Held)) != 0) {
       val t = ((mouseX - track.x) / track.width).max(0f).min(1f)
@@ -245,16 +352,15 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
       if(keyPressed(Keys.Right)) v = (v + step).min(max)
     }
     val t = if(max > min) ((v - min) / (max - min)).max(0f).min(1f) else 0f
-    drawRect(track, c.field)
-    drawRect(track.x, track.y, track.width * t, track.height, c.accent.withAlpha(0.6f))
+    drawRoundRect(track, c.field)
+    drawRoundRect(track.x, track.y, track.width * t, track.height, faded(c.accent, 0.6f), null)
     val gx = track.x + track.width * t
-    drawRect(gx - grab / 2f, box.centerY - grab / 2f, grab, grab,
-      if((bits & (Hovered | Held)) != 0 || focusedId == id) c.text else c.textDim)
+    drawRoundRect(gx - grab / 2f, box.centerY - grab / 2f, grab, grab,
+      if((bits & (Hovered | Held)) != 0 || focusedId == id) c.text else c.textDim, null, grab / 2f)
     item._edited = v != value
     item._committed = (bits & Released) != 0 || (focusedId == id && v != value)
     v
   }
-
   // ---------------------------------------------------------------------------
   // Images and viewports
 
@@ -281,7 +387,7 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
     * @param height of the box, all that is left of the layout by default.
     */
   def viewport(label: String, texture: Texture2D = null, height: Float = Fill.Remaining, background: Color = Color.Black): ViewportArea = {
-    val id = idOf(label)
+    val id = widgetId(label)
     val area = viewports.getOrElseUpdate(id, new ViewportArea(id))
     val box = nextBox(remaining.width, height)
     area.box = box

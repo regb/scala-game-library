@@ -48,7 +48,11 @@ trait PropertyGrids { this: Gui =>
   def propertyGrid(label: String, ratio: Float = 0.42f)(body: PropertyGrid => Unit): Unit = {
     val id = idOf(label)
     val space = remaining
-    val saved = (grid.gridId, grid.x, grid.width, grid.st)
+    // What an enclosing grid had, in locals: a tuple would box them.
+    val savedId = grid.gridId
+    val savedX = grid.x
+    val savedWidth = grid.width
+    val savedState = grid.st
     grid.gridId = id
     grid.x = space.x
     grid.width = space.width
@@ -57,10 +61,10 @@ trait PropertyGrids { this: Gui =>
     try column(body(grid))
     finally {
       popId()
-      grid.gridId = saved._1
-      grid.x = saved._2
-      grid.width = saved._3
-      grid.st = saved._4
+      grid.gridId = savedId
+      grid.x = savedX
+      grid.width = savedWidth
+      grid.st = savedState
     }
   }
 
@@ -80,7 +84,7 @@ trait PropertyGrids { this: Gui =>
     val bits = behavior(splitId, handle)
     if((bits & (Hovered | Held)) != 0) {
       wantCursor(CursorShape.ResizeHorizontal)
-      drawRect(handle.centerX, handle.y, m.lineWidth, handle.height, c.accent.withAlpha(0.5f))
+      drawRect(handle.centerX, handle.y, m.lineWidth, handle.height, faded(c.accent, 0.5f))
     }
     if((bits & Held) != 0 && g.width > 0f)
       g.st.ratio = ((mouseX - g.x - gap / 2f) / g.width).max(0.15f).min(0.85f)
