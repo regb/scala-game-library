@@ -736,6 +736,54 @@ For a mesh of a single color, give a material a base color and no texture:
 color is in linear RGB, as in glTF, and alpha is ignored. With a texture, the base color multiplies
 the image's colors. A white base color leaves the image as it is.
 
+### Project a point or pick with the mouse
+
+Use the same `Camera3D` that renders the scene. `worldToViewport` uses its
+current pose and perspective settings. It
+returns a `ViewportPoint` with a pixel `position` and non-linear `depth`, from 0
+at the near plane to 1 at the far plane. It returns `None` outside any clip
+plane or behind the camera. It does not check whether a mesh hides the point.
+
+Both helpers use pixels measured from the top left, with X right and Y down.
+GameObject renders 3D to the full window. Pass its current
+`Vec2(Window.width, Window.height)`, including after a resize. Those are
+framebuffer pixels, in the same space as `Render2D.screen`. If your backend
+reports pointer positions in logical window units rather than framebuffer
+pixels, scale them to framebuffer pixels first.
+
+```scala
+import sgl.Input
+import sgl.geometry.{Vec2, Vec3}
+
+// In an OpenGLGameObjectApp or one of its systems:
+val size = Vec2(Window.width.toFloat, Window.height.toFloat)
+val ray = camera.viewportRay(Input.mouseX.toFloat, Input.mouseY.toFloat, size)
+val groundHit = ray.intersectPlane(Vec3.Zero, Vec3.UnitY).map(ray.at)
+
+camera.worldToViewport(markerInWorld, size).foreach { marker =>
+  context.global[Render2D].screen() { painter =>
+    painter.rect(marker.position.x - 4f, marker.position.y - 4f, 8f, 8f, Color.White)
+  }
+}
+```
+
+`viewportRay` starts on the near plane and points into the scene with a unit
+direction. It also works for coordinates outside the viewport. Its intersections
+are distances along the ray from that near-plane origin, not from the eye.
+The ray extends past the far plane. To limit hits to the view frustum, reject
+any hit whose world position projects to `None`.
+
+For tiles or other box-shaped targets, use
+`camera.pickBoxes(mouse, size, tiles)(_.bounds)`. The bounds are world-space
+AABBs. The helper returns the nearest value, hit point and distance from the
+near plane. It rejects offscreen pointers and hits beyond the far plane.
+Filter out HUD clicks and pass only the candidate boxes you want tested;
+the helper does not consult the depth buffer. To work with an existing
+`Ray3`, use `ray.intersectAabb(min, max)` directly.
+
+Run `bazel run //engines/gameobject/examples/board-picking:desktop-lwjgl` for
+a board with raised tiles, click selection, and projected 2D markers.
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

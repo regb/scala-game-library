@@ -824,17 +824,16 @@ final class OpenGLRenderer(
     shownFrame += 1
     try {
       if(!disposed) {
-        if(queueMeshes.nonEmpty || queue3D.nonEmpty) draw3D(world)
+        if((queueMeshes.nonEmpty || queue3D.nonEmpty) && app.Window.width > 0 && app.Window.height > 0) draw3D(world)
         if(queue2D.nonEmpty) draw2D(world)
       }
     } finally clearQueues()
   }
 
-  private def draw3D(world: World): Unit = findCamera(world).foreach { camera =>
-    val aspect = app.Window.width.toFloat / scala.math.max(1, app.Window.height).toFloat
-    val projection = Mat4.perspective(camera.fovRadians, aspect, camera.near, camera.far)
-    val placed = camera.spatial.globalMatrix.values
-    val viewProjection = projection * camera.viewMatrix
+  private def draw3D(world: World): Unit = ActiveCamera3D.find(world).foreach { camera =>
+    val viewportSize = Vec2(app.Window.width.toFloat, app.Window.height.toFloat)
+    val viewProjection = camera.viewProjection(viewportSize)
+    val placed = camera.spatial.globalMatrix
 
     if(queueMeshes.nonEmpty) {
       GL.useProgram(program)
@@ -848,7 +847,7 @@ final class OpenGLRenderer(
 
     if(queue3D.nonEmpty) {
       // The columns of the camera's transform are its axes and its position.
-      def column(i: Int) = Vec3(placed(i * 4), placed(i * 4 + 1), placed(i * 4 + 2))
+      def column(i: Int): Vec3 = ActiveCamera3D.column(placed, i)
       val position = column(3)
       val farthestFirst = queue3D.toVector.sortBy(drawing => -(drawing.at - position).length)
 
@@ -1243,16 +1242,6 @@ final class OpenGLRenderer(
     }
     GL.bindVertexArray(vao2D)
     GL.uniformMatrix4fv(placementNow, transpose = false, placed)
-  }
-
-  private def findCamera(world: World): Option[Camera3D] = {
-    var result: Option[Camera3D] = None
-    world.index[Camera3D].foreach { camera =>
-      if(camera.active && result.forall(existing => camera.priority > existing.priority)) {
-        result = Some(camera)
-      }
-    }
-    result
   }
 
   private def drawMesh(viewProjection: Mat4, drawing: QueuedMesh): Unit = {

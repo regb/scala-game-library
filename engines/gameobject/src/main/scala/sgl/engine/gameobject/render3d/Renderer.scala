@@ -5,7 +5,7 @@ import sgl.assets.{DrawableAsset, FontAsset, RawImageAsset}
 import sgl.engine.gameobject.{Color, ComponentOf, Scope, World}
 import sgl.engine.gameobject.render2d.{Baked2D, Effect2D, Painter2D, Render2D, Texture2D}
 import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D}
-import sgl.geometry.Mat4
+import sgl.geometry.{Mat4, Ray3, Vec2, Vec3}
 import sgl.util.Loader
 
 /** A mesh uploaded to the renderer. */
@@ -21,11 +21,16 @@ final class Material private[gameobject] (private[gameobject] val id: Int) {
 /** Interleaved position/normal/UV vertices with unsigned-short triangle indices. */
 final case class MeshData(vertices: Array[Float], indices: Array[Short])
 
+/** The nearest pickable box and its hit point, with distance from the near plane. */
+final case class BoxHit[+A](value: A, point: Vec3, distance: Float)
+
 /** A perspective camera placed by its object's transform, like anything else
   * in the scene: move, rotate or parent the object to move the camera.
   *
   * The camera looks along its local -Z axis, with +Y up and +X to the right.
   * `Transform3D.lookAt` builds a transform from an eye position and a target.
+  * `fovRadians` is the vertical field of view, between 0 and pi. The near
+  * and far planes are at positive camera-space distances, with `near < far`.
   * The active camera with the highest priority is the one rendered from.
   */
 final class Camera3D(
@@ -43,6 +48,64 @@ final class Camera3D(
     * here and distort the view.
     */
   def viewMatrix: Mat4 = spatial.globalMatrix.inverse
+
+  private def projectionMatrix(viewportSize: Vec2): Mat4 =
+    Mat4.perspective(fovRadians, viewportSize.x / viewportSize.y, near, far)
+
+  private[gameobject] def viewProjection(viewportSize: Vec2): Mat4 =
+    projectionMatrix(viewportSize) * viewMatrix
+
+  /** Projects a world point into viewport pixels, with (0, 0) at the top
+    * left, +X right and +Y down. The renderer uses the whole window as its
+    * viewport: pass the current `Vec2(Window.width, Window.height)`.
+    *
+    * Returns None for an empty viewport or a point outside the view frustum
+    * (including points behind the camera and beyond the near/far planes).
+    * Does not test whether another object hides the point.
+    */
+  def worldToViewport(point: Vec3, viewportSize: Vec2): Option[ViewportPoint] =
+    if(CameraViewport.validSize(viewportSize)) CameraViewport.project(viewProjection(viewportSize), viewportSize, point)
+    else None
+
+  /** A world ray through (x, y) in the same pixels as [[worldToViewport]].
+    * The viewport size must be positive and finite. Coordinates can lie
+    * outside the viewport. The ray starts on the near plane and has a unit
+    * direction. It does not stop at the far plane.
+    */
+  def viewportRay(x: Float, y: Float, viewportSize: Vec2): Ray3 = {
+    import CameraViewport.{transformComponent, transformXYZ}
+
+    require(CameraViewport.validSize(viewportSize), "Viewport size must be positive and finite")
+    require(x.isFinite && y.isFinite, "Viewport coordinates must be finite")
+    val ndcNear = Vec3(2f * (x / viewportSize.x) - 1f, 1f - 2f * (y / viewportSize.y), -1f)
+    val clipToView = projectionMatrix(viewportSize).inverse.values
+    val viewNear = transformXYZ(clipToView, ndcNear, 1f) * (1f / transformComponent(clipToView, ndcNear, 1f, 3))
+    val viewToWorld = spatial.globalMatrix.values
+    // In camera space the eye is at the origin, so viewNear is also the
+    // direction. Transform it without translation to get the world direction.
+    Ray3(transformXYZ(viewToWorld, viewNear, 1f), transformXYZ(viewToWorld, viewNear, 0f).normalized)
+  }
+
+  /** Picks the frontmost candidate's world-space box at a framebuffer pixel.
+    * Useful for a board with raised cells or gaps. Empty/offscreen viewports
+    * and hits past the far plane give None. Equal hits keep candidate order.
+    * This tests only the supplied AABBs, not rendered meshes or the HUD.
+    */
+  def pickBoxes[A](pixel: Vec2, viewportSize: Vec2, candidates: IterableOnce[A])
+      (bounds: A => Bounds3D): Option[BoxHit[A]] = {
+    if(!CameraViewport.validSize(viewportSize) ||
+        !(pixel.x >= 0f && pixel.x < viewportSize.x && pixel.y >= 0f && pixel.y < viewportSize.y)) return None
+    val ray = viewportRay(pixel.x, pixel.y, viewportSize)
+    val nearest = candidates.iterator.flatMap { value =>
+      val box = bounds(value)
+      ray.intersectAabb(box.min, box.max).map(t => (value, t))
+    }.minByOption(_._2)
+    nearest.flatMap { case (value, t) =>
+      val point = ray.at(t)
+      CameraViewport.project(viewProjection(viewportSize), viewportSize, point, clipSides = false)
+        .map(_ => BoxHit(value, point, t))
+    }
+  }
 }
 
 

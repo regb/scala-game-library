@@ -69,6 +69,49 @@ Follow this loop on every change rather than guessing whether rendering or gamep
    bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
    ```
 
+## GameObject 3D
+
+### Set up the camera
+
+Install `Render3DModule` in `configure`. In scene setup, attach a perspective
+`Camera3D` to a `GameObject3D`. The active camera with the highest priority
+draws the scene. It looks along local -Z.
+
+```scala
+import sgl.engine.gameobject.render3d.*
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+
+val camera = context.spawn3D("Camera", Transform3D.lookAt(Vec3(4f, 6f, 8f), Vec3.Zero))
+  .attach(new Camera3D(_, 45f.toRadians, near = 0.1f, far = 50f))
+  .get[Camera3D]
+```
+
+### Project and pick with the camera
+
+Pass the current window size in framebuffer pixels. The origin is top left
+and Y increases down, as in `Render2D.screen`. Convert logical mouse coordinates
+to framebuffer pixels if the backend uses different units, as LWJGL does on HiDPI.
+
+```scala
+import sgl.Input
+import sgl.geometry.{Vec2, Vec3}
+
+val size = Vec2(Window.width.toFloat, Window.height.toFloat)
+val ray = camera.viewportRay(Input.mouseX.toFloat, Input.mouseY.toFloat, size)
+val ground = ray.intersectPlane(Vec3.Zero, Vec3.UnitY).map(ray.at)
+val boxDistance = ray.intersectAabb(boxMinInWorld, boxMaxInWorld)
+val marker = camera.worldToViewport(markerInWorld, size) // Option[ViewportPoint]
+```
+
+Rays start at the near
+plane and extend past the far plane. `worldToViewport` drops points outside
+the frustum and returns pixel `position` and depth (0 near, 1 far). It does not
+test occlusion. Use `camera.pickBoxes(mouse, size, tiles)(_.bounds)` for the
+nearest world-space box in the frustum; the result has `value`, `point` and
+`distance`. See `engines/gameobject/examples/board-picking/` for mouse
+hover, left-button selection, panning, and a headless test with frame captures.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:
