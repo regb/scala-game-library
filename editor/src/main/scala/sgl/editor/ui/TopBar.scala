@@ -1,0 +1,87 @@
+package sgl.editor.ui
+
+import sgl.editor.gui._
+
+/** Godot's top bar: the menus on the left, the main screens in the middle
+  * (2D, Game), the run buttons on the right.
+  */
+object TopBar {
+
+  def draw(ui: EditorUi): Unit = {
+    val gui = ui.gui
+    val m = gui.theme.metrics
+    val play = ui.model.play
+    val running = play.isRunning
+    val doc = ui.current
+    gui.menuBar() { bar =>
+      bar.menu("Scene") { menu =>
+        menu.item(ui.newScene)
+        menu.item(ui.openScene)
+        menu.submenu("Open Recent") { r =>
+          ui.model.sceneFiles.foreach(f => if(r.item(f)) ui.report(ui.model.open(f)))
+        }
+        menu.separator()
+        menu.item(ui.saveScene, enabled = doc.exists(_.root.isDefined), checked = None)
+        menu.item(ui.saveSceneAs, enabled = doc.exists(_.root.isDefined), checked = None)
+        menu.item(ui.saveAll)
+        menu.separator()
+        menu.item(ui.closeScene, enabled = doc.isDefined, checked = None)
+        menu.separator()
+        menu.item(ui.quitEditor)
+      }
+      bar.menu("Edit") { menu =>
+        val history = doc.map(_.history)
+        menu.item(ui.undo, enabled = history.exists(_.canUndo), checked = None)
+        menu.item(ui.redo, enabled = history.exists(_.canRedo), checked = None)
+        menu.separator()
+        menu.item(ui.addNode, enabled = doc.isDefined, checked = None)
+        menu.item(ui.instanceScene, enabled = doc.exists(_.root.isDefined), checked = None)
+        menu.item(ui.duplicate, enabled = ui.selection.nonEmpty, checked = None)
+        menu.item(ui.deleteNodes, enabled = ui.selection.nonEmpty, checked = None)
+      }
+      bar.menu("Project") { menu =>
+        menu.item(ui.runProject)
+        menu.item(ui.runCurrent, enabled = doc.exists(_.path.nonEmpty), checked = None)
+        menu.separator()
+        if(menu.item("Reload Files")) {
+          val changed = ui.model.pollFiles()
+          ui.say(if(changed.isEmpty) "No file changed" else s"${changed.size} file(s) changed")
+        }
+      }
+      bar.menu("Debug") { menu =>
+        menu.item(ui.runProject)
+        menu.item(ui.runCurrent, enabled = doc.exists(_.path.nonEmpty), checked = None)
+        menu.item(ui.pauseGame, enabled = running, checked = play.session.map(_.paused))
+        menu.item(ui.stepGame, enabled = running, checked = None)
+        menu.item(ui.stopGame, enabled = running, checked = None)
+      }
+      bar.menu("Help") { menu =>
+        if(menu.item("About SGL Editor")) ui.say("SGL editor: a Godot-like editor for the SGL node engine, built per project.")
+      }
+
+      // The main screens, in the middle.
+      val iconButton = m.iconSize + m.padding * 1.5f + m.spacing
+      val runWidth = 5 * iconButton
+      val screens = Seq("2D", "Game").map(t => TextMetrics.width(t, m.fontSize) + 2 * m.padding + m.spacing).sum
+      val free = gui.remaining.width
+      gui.space(((free - screens) / 2f - m.spacing).max(0f))
+      if(gui.toolButton("2D", selected = ui.workspace == Workspace.Editor2D)) ui.workspace = Workspace.Editor2D
+      if(gui.toolButton("Game", selected = ui.workspace == Workspace.Game)) ui.workspace = Workspace.Game
+      gui.tooltip("The running game, embedded")
+
+      // The run buttons, on the right, as Godot's.
+      gui.space((gui.remaining.width - runWidth - m.padding).max(0f))
+      val paused = play.session.exists(_.paused)
+      if(gui.toolButton(Icon.Play, "##run project", running && !paused, true)) gui.shortcuts.trigger(ui.runProject)
+      gui.tooltip("Run Project (F5)")
+      if(gui.toolButton(Icon.Pause, "##pause", paused, running)) gui.shortcuts.trigger(ui.pauseGame)
+      gui.tooltip("Pause Running Project (F7)")
+      if(gui.toolButton(Icon.Stop, "##stop", false, running)) gui.shortcuts.trigger(ui.stopGame)
+      gui.tooltip("Stop Running Project (F8)")
+      if(gui.toolButton(Icon.Step, "##step", false, running)) gui.shortcuts.trigger(ui.stepGame)
+      gui.tooltip("Next Frame, while paused (F9)")
+      if(gui.toolButton(Icon.Scene, "##run current", false, doc.exists(_.path.nonEmpty))) gui.shortcuts.trigger(ui.runCurrent)
+      gui.tooltip("Run Current Scene (F6)")
+    }
+  }
+}

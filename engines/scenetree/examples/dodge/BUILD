@@ -2,6 +2,7 @@ load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_raw_image_assets", "sgl_text_assets")
 load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//editor:defs.bzl", "sgl_editor")
 
 # "Dodge the Creeps", from Godot's documentation, made of scene files:
 #   bazel run //engines/scenetree/examples/dodge:desktop-lwjgl
@@ -65,6 +66,28 @@ sgl_desktop_lwjgl_app(
         ":core",
         "//engines/scenetree:sgl-scenetree",
     ],
+)
+
+# The editor of the game, which saves the scenes in assets/ of the source tree:
+#   bazel run //engines/scenetree/examples/dodge:editor
+sgl_editor(
+    name = "editor",
+    assets = "assets",
+    core_abstract_class = "sgl.examples.scenetree.dodge.core.AbstractApp",
+    data = [
+        ":audio",
+        ":images",
+        ":scenes",
+    ],
+    extra_mixins = ["sgl.examples.scenetree.dodge.core.GeneratedAssetsProvider"],
+    window_title = "Dodge the Creeps - SGL Editor",
+    deps = [":core"],
+)
+
+# The project as the editor sees it, for the editor's end-to-end test.
+filegroup(
+    name = "editor-project",
+    srcs = glob(["assets/**"]),
 )
 
 sgl_html5_opengl_app(
