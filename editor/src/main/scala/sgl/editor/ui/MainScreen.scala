@@ -55,8 +55,10 @@ object MainScreen {
           s.error.foreach(e => gui.statusText(e, gui.theme.colors.error))
       }
     }
-    val area = gui.viewport("game", ui.host.gameTexture)
+    // While the game has the keyboard, keys are its own but for F5 to F9.
+    val area = gui.viewport("game", ui.host.gameTexture, captureKeys = true)
     ui.gameBox = area.bounds
+    ui.gameViewportId = area.id
     session.foreach(s => area.events.foreach(e => SceneTreeEvents.toInputEvent(e).foreach(s.dispatch)))
   }
 }

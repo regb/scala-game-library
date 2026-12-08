@@ -71,8 +71,54 @@ object Picking {
   def itemToCanvas(item: CanvasItem): Transform2D =
     item.getCanvasLayerNode.map(_.transform).getOrElse(Transform2D.Identity) * item.globalTransform
 
+  /** The rectangle of an item in its own space, as the viewport selects and
+    * frames it: what it draws ([[CanvasItem.editorBounds]]); for a collision
+    * object that draws nothing, its shapes (an Area2D is selected by its
+    * collision shapes, as in Godot); none for the others.
+    */
+  def localBounds(item: CanvasItem): Option[Rect2] = item.editorBounds.orElse {
+    item match {
+      case body: CollisionObject2D =>
+        val boxes = body.children.collect { case shape: CollisionShape2D => shape }.flatMap { shape =>
+          shape.editorBounds.map { r =>
+            val b = r.abs
+            val points = Vector(b.position, Vec2(b.end.x, b.y), b.end, Vec2(b.x, b.end.y)).map(shape.transform(_))
+            val min = points.reduce(_.pmin(_))
+            Rect2(min, points.reduce(_.pmax(_)) - min)
+          }
+        }
+        if(boxes.isEmpty) None else Some(boxes.reduce(_.merge(_)))
+      case _ => None
+    }
+  }
+
+  /** The frame of a camera on the canvas, in its own space: the size the
+    * game is made for over its zoom, around it or from it as its anchor
+    * says. Godot draws it for every Camera2D.
+    */
+  def cameraFrame(camera: Camera2D, viewportSize: Vec2): Rect2 = {
+    val zoom = Vec2(if(camera.zoom.x == 0f) 1f else camera.zoom.x, if(camera.zoom.y == 0f) 1f else camera.zoom.y)
+    val size = Vec2(viewportSize.x / zoom.x, viewportSize.y / zoom.y)
+    camera.anchorMode match {
+      case AnchorMode.DragCenter => Rect2(camera.offset - size * 0.5f, size)
+      case _ => Rect2(camera.offset, size)
+    }
+  }
+
+  /** The size of the marker of an item without bounds, in pixels of the
+    * viewport: an icon, as Godot's.
+    */
+  val MarkerSize = 16f
+
   /** The corners of an item's bounds on the canvas, if it has bounds. */
-  def corners(item: CanvasItem): Option[Vector[Vec2]] = item.editorBounds.map { r =>
+  def corners(item: CanvasItem): Option[Vector[Vec2]] = localBounds(item).map { r =>
+    val t = itemToCanvas(item)
+    val b = r.abs
+    Vector(b.position, Vec2(b.end.x, b.y), b.end, Vec2(b.x, b.end.y)).map(t(_))
+  }
+
+  /** The corners of a rectangle of an item's space on the canvas. */
+  def cornersOf(item: CanvasItem, r: Rect2): Vector[Vec2] = {
     val t = itemToCanvas(item)
     val b = r.abs
     Vector(b.position, Vec2(b.end.x, b.y), b.end, Vec2(b.x, b.end.y)).map(t(_))
@@ -118,6 +164,11 @@ object Picking {
         case Some(points) => inside(points, point)
         case None =>
           item match {
+            case cam: Camera2D =>
+              // Its marker, or the edge of its frame: inside, the scene is
+              // picked.
+              (itemToCanvas(cam).origin - point).norm <= radius ||
+                nearEdge(cornersOf(cam, cameraFrame(cam, doc.tree.host.viewportSize)), point, radius)
             case n: Node2D => (itemToCanvas(n).origin - point).norm <= radius
             case _ => false
           }
@@ -125,6 +176,16 @@ object Picking {
     }
     hits.flatMap(doc.selectableFor).toVector.distinct
   }
+
+  private def nearEdge(points: Vector[Vec2], p: Vec2, radius: Float): Boolean =
+    points.indices.exists { i =>
+      val a = points(i)
+      val b = points((i + 1) % points.size)
+      val ab = b - a
+      val length2 = ab.x * ab.x + ab.y * ab.y
+      val t = if(length2 <= 0f) 0f else (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / length2).max(0f).min(1f)
+      (a + ab * t - p).norm <= radius
+    }
 
   /** The nodes a rubber band selects: those of the scene whose origin is in
     * the rectangle.
@@ -136,9 +197,21 @@ object Picking {
       .distinct
   }
 
-  /** What `nodes` cover on the canvas, for Frame Selection. */
-  def bounds(nodes: Seq[Node]): Option[Rect2] = {
-    val boxes = nodes.collect { case i: CanvasItem => boundingBox(i) }
+  /** What `nodes` cover on the canvas, for Frame Selection: their bounds and
+    * those of the nodes below them (an instance is framed by what it
+    * draws), the frame of a camera, else their origins.
+    */
+  def bounds(nodes: Seq[Node], viewportSize: Vec2 = Vec2(0, 0)): Option[Rect2] = {
+    def box(points: Vector[Vec2]): Rect2 = {
+      val min = points.reduce(_.pmin(_))
+      Rect2(min, points.reduce(_.pmax(_)) - min)
+    }
+    val items = nodes.collect { case i: CanvasItem => i }
+    val drawn = items.flatMap(_.selfAndDescendants.collect { case i: CanvasItem => i }).flatMap {
+      case cam: Camera2D if viewportSize.x > 0f => Some(box(cornersOf(cam, cameraFrame(cam, viewportSize))))
+      case i => corners(i).map(box)
+    }
+    val boxes = if(drawn.nonEmpty) drawn else items.map(boundingBox)
     if(boxes.isEmpty) None else Some(boxes.reduce(_.merge(_)))
   }
 
@@ -160,7 +233,11 @@ final class TransformDrag(doc: SceneDocument, val handle: Handle, nodes: Seq[Nod
 
   private val names: Vector[String] = Vector("position", "rotation", "scale", "offsetLeft", "offsetTop", "offsetRight", "offsetBottom")
 
-  private val targets: Vector[Node] = nodes.filter(n => doc.contains(n) && (n.isInstanceOf[Node2D] || n.isInstanceOf[Control])).toVector
+  // A node below another one dragged moves with it, not by itself too.
+  private val targets: Vector[Node] = {
+    val movable = nodes.filter(n => doc.contains(n) && (n.isInstanceOf[Node2D] || n.isInstanceOf[Control])).toVector.distinct
+    movable.filterNot(n => movable.exists(o => (o ne n) && o.isAncestorOf(n)))
+  }
 
   // The values of the properties when the drag started.
   private val before: Vector[(Node, Property[Node, Any], Any)] = targets.flatMap { n =>
@@ -203,9 +280,10 @@ final class TransformDrag(doc: SceneDocument, val handle: Handle, nodes: Seq[Nod
           case Handle.MoveY => Vec2(0, raw.y)
           case _ => raw
         }
-        // The pivot snaps to the grid; the others follow it.
+        // The pivot snaps to the grid; the others follow it. A mouse that
+        // has not moved moves nothing: a click does not snap.
         val moved =
-          if(snap <= 0f) delta
+          if(snap <= 0f || (raw.x == 0f && raw.y == 0f)) delta
           else {
             val d = snapped(pivot + delta, snap) - pivot
             handle match {

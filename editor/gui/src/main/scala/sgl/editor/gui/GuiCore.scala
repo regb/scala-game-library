@@ -202,6 +202,17 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
 
   def isMouseDown(button: MouseButtons.MouseButton): Boolean = { val i = buttonIndex(button); i >= 0 && buttonDown(i) }
 
+  /** Whether the button was pressed in this frame, wherever, taken by a
+    * widget or not: for an application to know where the user clicked last.
+    */
+  def wasMousePressed(button: MouseButtons.MouseButton): Boolean = { val i = buttonIndex(button); i >= 0 && buttonPressed(i) }
+
+  /** Where the button was last pressed, in pixels of the window. */
+  def pressPosition(button: MouseButtons.MouseButton): Vec2 = {
+    val i = buttonIndex(button)
+    if(i < 0) Vec2(-1, -1) else Vec2(pressX(i), pressY(i))
+  }
+
   /** The scrolling of this frame, in pixels, positive down. */
   def wheel: Vec2 = Vec2(wheelX, wheelY)
 
@@ -544,6 +555,14 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
   def wantsKeyboard: Boolean = focusedId != 0L
   /** Whether a text field has the keyboard, so keys are typing. */
   def isEditingText: Boolean = textEdit != null && focusedId == textEdit.id
+
+  /** The viewport of the last frame that takes the keys while it has the
+    * keyboard, see [[Gui.viewport]].
+    */
+  private[gui] var keyCaptureId = 0L
+
+  /** Whether a viewport that captures keys has the keyboard. */
+  def isCapturingKeys: Boolean = keyCaptureId != 0L && focusedId == keyCaptureId
 
   /** Gives the keyboard to a widget, as a click on it would. */
   def focus(id: Long): Unit = setFocus(id, byKeyboard = false)
@@ -1166,7 +1185,7 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
     // Under a modal dialog, keys are for the dialog: no command runs.
     shortcuts.beginFrame(frameCount)
     if(!modalOpen) {
-      val editing = isEditingText
+      val editing = isEditingText || isCapturingKeys
       i = 0
       while(i < events.length) {
         events(i) match {
@@ -1177,6 +1196,8 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
         i += 1
       }
     }
+    // Set again by the viewport that captures keys, if it is still drawn.
+    keyCaptureId = 0L
 
     // A drag ends with the release of the button that holds it; the value is
     // dropped where the mouse is, for whoever accepts it in this frame. The

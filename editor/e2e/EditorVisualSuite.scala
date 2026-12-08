@@ -217,6 +217,95 @@ class EditorVisualSuite extends AnyFunSuite {
       model.open("scenes/broken.scene.json")
       shot("26-error-in-output")
 
+      model.select(main)
+      app.steps(2)
+
+      // The Node dock's Groups tab, and Connect with its Advanced options.
+      main.selectOnly(main.nodeAt("MobTimer").get)
+      showPanel("Node")
+      ui.nodeTab = 1
+      shot("32-node-tab-groups")
+      ui.nodeTab = 0
+      ui.wantConnect = Some((main.nodeAt("MobTimer").get, "timeout"))
+      app.steps(2)
+      ui.dialogs.connectAdvanced = true
+      ui.dialogs.connectDeferred = true
+      shot("33-connect-advanced")
+      app.tap(Keys.Escape)
+      showPanel("Inspector")
+
+      // The context menu on an instance: Make Local, Editable Children.
+      main.selectOnly(main.nodeAt("Player").get)
+      app.steps(2)
+      val playerRow2 = ui.sceneRows(main.nodeAt("Player").get)
+      app.click(playerRow2.x + 60f, playerRow2.centerY, MouseButtons.Right)
+      shot("34-scene-context-menu-instance")
+      app.tap(Keys.Escape)
+
+      // Change Type of a node.
+      ui.openChangeType(main.nodeAt("StartPosition").get)
+      app.steps(2)
+      shot("35-change-type")
+      app.tap(Keys.Escape)
+
+      // A Camera2D selected: its frame; the Player framed by its shapes.
+      main.selectOnly(main.nodeAt("Camera2D").get)
+      ViewportPanel.frameSelection(ui, main)
+      shot("36-camera-selected")
+      main.selectOnly(main.nodeAt("Player").get)
+      ViewportPanel.frameSelection(ui, main)
+      shot("37-player-framed-by-shapes")
+      main.clearSelection()
+      ViewportPanel.frameSelection(ui, main)
+
+      // The Output filtered.
+      ui.outputFilter = "Opened"
+      shot("38-output-filter")
+      ui.outputFilter = ""
+
+      // A node of an instance renamed: refused in a dialog.
+      ui.report(SceneEdits.rename(main, main.nodeAt("Player/AnimatedSprite2D").get, "Body"))
+      shot("39-alert-foreign-node")
+      app.tap(Keys.Enter)
+
+      // The scene changed on disk while it has unsaved changes.
+      assert(main.isDirty)
+      val onDisk = new String(Files.readAllBytes(project.resolve("scenes/main.scene.json")), "UTF-8")
+      Files.write(project.resolve("scenes/main.scene.json"), (onDisk + "\n").getBytes("UTF-8"))
+      ui.filePollTime = -10.0
+      app.steps(3)
+      shot("40-file-conflict")
+      app.tap(Keys.Escape)
+
+      // Save As onto a scene that exists.
+      ui.wantSaveAs = Some(main)
+      app.steps(2)
+      app.chord(Keys.LeftControl)(Keys.A)
+      app.typeText("scenes/player.scene.json")
+      app.tap(Keys.Enter)
+      shot("41-overwrite")
+      app.tap(Keys.Escape)
+
+      // The resource picker of a sound.
+      main.selectOnly(main.nodeAt("DeathSound").get)
+      app.steps(2)
+      ui.propertyBoxes.get("stream").foreach { b =>
+        app.click(b.centerX, b.centerY)
+        shot("42-resource-menu")
+        app.tap(Keys.Escape)
+      }
+
+      // A narrow inspector: vectors on two rows, labels whole.
+      main.selectOnly(main.nodeAt("ColorRect").get)
+      gui.setDockLayout(ui.DockLabel, sgl.editor.gui.DockNode.Row(0.2f,
+        sgl.editor.gui.DockNode.Column(0.52f, sgl.editor.gui.DockNode.Slot(Vector("Scene")), sgl.editor.gui.DockNode.Slot(Vector("FileSystem"))),
+        sgl.editor.gui.DockNode.Row(0.8f,
+          sgl.editor.gui.DockNode.Column(0.76f, sgl.editor.gui.DockNode.Slot(Vector("Main"), tabs = false), sgl.editor.gui.DockNode.Slot(Vector("Output"))),
+          sgl.editor.gui.DockNode.Slot(Vector("Inspector", "Node")))))
+      shot("43-inspector-narrow-control")
+      gui.setDockLayout(ui.DockLabel, ui.defaultLayout)
+      main.clearSelection()
+
       // Play: the Remote tree, a live node, pause.
       app.tap(Keys.F5)
       assert(model.play.isRunning, model.log.lines.mkString("\n"))
@@ -240,8 +329,8 @@ class EditorVisualSuite extends AnyFunSuite {
       camera.zoom = ViewCamera.MinZoom
       shot("31-zoom-min")
 
-      if(problems.nonEmpty) info(s"toolkit diagnostics: ${problems.distinct.mkString("; ")}")
       info(model.log.lines.map(l => s"${l.level}: ${l.text}").mkString("\n"))
+      assert(problems.isEmpty, s"toolkit diagnostics: ${problems.distinct.mkString("; ")}")
     } finally app.stop()
   }
 }

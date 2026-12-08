@@ -61,14 +61,23 @@ trait NumberFields { this: Gui =>
     else scala.math.floor(v + 0.5).toInt
   }
 
-  /** A pair of fields, x in red and y in green, as Godot shows a `Vector2`. */
-  def vec2Field(label: String, value: Vec2, step: Float = 0.001f, dragSpeed: Float = 0f, suffix: String = ""): Vec2 = {
+  /** A pair of fields, x in red and y in green, as Godot shows a `Vector2`.
+    *
+    * @param stacked x over y, on two rows, as Godot lays a vector out when
+    *   the inspector is narrow.
+    */
+  def vec2Field(label: String, value: Vec2, step: Float = 0.001f, dragSpeed: Float = 0f, suffix: String = "",
+      stacked: Boolean = false): Vec2 = {
     val id = widgetId(label)
-    val box = nextBox(theme.metrics.rowHeight * 8, 0f)
     val gap = theme.metrics.spacing
-    val half = (box.width - gap) / 2f
-    val xBox = Box(box.x, box.y, half, box.height)
-    val yBox = Box(box.x + half + gap, box.y, box.width - half - gap, box.height)
+    val rowH = theme.metrics.rowHeight
+    val box = nextBox(rowH * 8, if(stacked) rowH * 2 + gap else 0f)
+    val (xBox, yBox) =
+      if(stacked) (Box(box.x, box.y, box.width, rowH), Box(box.x, box.y + rowH + gap, box.width, rowH))
+      else {
+        val half = (box.width - gap) / 2f
+        (Box(box.x, box.y, half, box.height), Box(box.x + half + gap, box.y, box.width - half - gap, box.height))
+      }
     val nx = numberBox(hashLong(id, 'x'.toLong), xBox, value.x.toDouble, step.toDouble, Double.NegativeInfinity,
       Double.PositiveInfinity, dragSpeed.toDouble, isInt = false, "x", theme.colors.axisX, suffix).pipe(toFloatClamped)
     val ex = item.edited; val cx = item.committed; val ax = item.active; val acx = item.activated; val hx = item.hovered

@@ -38,7 +38,7 @@ class QaUiSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Shortcuts.
 
-  ignore("KNOWN BUG: Delete and Ctrl+Z pressed in the running game do not edit the scene behind it") {
+  test("Delete and Ctrl+Z pressed in the running game do not edit the scene behind it") {
     val d = new Driver
     val doc = openMain(d)
     val player = node(doc, "Player")
@@ -94,7 +94,7 @@ class QaUiSuite extends AnyFunSuite {
     assert(d.model.log.lines.exists(_.text.contains("empty")), d.model.log.lines.mkString("\n"))
   }
 
-  ignore("KNOWN BUG: one Escape closes Open Scene, even with the keyboard in its search field") {
+  test("one Escape closes Open Scene, even with the keyboard in its search field") {
     val d = new Driver
     d.frame()
     d.key(Keys.O, Keys.LeftControl)
@@ -106,7 +106,7 @@ class QaUiSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // The FileSystem dock's dialogs.
 
-  ignore("KNOWN BUG: renaming a file to a path outside the project is refused, not a crash of the editor") {
+  test("renaming a file to a path outside the project is refused, not a crash of the editor") {
     val (_, files) = onDisk()
     val d = new Driver(QaKit.model(files))
     d.frame()
@@ -119,7 +119,7 @@ class QaUiSuite extends AnyFunSuite {
     assert(files.exists("scenes/coin.scene.json"))
   }
 
-  ignore("KNOWN BUG: renaming the file of an open scene moves its tab, and Save does not write the old file again") {
+  test("renaming the file of an open scene moves its tab, and Save does not write the old file again") {
     val d = new Driver
     d.frame()
     val coin = d.model.open("scenes/coin.scene.json").fold(e => fail(e), identity)
@@ -136,7 +136,7 @@ class QaUiSuite extends AnyFunSuite {
     assert(!d.model.files.exists("scenes/coin.scene.json"), "the old file is back")
   }
 
-  ignore("KNOWN BUG: New Scene in the FileSystem dock refuses a path that exists, instead of overwriting it") {
+  test("New Scene in the FileSystem dock refuses a path that exists, instead of overwriting it") {
     val d = new Driver
     d.frame()
     val coin = d.model.files.readText("scenes/coin.scene.json")
@@ -165,7 +165,7 @@ class QaUiSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // The session.
 
-  ignore("KNOWN BUG: a session naming a path outside the project does not stop the editor from starting") {
+  test("a session naming a path outside the project does not stop the editor from starting") {
     val (_, files) = onDisk()
     val d = new Driver(QaKit.model(files))
     val session = Session(Vector("../../../etc/passwd.scene.json", "scenes/main.scene.json"), active = 1)
@@ -174,7 +174,7 @@ class QaUiSuite extends AnyFunSuite {
     assert(d.model.current.map(_.path).contains("scenes/main.scene.json"))
   }
 
-  ignore("KNOWN BUG: a session whose first scene is gone shows the tab it saved as active") {
+  test("a session whose first scene is gone shows the tab it saved as active") {
     val d = new Driver
     val session = Session(Vector("scenes/gone.scene.json", "scenes/coin.scene.json", "scenes/main.scene.json"), active = 1)
     d.ui.restore(session)
@@ -196,7 +196,7 @@ class QaUiSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // The inspector.
 
-  ignore("KNOWN BUG: typing x of the position of two nodes keeps the y of each, as Godot's multi-node edit") {
+  test("typing x of the position of two nodes keeps the y of each, as Godot's multi-node edit") {
     val d = new Driver
     val doc = openMain(d)
     val player = node(doc, "Player").asInstanceOf[Node2D]
@@ -241,7 +241,7 @@ class QaUiSuite extends AnyFunSuite {
     assert(doc.root.get.children.map(_.name).count(_ == "Hero") <= 1)
   }
 
-  ignore("KNOWN BUG: a float typed in the inspector, then another node clicked: the value does not go to that node") {
+  test("a float typed in the inspector, then another node clicked: the value does not go to that node") {
     val d = new Driver
     val doc = openMain(d)
     val player = node(doc, "Player").asInstanceOf[Node2D]

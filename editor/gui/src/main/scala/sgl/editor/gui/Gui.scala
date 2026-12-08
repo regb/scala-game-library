@@ -385,9 +385,15 @@ final class Gui(initialTheme: Theme = Theme.GodotDark, clipboard: Clipboard = ne
     * @param texture shown stretched over the whole box; `null` for the
     *   background alone, while there is nothing to show.
     * @param height of the box, all that is left of the layout by default.
+    * @param captureKeys while it has the keyboard, keys are its own as they
+    *   are a text field's: only the commands that work while editing text
+    *   ([[Command.whileEditingText]]) run, as a running game embedded in an
+    *   editor wants.
     */
-  def viewport(label: String, texture: Texture2D = null, height: Float = Fill.Remaining, background: Color = Color.Black): ViewportArea = {
+  def viewport(label: String, texture: Texture2D = null, height: Float = Fill.Remaining, background: Color = Color.Black,
+      captureKeys: Boolean = false): ViewportArea = {
     val id = widgetId(label)
+    if(captureKeys) keyCaptureId = id
     val area = viewports.getOrElseUpdate(id, new ViewportArea(id))
     val box = nextBox(remaining.width, height)
     area.box = box

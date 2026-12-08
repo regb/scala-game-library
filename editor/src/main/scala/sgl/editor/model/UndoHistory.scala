@@ -123,6 +123,11 @@ final class UndoHistory {
   /** Whether the document is as it was saved. */
   def isAtSaved: Boolean = savedTop == topId
 
+  /** Takes the current state as one that differs from the saved file, as
+    * after [[clear]] on a document with unsaved changes.
+    */
+  def markUnsaved(): Unit = savedTop = -1L
+
   /** Forgets every step. */
   def clear(): Unit = {
     done.clear()

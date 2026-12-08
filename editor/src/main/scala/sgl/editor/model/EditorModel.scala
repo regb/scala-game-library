@@ -11,6 +11,13 @@ import sgl.geometry.Vec2
   * open scenes, the output, the running game. The panels are functions over
   * it; tests drive it directly.
   *
+  * The scenes instanced by the open documents are those the [[loader]] keeps:
+  * when one changes (saved here, or changed on disk), the documents that
+  * instance it are made again from what they would save, so that their
+  * instances are those of the new file with their overrides, as Godot
+  * reloads them. Their undo history is cleared then (its steps hold the
+  * nodes replaced); whether they have unsaved changes does not change.
+  *
   * @param files the project's asset folder.
   * @param registry the node types of the game.
   * @param resources loads what is not a scene (textures, sounds).
@@ -39,6 +46,29 @@ final class EditorModel(
   val watcher: FileWatcher = new FileWatcher(files)
 
   val play: PlayController = new PlayController(this)
+
+  /** The scenes with unsaved changes that changed on disk, waiting for the
+    * user to say which to keep: Godot's "Files changed on disk" dialog.
+    */
+  val conflicts: mutable.LinkedHashSet[String] = mutable.LinkedHashSet.empty
+
+  /** The scenes opened most recently first, for Scene > Open Recent. */
+  private val recentList = mutable.ArrayBuffer.empty[String]
+
+  def recent: Vector[String] = recentList.toVector
+
+  /** Puts a path first among the recent scenes, as opening or saving does. */
+  def noteRecent(path: String): Unit = if(path.nonEmpty) {
+    recentList -= path
+    recentList.insert(0, path)
+    if(recentList.length > EditorModel.RecentCount) recentList.remove(EditorModel.RecentCount, recentList.length - EditorModel.RecentCount)
+  }
+
+  /** Replaces the recent scenes, from a saved session. */
+  def setRecent(paths: Seq[String]): Unit = {
+    recentList.clear()
+    recentList ++= paths.distinct.take(EditorModel.RecentCount)
+  }
 
   /** The open scenes, in the order of their tabs. */
   def documents: Vector[SceneDocument] = docs.toVector
@@ -71,59 +101,81 @@ final class EditorModel(
   }
 
   /** Opens the scene at `path` in a tab, or shows its tab if it is open. */
-  def open(path: String): Either[String, SceneDocument] = {
-    val clean = ProjectFiles.normalize(path)
-    docs.indexWhere(_.path == clean) match {
-      case i if i >= 0 =>
-        currentIndex = i
-        Right(docs(i))
-      case _ =>
-        try {
-          val doc = SceneDocument.open(clean, loader, host)
-          docs += doc
-          currentIndex = docs.length - 1
-          log.info(s"Opened $clean")
-          doc.loadWarnings.foreach(w => log.warning(w))
-          Right(doc)
-        } catch {
-          case e: SceneError =>
-            log.error(e.getMessage)
-            Left(e.getMessage)
-          case NonFatal(e) =>
-            val message = s"Cannot open $clean: $e"
-            log.error(message)
-            Left(message)
+  def open(path: String): Either[String, SceneDocument] =
+    ProjectFiles.clean(path) match {
+      case Left(error) =>
+        log.error(s"Cannot open $path: $error")
+        Left(error)
+      case Right(clean) =>
+        docs.indexWhere(_.path == clean) match {
+          case i if i >= 0 =>
+            currentIndex = i
+            Right(docs(i))
+          case _ =>
+            try {
+              val doc = SceneDocument.open(clean, loader, host)
+              docs += doc
+              currentIndex = docs.length - 1
+              noteRecent(clean)
+              log.info(s"Opened $clean")
+              doc.loadWarnings.foreach(w => log.warning(w))
+              Right(doc)
+            } catch {
+              case e: SceneError =>
+                log.error(e.getMessage)
+                Left(e.getMessage)
+              case NonFatal(e) =>
+                val message = s"Cannot open $clean: $e"
+                log.error(message)
+                Left(message)
+            }
         }
     }
-  }
 
   /** Saves a document to its file. A scene never saved needs [[saveAs]]. */
   def save(doc: SceneDocument): Either[String, Unit] =
     if(doc.path.isEmpty) Left("The scene has no file yet: use Save Scene As")
     else write(doc, doc.path)
 
-  /** Saves a document to another file, which becomes its own. */
-  def saveAs(doc: SceneDocument, path: String): Either[String, Unit] = {
-    val clean = ProjectFiles.normalize(path)
-    val withExtension = if(clean.endsWith(".json")) clean else clean + ".scene.json"
-    if(withExtension.isEmpty) Left("A scene needs a file name")
-    else if(docs.exists(d => (d ne doc) && d.path == withExtension)) Left(s"$withExtension is open in another tab")
-    else {
-      val old = doc.path
-      doc.path = withExtension
-      val result = write(doc, withExtension)
-      if(result.isLeft) doc.path = old
-      result
+  /** The scene file a path typed for Save As names: cleaned, in the
+    * project, with `.scene.json` added when it has no `.json`, and a name.
+    */
+  def sceneFileFor(path: String): Either[String, String] =
+    ProjectFiles.clean(path).flatMap { clean =>
+      val withExtension = if(clean.endsWith(".json")) clean else clean + ".scene.json"
+      val name = ProjectFiles.nameOf(withExtension).stripSuffix(".json").stripSuffix(".scene")
+      if(name.isEmpty || name.startsWith(".") || path.trim.endsWith("/")) Left(s"'$path' is not a name for a scene: it needs a file name")
+      else Right(withExtension)
     }
-  }
+
+  /** Saves a document to another file, which becomes its own. A file that
+    * exists is not replaced unless `overwrite`: Godot asks first.
+    */
+  def saveAs(doc: SceneDocument, path: String, overwrite: Boolean = false): Either[String, Unit] =
+    sceneFileFor(path) match {
+      case Left(error) => Left(error)
+      case Right(target) =>
+        if(docs.exists(d => (d ne doc) && d.path == target)) Left(s"$target is open in another tab")
+        else if(!overwrite && target != doc.path && files.exists(target)) Left(s"$target already exists")
+        else {
+          val old = doc.path
+          doc.path = target
+          val result = write(doc, target)
+          if(result.isLeft) doc.path = old
+          else noteRecent(target)
+          result
+        }
+    }
 
   private def write(doc: SceneDocument, path: String): Either[String, Unit] =
     try {
       val text = doc.text
-      files.writeText(path, text)
-      watcher.acknowledge()
-      loader.forget(path)
+      sceneChanged(Set(path), Set(doc)) {
+        files.writeText(path, text)
+        watcher.acknowledge()
+      }
       doc.history.markSaved()
+      conflicts -= path
       log.info(s"Saved $path")
       Right(())
     } catch {
@@ -131,6 +183,36 @@ final class EditorModel(
         val message = s"Cannot save $path: ${e.getMessage}"
         log.error(message)
         Left(message)
+    }
+
+  /** Changes the scenes at `paths` with `change` (which writes them), and
+    * makes again the instances of them in the open documents, but those of
+    * `skip`. Each document is packed before the change, while the loader
+    * still has the scenes its instances were made from.
+    */
+  private def sceneChanged(paths: Set[String], skip: Set[SceneDocument])(change: => Unit): Unit = {
+    val affected = docs.toVector.filter(d => !skip.contains(d) && d.root.isDefined && paths.exists(d.dependsOn))
+    val packed = affected.flatMap { d =>
+      try Some(d -> d.pack().data)
+      catch {
+        case NonFatal(e) =>
+          log.warning(s"${d.title} instances ${paths.mkString(", ")}, which changed, but it cannot be packed to follow it: ${e.getMessage}")
+          None
+      }
+    }
+    change
+    paths.foreach(loader.forget)
+    packed.foreach((d, data) => rebuild(d, data, s"${paths.toVector.sorted.mkString(", ")} changed"))
+  }
+
+  // A document made again from its packed data, and what is said about it.
+  private def rebuild(doc: SceneDocument, data: SceneData, why: String): Unit =
+    doc.rebuild(data) match {
+      case Right(dropped) =>
+        log.info(s"Updated the instances in ${doc.title}: $why (its undo history is cleared)")
+        dropped.foreach(d => log.warning(s"${doc.title}: dropped $d"))
+      case Left(error) =>
+        log.warning(s"${doc.title} cannot follow: $why: $error")
     }
 
   /** Saves every document that has a file and changes. */
@@ -143,35 +225,242 @@ final class EditorModel(
     if(at >= 0) {
       docs.remove(at)
       doc.dispose()
+      conflicts -= doc.path
       if(currentIndex >= docs.length) currentIndex = docs.length - 1
       else if(at < currentIndex) currentIndex -= 1
     }
   }
 
   /** Looks for files changed outside the editor: scenes are read again by
-    * whoever loads them next, and an open scene without changes is reloaded.
-    * Returns the paths changed.
+    * whoever loads them next, an open scene without changes is reloaded, and
+    * the instances of a changed scene in the open ones are made again. An
+    * open scene with unsaved changes is not reloaded: it is added to
+    * [[conflicts]], for the user to choose. Returns the paths changed.
     */
   def pollFiles(): Set[String] = {
     val changed = watcher.poll()
-    changed.foreach(loader.forget)
-    changed.foreach { path =>
-      docs.indexWhere(d => d.path == path && !d.isDirty) match {
-        case i if i >= 0 && files.exists(path) =>
-          try {
-            val old = docs(i)
-            val fresh = SceneDocument.open(path, loader, host)
-            docs(i) = fresh
-            old.dispose()
-            log.info(s"Reloaded $path, changed on disk")
-            fresh.loadWarnings.foreach(w => log.warning(w))
-          } catch {
-            case NonFatal(e) => log.warning(s"$path changed on disk and cannot be read: ${e.getMessage}")
-          }
-        case _ => ()
+    if(changed.nonEmpty) {
+      val scenes = changed.filter(p => ProjectFiles.isScene(p) && files.exists(p))
+      val reloaded = docs.toVector.filter(d => scenes.contains(d.path) && !d.isDirty)
+      sceneChanged(scenes, reloaded.toSet)(())
+      changed.foreach(loader.forget)
+      reloaded.foreach(reloadFromDisk)
+      docs.toVector.filter(d => scenes.contains(d.path) && d.isDirty).foreach { d =>
+        conflicts += d.path
+        log.warning(s"${d.path} changed on disk while it has unsaved changes here: reload it, or keep these changes " +
+          "(the next save replaces the file)")
       }
     }
     changed
+  }
+
+  /** Reads an open scene again from its file, dropping its unsaved changes:
+    * a new document takes its tab.
+    */
+  def reloadFromDisk(doc: SceneDocument): Either[String, SceneDocument] = {
+    val i = docs.indexOf(doc)
+    if(i < 0) Left(s"$doc is not open")
+    else if(!files.exists(doc.path)) Left(s"${doc.path} is not on disk")
+    else
+      try {
+        val fresh = SceneDocument.open(doc.path, loader, host)
+        docs(i) = fresh
+        doc.dispose()
+        conflicts -= doc.path
+        log.info(s"Reloaded ${doc.path}, changed on disk")
+        fresh.loadWarnings.foreach(w => log.warning(w))
+        Right(fresh)
+      } catch {
+        case NonFatal(e) =>
+          val message = s"${doc.path} changed on disk and cannot be read: ${e.getMessage}"
+          log.warning(message)
+          Left(message)
+      }
+  }
+
+  /** Keeps the unsaved changes of a scene that changed on disk: the next
+    * save replaces the file.
+    */
+  def keepMine(path: String): Unit = {
+    conflicts -= path
+    log.info(s"Kept the changes to $path made here; saving it replaces the file on disk")
+  }
+
+  /** Renames a file of the project, as the FileSystem dock does, and what
+    * refers to it: the tab of the scene if it is open, and the scenes that
+    * instance it or use it as a resource, on disk and open (made again with
+    * the new path; their unsaved changes are kept). Returns the scenes
+    * updated.
+    */
+  def renameFile(from: String, to: String): Either[String, Vector[String]] =
+    (for {
+      src <- ProjectFiles.clean(from)
+      dst <- ProjectFiles.clean(to)
+      _ <- if(!files.exists(src)) Left(s"$src does not exist") else Right(())
+      _ <- if(src == dst) Left("The name is the same") else Right(())
+      _ <- if(files.exists(dst) || docs.exists(_.path == dst)) Left(s"$dst already exists") else Right(())
+      _ <- if(ProjectFiles.isScene(src) && !ProjectFiles.isScene(dst)) Left(s"A scene keeps the extension .scene.json: $dst") else Right(())
+    } yield (src, dst)).flatMap { (src, dst) =>
+      def moved(data: SceneData): SceneData =
+        data.copy(resources = data.resources.map(r => if(r.path == src) r.copy(path = dst) else r))
+      try {
+        // The open scenes that refer to it, packed before anything moves.
+        val renamedDoc = docs.find(_.path == src)
+        val referring = docs.toVector.filter(d => !renamedDoc.contains(d) && d.root.isDefined).flatMap { d =>
+          try {
+            val data = d.pack().data
+            if(data.resources.exists(_.path == src)) Some(d -> moved(data)) else None
+          } catch { case NonFatal(_) => None }
+        }
+        files.rename(src, dst)
+        // The scene files on disk that refer to it.
+        val updated = files.list().filter(p => ProjectFiles.isScene(p) && p != dst).flatMap { p =>
+          files.readText(p).flatMap { text =>
+            try {
+              val data = SceneData.parse(text, p)
+              if(data.resources.exists(_.path == src)) {
+                files.writeText(p, moved(data).write)
+                Some(p)
+              } else None
+            } catch { case NonFatal(_) => None }
+          }
+        }
+        watcher.acknowledge()
+        loader.forget(src)
+        loader.forget(dst)
+        updated.foreach(loader.forget)
+        renamedDoc.foreach { d =>
+          d.path = dst
+          d.root.foreach(r => if(r.sceneFilePath == src) r.sceneFilePath = dst)
+          conflicts -= src
+        }
+        recentList.indexOf(src) match {
+          case i if i >= 0 => recentList(i) = dst
+          case _ => ()
+        }
+        referring.foreach((d, data) => rebuild(d, data, s"$src was renamed to $dst"))
+        val names = (updated ++ referring.map(_._1.path)).distinct.sorted
+        log.info(s"Renamed $src to $dst${if(names.isEmpty) "" else s"; updated ${names.mkString(", ")}"}")
+        Right(names)
+      } catch {
+        case NonFatal(e) =>
+          val message = s"Cannot rename $src to $dst: ${e.getMessage}"
+          log.error(message)
+          Left(message)
+      }
+    }
+
+  /** Saves a node and what is below it as a new scene, and puts an instance
+    * of it in its place, Godot's "Save Branch as Scene". The file stays when
+    * the replacement is undone, as in Godot.
+    */
+  def saveBranchAsScene(doc: SceneDocument, node: Node, path: String, overwrite: Boolean = false): Either[String, Node] =
+    for {
+      target <- sceneFileFor(path)
+      _ <- if(doc.root.exists(_ eq node)) Left("The root is the whole scene: use Save Scene As") else Right(())
+      _ <- if(!doc.contains(node)) Left(s"$node is not in the scene") else Right(())
+      _ <- doc.foreignReason(node, "saved as a scene").toLeft(())
+      _ <- if(doc.isInstance(node)) Left(s"${node.name} is an instance of ${node.sceneFilePath} already") else Right(())
+      _ <- if(target == doc.path || docs.exists(_.path == target)) Left(s"$target is open: close it first") else Right(())
+      _ <- if(!overwrite && files.exists(target)) Left(s"$target already exists") else Right(())
+      text <-
+        try {
+          val copy = NodeCopier.copy(node, doc.root.get, loader)
+          copy.selfAndDescendants.foreach(n => if((n ne copy) && n.owner.isEmpty) n.owner = Some(copy))
+          // The connections inside the branch go with it.
+          node.selfAndDescendants.filter(n => doc.isOwned(n)).foreach { from =>
+            doc.typeOf(from).toVector.flatMap(_.signals).foreach { info =>
+              Connections.ofSignal(doc, from, info.name).foreach { c =>
+                c.persist.filter(p => (p.target eq node) || node.isAncestorOf(p.target)).filterNot(_ => doc.isForeignConnection(
+                  SlotConnection(from, info.name, c.persist.get.target, c.persist.get.slot))).foreach { p =>
+                  (Option(copy.getNodeOrNull[Node](node.getPathTo(from))), Option(copy.getNodeOrNull[Node](node.getPathTo(p.target)))) match {
+                    case (Some(a), Some(b)) => val _ = registry.connect(a, info.name, b, p.slot, c.oneShot, None, c.deferred)
+                    case _ => ()
+                  }
+                }
+              }
+            }
+          }
+          Right(loader.pack(copy, target).write)
+        } catch { case NonFatal(e) => Left(s"Cannot save the branch: ${e.getMessage}") }
+      instance <-
+        try {
+          files.writeText(target, text)
+          watcher.acknowledge()
+          loader.forget(target)
+          Right(loader.loadScene(target).instantiate())
+        } catch { case NonFatal(e) => Left(s"Cannot save $target: ${e.getMessage}") }
+    } yield {
+      val command = new ReplaceNode(doc, node, instance, s"Save Branch as Scene ${ProjectName(target)}", moveChildren = false)
+      doc.execute(command)
+      doc.selectOnly(instance)
+      log.info(s"Saved the branch ${node.name} as $target")
+      command.lost.foreach(l => log.warning(s"The connection $l does not fit the instance of $target: dropped"))
+      instance
+    }
+
+  // ---------------------------------------------------------------------------
+  // Recovery: the unsaved scenes written aside when the editor ends without
+  // saving them (the window closed by other means than its close button, a
+  // crash), offered back at the next start.
+
+  /** Writes the scenes with unsaved changes under `.sgl-editor/recovery/`.
+    * Returns the scenes written.
+    */
+  def writeRecovery(): Vector[String] = {
+    val dirty = docs.toVector.filter(d => d.isDirty && d.root.isDefined)
+    val written = dirty.zipWithIndex.flatMap { (d, i) =>
+      try {
+        val text = d.text
+        files.writeText(s"${EditorModel.RecoveryFolder}/$i.scene.json", text)
+        Some(d.path -> i)
+      } catch { case NonFatal(e) => log.warning(s"Cannot keep the changes of ${d.title}: ${e.getMessage}"); None }
+    }
+    if(written.nonEmpty) {
+      val index = Json.Arr(written.map((path, i) => Json.obj("path" -> Json.Str(path), "file" -> Json.Num(i))))
+      files.writeText(EditorModel.RecoveryIndex, index.write + "\n")
+    }
+    written.map(w => if(w._1.isEmpty) "[unsaved scene]" else w._1)
+  }
+
+  /** The scenes kept by [[writeRecovery]], as (path, text); "" for a scene
+    * never saved.
+    */
+  def recovery: Vector[(String, String)] =
+    files.readText(EditorModel.RecoveryIndex).toVector.flatMap { text =>
+      try Json.parse(text) match {
+        case Json.Arr(entries) => entries.flatMap { e =>
+          (e.field("path"), e.field("file")) match {
+            case (Some(Json.Str(p)), Some(Json.Num(i))) => files.readText(s"${EditorModel.RecoveryFolder}/${i.toInt}.scene.json").map(p -> _)
+            case _ => None
+          }
+        }
+        case _ => Vector.empty
+      } catch { case NonFatal(_) => Vector.empty }
+    }
+
+  /** Opens the scenes kept by [[writeRecovery]], with their changes unsaved,
+    * then forgets them.
+    */
+  def restoreRecovery(): Unit = {
+    recovery.foreach { (path, text) =>
+      if(path.nonEmpty && docs.exists(_.path == path)) docs.find(_.path == path).foreach(close)
+      try {
+        val doc = SceneDocument.fromText(text, path, loader, host)
+        doc.history.markUnsaved()
+        docs += doc
+        currentIndex = docs.length - 1
+        log.info(s"Restored the unsaved changes of ${if(path.isEmpty) "a new scene" else path}")
+      } catch { case NonFatal(e) => log.warning(s"Cannot restore ${if(path.isEmpty) "a new scene" else path}: ${e.getMessage}") }
+    }
+    discardRecovery()
+  }
+
+  /** Forgets the scenes kept by [[writeRecovery]]. */
+  def discardRecovery(): Unit = {
+    val n = recovery.size.max(16)
+    (0 until n).foreach(i => files.delete(s"${EditorModel.RecoveryFolder}/$i.scene.json"))
+    files.delete(EditorModel.RecoveryIndex)
   }
 
   /** The text of a scene as the editor has it: the open document, unsaved
@@ -194,4 +483,13 @@ final class EditorModel(
     case Some(name) => log.info(s"Redo: $name")
     case None => ()
   })
+}
+
+object EditorModel {
+  /** How many scenes Open Recent lists. */
+  val RecentCount = 10
+
+  /** Where unsaved scenes are kept when the editor ends without saving. */
+  val RecoveryFolder = ".sgl-editor/recovery"
+  val RecoveryIndex: String = s"$RecoveryFolder/index.json"
 }

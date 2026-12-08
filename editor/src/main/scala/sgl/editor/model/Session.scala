@@ -14,12 +14,14 @@ final case class ViewState(pan: Vec2, zoom: Float)
   * `.sgl-editor/session.json` in the project.
   *
   * @param layout the dock layout, as the interface writes it.
+  * @param recent the scenes opened last, most recent first: Open Recent.
   */
 final case class Session(
   openScenes: Vector[String] = Vector.empty,
   active: Int = 0,
   layout: Option[Json] = None,
-  views: Map[String, ViewState] = Map.empty
+  views: Map[String, ViewState] = Map.empty,
+  recent: Vector[String] = Vector.empty
 ) {
   def toJson: Json = Json.obj(
     "openScenes" -> Json.Arr(openScenes.map(Json.Str(_))),
@@ -27,7 +29,8 @@ final case class Session(
     "layout" -> layout.getOrElse(Json.Null),
     "views" -> Json.Obj(views.toVector.sortBy(_._1).map { (path, v) =>
       path -> Json.obj("pan" -> Json.arr(Json.Num(v.pan.x), Json.Num(v.pan.y)), "zoom" -> Json.Num(v.zoom))
-    })
+    }),
+    "recent" -> Json.Arr(recent.map(Json.Str(_)))
   )
 }
 
@@ -54,7 +57,11 @@ object Session {
       }.toMap
       case _ => Map.empty
     }
-    Session(scenes, active, layout, views)
+    val recent = json.field("recent") match {
+      case Some(Json.Arr(values)) => values.collect { case Json.Str(s) => s }
+      case _ => Vector.empty
+    }
+    Session(scenes, active, layout, views, recent)
   }
 
   /** The session saved in the project, if any can be read. */

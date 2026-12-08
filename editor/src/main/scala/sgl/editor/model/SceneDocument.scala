@@ -1,5 +1,7 @@
 package sgl.editor.model
 
+import scala.collection.mutable
+
 import sgl.engine.scenetree._
 
 /** A scene open in the editor: real nodes, instantiated from its file into a
@@ -34,6 +36,13 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
 
   private var rootNode: Option[Node] = None
   private var selected: Vector[Node] = Vector.empty
+
+  /** Instances whose own nodes the Scene dock shows, Godot's "Editable
+    * Children" (not saved in the scene: the engine has no field for it).
+    * Their nodes can then be selected and their properties overridden; they
+    * still cannot be renamed, moved or deleted.
+    */
+  val editableInstances: mutable.Set[Node] = mutable.Set.empty
 
   def registry: NodeRegistry = loader.registry
 
@@ -90,11 +99,71 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   /** Whether the node is the root of an instance of another scene. */
   def isInstance(node: Node): Boolean = !root.exists(_ eq node) && node.sceneFilePath.nonEmpty && isOwned(node)
 
+  /** Whether the scene has, at any depth, an instance of the scene at
+    * `scenePath`, or inherits it: what changes when that file changes.
+    */
+  def dependsOn(scenePath: String): Boolean = root.exists { r =>
+    r.sceneInheritedPath == scenePath || r.selfAndDescendants.exists(n => (n ne r) && n.sceneFilePath == scenePath)
+  }
+
   /** Whether the node was made by an instance of another scene, which owns
     * it: Godot shows those only with "Editable Children", and saves only what
     * differs from that scene.
     */
   def isInsideInstance(node: Node): Boolean = contains(node) && !isOwned(node)
+
+  /** Whether the node comes from another scene, which saves where it is,
+    * its name and its children: made by an instance, or by the scene this
+    * one inherits. Only its properties, groups and the nodes added under it
+    * can change here, as in Godot.
+    */
+  def isForeign(node: Node): Boolean = isInsideInstance(node) || isInherited(node)
+
+  /** Whether the node is one the inherited scene makes (not its root). */
+  def isInherited(node: Node): Boolean = root.exists { r =>
+    r.sceneInheritedPath.nonEmpty && (node ne r) && isOwned(node) && inheritedPaths(r.sceneInheritedPath).contains(pathOf(node))
+  }
+
+  // The paths of the nodes that an inherited scene makes, by scene.
+  private def inheritedPaths(scene: String): Set[String] =
+    try loader.loadScene(scene).data.nodes.map(_.path).toSet
+    catch { case _: SceneError => Set.empty }
+
+  /** Whether a connection was made by another scene: by an instance, or by
+    * the inherited scene. It is saved there, not here.
+    */
+  def isForeignConnection(c: SlotConnection): Boolean =
+    Connections.find(this, c).exists { found =>
+      found.persist.flatMap(_.origin).exists(o => !root.exists(_ eq o)) || root.exists { r =>
+        r.sceneInheritedPath.nonEmpty && (try {
+          loader.loadScene(r.sceneInheritedPath).data.connections
+            .exists(sc => sc.from == pathOf(c.from) && sc.signal == c.signal && sc.to == pathOf(c.to) && sc.slot == c.slot)
+        } catch { case _: SceneError => false })
+      }
+    }
+
+  /** Why a node cannot be renamed, moved or deleted, if it cannot: Godot's
+    * "Can't operate on nodes from a foreign scene!".
+    */
+  def foreignReason(node: Node, verb: String): Option[String] =
+    if(!isForeign(node)) None
+    else {
+      val scene =
+        if(isInherited(node)) root.map(_.sceneInheritedPath).getOrElse("")
+        else outermostInstance(node).map(_.sceneFilePath).getOrElse("")
+      Some(s"Can't operate on nodes from a foreign scene! ${pathOf(node)} belongs to $scene: it cannot be $verb here, " +
+        "only its properties can change (open that scene to change it)")
+    }
+
+  /** The instance of another scene, owned by this one, that made the node. */
+  def outermostInstance(node: Node): Option[Node] =
+    if(!isInsideInstance(node)) None
+    else {
+      // The first ancestor this scene owns is the instance that made it.
+      var current: Node | Null = node.getParent
+      while(current != null && !isOwned(current.nn)) current = current.nn.getParent
+      Option(current).map(_.nn).filter(isInstance)
+    }
 
   /** The node a click picks for `node`: itself if the scene owns it, else
     * the outermost instance root it is inside of.
@@ -149,11 +218,39 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   /** The text of the scene file, exactly as [[PackedScene.write]] makes it. */
   def text: String = pack().write
 
+  /** Makes the nodes again from `data`, the scene as it was packed: what an
+    * instanced scene that changed on disk needs, its instances made again
+    * from the new file with the overrides of this scene. The selection and
+    * the editable instances follow by path. The undo history is cleared, its
+    * steps holding the old nodes; whether the document has unsaved changes
+    * does not change.
+    *
+    * What the new instanced scenes no longer have (an override of a node
+    * renamed or removed there, a connection to it) is dropped, as Godot
+    * does. Returns what was dropped, or why nothing could be made (the
+    * document is then left as it was).
+    */
+  def rebuild(data: SceneData): Either[String, Vector[String]] = {
+    val selectedPaths = selection.map(pathOf)
+    val editablePaths = editableInstances.toVector.filter(contains).map(pathOf)
+    val wasDirty = isDirty
+    SceneDocument.instantiateLenient(loader, data, path).map { (fresh, dropped) =>
+      setRoot(Some(fresh))
+      history.clear()
+      if(wasDirty) history.markUnsaved()
+      selected = selectedPaths.flatMap(nodeAt)
+      editableInstances.clear()
+      editableInstances ++= editablePaths.flatMap(nodeAt)
+      dropped
+    }
+  }
+
   /** Drops the nodes: the document is closed. */
   def dispose(): Unit = {
     rootNode.foreach(r => if(r.getParent eq tree.root) tree.root.removeChild(r))
     rootNode = None
     selected = Vector.empty
+    editableInstances.clear()
     history.clear()
   }
 
@@ -177,6 +274,49 @@ object SceneDocument {
     doc.setRoot(Some(root))
     doc.history.markSaved()
     doc
+  }
+
+  /** Instantiates a scene, dropping what cannot be made any more: the
+    * overrides of a node that an instanced scene no longer has, and the
+    * connections of the nodes dropped. Returns the root and what was dropped,
+    * or the error that left nothing to make.
+    */
+  def instantiateLenient(loader: SceneLoader, data: SceneData, path: String): Either[String, (Node, Vector[String])] = {
+    var current = data
+    var dropped = Vector.empty[String]
+    var result: Option[Either[String, (Node, Vector[String])]] = None
+    var attempts = 0
+    while(result.isEmpty) {
+      attempts += 1
+      try {
+        val (root, warnings) = loader.scene(current, path).instantiateWithWarnings()
+        result = Some(Right((root, dropped ++ warnings.map(_.getMessage))))
+      } catch {
+        case e: SceneError if attempts < 100 =>
+          val connection = current.connections.find(c => e.getMessage.contains(s"${c.from}.${c.signal} -> ${c.to}.${c.slot}"))
+          // Only what this scene adds to or changes in an instanced one is
+          // dropped: an override, a node whose parent is gone. A node that
+          // cannot be made is an error.
+          def droppable(p: String): Boolean = current.nodes.find(_.path == p).exists { n =>
+            (n.nodeType.isEmpty && n.instance.isEmpty) || e.detail.startsWith("the parent '")
+          }
+          (e.nodePath, connection) match {
+            case (Some(p), _) if p != "." && droppable(p) =>
+              def under(q: String): Boolean = q == p || q.startsWith(p + "/")
+              current = current.copy(
+                nodes = current.nodes.filterNot(n => under(n.path)),
+                connections = current.connections.filterNot(c => under(c.from) || under(c.to))
+              )
+              dropped :+= e.getMessage
+            case (None, Some(c)) =>
+              current = current.copy(connections = current.connections.filterNot(_ == c))
+              dropped :+= e.getMessage
+            case _ => result = Some(Left(e.getMessage))
+          }
+        case e: SceneError => result = Some(Left(e.getMessage))
+      }
+    }
+    result.get
   }
 
   /** A document of a scene given as text, not saved anywhere yet. */

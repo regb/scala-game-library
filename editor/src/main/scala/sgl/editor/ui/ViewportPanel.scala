@@ -47,6 +47,7 @@ object ViewportPanel {
     val Rubber = Color(0.44f, 0.73f, 0.98f, 0.25f)
     val RubberEdge = Color(0.44f, 0.73f, 0.98f, 0.9f)
     val Gizmo = Color(0.95f, 0.95f, 0.95f, 0.9f)
+    val CameraFrame = Color(0.78f, 0.62f, 1f, 0.75f)
   }
 
   def draw(ui: EditorUi, doc: SceneDocument): Unit = {
@@ -59,13 +60,19 @@ object ViewportPanel {
     st.hovered = area.hovered
     st.mouse = area.mouse
     area.events.foreach(handle(ui, doc, _))
-    area.drop.foreach { payload =>
-      val at = ui.camera(doc).toWorld(area.mouse)
-      FileSystemDock.droppedPaths(payload).foreach { path =>
-        if(ProjectFiles.isScene(path)) ui.report(SceneEdits.instanceScene(doc, path, None, Some(at)))
-        else if(ProjectFiles.isImage(path)) ui.report(SceneEdits.addSprite(doc, path, at))
-        else ui.warn(s"$path cannot be dropped in the scene")
-      }
+    area.drop.foreach(payload => dropFiles(ui, doc, FileSystemDock.droppedPaths(payload), ui.camera(doc).toWorld(area.mouse)))
+  }
+
+  /** Files dropped at a point of the canvas: scenes instanced, images made
+    * Sprite2D, as children of the selected node (the root if none), as
+    * Godot does.
+    */
+  def dropFiles(ui: EditorUi, doc: SceneDocument, paths: Seq[String], at: Vec2): Unit = {
+    val parent = doc.selection.headOption.filter(_ => doc.selection.size == 1)
+    paths.foreach { path =>
+      if(ProjectFiles.isScene(path)) ui.report(SceneEdits.instanceScene(doc, path, parent, Some(at)))
+      else if(ProjectFiles.isImage(path)) ui.report(SceneEdits.addSprite(doc, path, at, parent))
+      else ui.warn(s"$path cannot be dropped in the scene")
     }
   }
 
@@ -103,9 +110,13 @@ object ViewportPanel {
 
   def frameSelection(ui: EditorUi, doc: SceneDocument): Unit = {
     val size = Vec2(ui.editBox.width, ui.editBox.height)
-    Picking.bounds(doc.selection) match {
-      case Some(r) => ui.camera(doc).frame(r.grow(8f), size)
-      case None => ui.camera(doc).frame(Rect2(Vec2(0, 0), ui.model.viewportSize), size)
+    val camera = ui.camera(doc)
+    Picking.bounds(doc.selection, ui.model.viewportSize) match {
+      // A point: centered, at the zoom it has.
+      case Some(r) if r.width < 1f && r.height < 1f =>
+        camera.pan = Vec2(size.x / 2f - r.center.x * camera.zoom, size.y / 2f - r.center.y * camera.zoom)
+      case Some(r) => camera.frame(r.grow(8f / camera.zoom.max(0.01f)), size)
+      case None => camera.frame(Rect2(Vec2(0, 0), ui.model.viewportSize), size)
     }
   }
 
@@ -161,7 +172,7 @@ object ViewportPanel {
         handleAt(ui, doc, p) match {
           case Some(h) if doc.selection.nonEmpty => startDrag(ui, doc, h, p)
           case _ =>
-            val hits = Picking.nodesAt(doc, world, 6f / camera.zoom)
+            val hits = Picking.nodesAt(doc, world, Picking.MarkerSize / 2f / camera.zoom)
             val sel = doc.selection
             if(gui.shiftHeld) {
               hits.headOption.foreach(h => doc.select(if(sel.exists(_ eq h)) sel.filterNot(_ eq h) else sel :+ h))
@@ -205,6 +216,9 @@ object ViewportPanel {
       case GuiEvent.Scroll(delta, _, p) =>
         if(delta.y != 0f) camera.zoomAt(p, if(delta.y < 0f) 1.1f else 1f / 1.1f)
       case GuiEvent.Key(Keys.Space, pressed, _) => st.spaceHeld = pressed
+      case GuiEvent.Key(Keys.C, true, false) if gui.modifiers == Modifiers.Ctrl => ui.copyNodes(doc)
+      case GuiEvent.Key(Keys.X, true, false) if gui.modifiers == Modifiers.Ctrl => ui.cutNodes(doc)
+      case GuiEvent.Key(Keys.V, true, false) if gui.modifiers == Modifiers.Ctrl => ui.pasteNodes(doc)
       case GuiEvent.Key(key, true, echo) if gui.modifiers == 0 || gui.modifiers == Modifiers.Shift =>
         val by = if(gui.shiftHeld) ui.gridStep else 1f
         key match {
@@ -239,6 +253,7 @@ object ViewportPanel {
     val origin = camera.toScreen(Vec2(0, 0))
     val end = camera.toScreen(ui.model.viewportSize)
     outline(painter, Vector(origin, Vec2(end.x, origin.y), end, Vec2(origin.x, end.y)), Colors.ViewportOutline, 1.5f)
+    cameras(ui, doc, camera, painter)
     selection(ui, doc, camera, painter)
     val st = ui.viewport
     st.rubberStart.foreach { a =>
@@ -275,23 +290,39 @@ object ViewportPanel {
         }
       }
     }
-    lines(ui.gridStep, Colors.GridMinor)
-    lines(ui.gridStep * 8f, Colors.GridMajor)
+    // Zoomed out, the grid takes bigger steps (by 8, as its major lines) so
+    // that some lines always show.
+    var minor = ui.gridStep
+    while(minor * camera.zoom < 6f) minor *= 8f
+    lines(minor, Colors.GridMinor)
+    lines(minor * 8f, Colors.GridMajor)
     val o = camera.toScreen(Vec2(0, 0))
     painter.rect(0f, o.y - 0.5f, size.x, 1.5f, Colors.AxisX)
     painter.rect(o.x - 0.5f, 0f, 1.5f, size.y, Colors.AxisY)
   }
 
+  // The frame of every camera of the scene, as Godot draws them.
+  private def cameras(ui: EditorUi, doc: SceneDocument, camera: ViewCamera, painter: Painter2D): Unit =
+    doc.root.foreach { root =>
+      root.selfAndDescendants.foreach {
+        case cam: Camera2D if cam.isVisibleInTree =>
+          val points = Picking.cornersOf(cam, Picking.cameraFrame(cam, ui.model.viewportSize)).map(camera.toScreen)
+          outline(painter, points, Colors.CameraFrame, 1.5f)
+        case _ => ()
+      }
+    }
+
   private def selection(ui: EditorUi, doc: SceneDocument, camera: ViewCamera, painter: Painter2D): Unit = {
     val nodes = doc.selection
     nodes.foreach {
+      case cam: Camera2D =>
+        val points = Picking.cornersOf(cam, Picking.cameraFrame(cam, ui.model.viewportSize)).map(camera.toScreen)
+        outline(painter, points, Colors.Selection, 2f)
+        marker(painter, camera.toScreen(Picking.itemToCanvas(cam).origin))
       case item: CanvasItem =>
         Picking.corners(item) match {
           case Some(points) => outline(painter, points.map(camera.toScreen), Colors.Selection, 2f)
-          case None =>
-            val o = camera.toScreen(Picking.itemToCanvas(item).origin)
-            painter.line(o.x - 6f, o.y, o.x + 6f, o.y, 2f, Colors.Selection)
-            painter.line(o.x, o.y - 6f, o.x, o.y + 6f, 2f, Colors.Selection)
+          case None => marker(painter, camera.toScreen(Picking.itemToCanvas(item).origin))
         }
       case _ => ()
     }
@@ -318,16 +349,21 @@ object ViewportPanel {
           arrow(Vec2(-ax.y, ax.x), Colors.AxisY.withAlpha(1f), head = false)
           painter.rect(p.x - 5f, p.y - 5f, 10f, 10f, Colors.Gizmo.withAlpha(0.6f))
         case Tool2D.Rotate =>
-          val segments = 48
-          (0 until segments).foreach { i =>
-            val a0 = 2 * math.Pi * i / segments
-            val a1 = 2 * math.Pi * (i + 1) / segments
-            painter.line(p.x + l * math.cos(a0).toFloat, p.y + l * math.sin(a0).toFloat,
-              p.x + l * math.cos(a1).toFloat, p.y + l * math.sin(a1).toFloat, 1.5f, Colors.Gizmo)
-          }
-          painter.rect(p.x - 3f, p.y - 3f, 6f, 6f, Colors.Gizmo)
+          // Godot has no circle: the pivot, and a drag anywhere rotates.
+          painter.line(p.x - 8f, p.y, p.x + 8f, p.y, 2f, Colors.Gizmo)
+          painter.line(p.x, p.y - 8f, p.x, p.y + 8f, 2f, Colors.Gizmo)
+          painter.rect(p.x - 2f, p.y - 2f, 4f, 4f, Colors.Selection)
         case Tool2D.Select => ()
       }
     }
+  }
+
+  // An item without bounds, selected: a square of the size of an icon
+  // around its origin, which is also where it is picked.
+  private def marker(painter: Painter2D, o: Vec2): Unit = {
+    val h = Picking.MarkerSize / 2f
+    outline(painter, Vector(Vec2(o.x - h, o.y - h), Vec2(o.x + h, o.y - h), Vec2(o.x + h, o.y + h), Vec2(o.x - h, o.y + h)),
+      Colors.Selection, 2f)
+    painter.rect(o.x - 1.5f, o.y - 1.5f, 3f, 3f, Colors.Selection)
   }
 }

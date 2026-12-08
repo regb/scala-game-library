@@ -73,6 +73,11 @@ object FileSystemDock {
       if(t.row(Root, Root, 0, hasChildren = true, defaultOpen = true, icon = Icon.Folder)) walk("", 1)
     }
     treeId = t.id
+    ui.revealFile.foreach { path =>
+      ui.revealFile = None
+      t.setSelection(Seq(path))
+      gui.dockLayout(ui.DockLabel).foreach(l => gui.setDockLayout(ui.DockLabel, Docking.select(l, "FileSystem")))
+    }
     t.activated.foreach { path =>
       if(ProjectFiles.isScene(path)) {
         ui.report(ui.model.open(path))

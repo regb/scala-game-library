@@ -17,8 +17,10 @@ object TopBar {
       bar.menu("Scene") { menu =>
         menu.item(ui.newScene)
         menu.item(ui.openScene)
-        menu.submenu("Open Recent") { r =>
-          ui.model.sceneFiles.foreach(f => if(r.item(f)) ui.report(ui.model.open(f)))
+        menu.submenu("Open Recent", enabled = ui.model.recent.nonEmpty) { r =>
+          ui.model.recent.foreach(f => if(r.item(f)) { ui.report(ui.model.open(f)); ui.workspace = Workspace.Editor2D })
+          r.separator()
+          if(r.item("Clear Recent Scenes")) ui.model.setRecent(Nil)
         }
         menu.separator()
         menu.item(ui.saveScene, enabled = doc.exists(_.root.isDefined), checked = None)
@@ -36,8 +38,9 @@ object TopBar {
         menu.separator()
         menu.item(ui.addNode, enabled = doc.isDefined, checked = None)
         menu.item(ui.instanceScene, enabled = doc.exists(_.root.isDefined), checked = None)
-        menu.item(ui.duplicate, enabled = ui.selection.nonEmpty, checked = None)
-        menu.item(ui.deleteNodes, enabled = ui.selection.nonEmpty, checked = None)
+        // From a menu, the commands of the Scene dock act on the selection.
+        if(menu.item(ui.duplicate, enabled = ui.selection.nonEmpty, checked = None)) ui.focusPanel = "Scene"
+        if(menu.item(ui.deleteNodes, enabled = ui.selection.nonEmpty, checked = None)) ui.focusPanel = "Scene"
       }
       bar.menu("Project") { menu =>
         menu.item(ui.runProject)

@@ -34,14 +34,14 @@ class QaCommandsSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Undo gives back the exact text.
 
-  ignore("KNOWN BUG: undo of Remove from Group puts the group back in its place, not last") {
+  test("undo of Remove from Group puts the group back in its place, not last") {
     val doc = open(model(), "scenes/wired.scene.json")
     undoesExactly(doc) {
       assert(SceneEdits.removeFromGroup(doc, node(doc, "Counter"), "a").isRight)
     }
   }
 
-  ignore("KNOWN BUG: undo of Disconnect gives back a deferred connection, deferred") {
+  test("undo of Disconnect gives back a deferred connection, deferred") {
     val doc = open(model(), "scenes/wired.scene.json")
     val c = SlotConnection(node(doc, "Counter"), "bumped", node(doc, "Player"), "show")
     undoesExactly(doc) {
@@ -49,7 +49,7 @@ class QaCommandsSuite extends AnyFunSuite {
     }
   }
 
-  ignore("KNOWN BUG: undo of Disconnect gives the connection back its place among those of the signal") {
+  test("undo of Disconnect gives the connection back its place among those of the signal") {
     val doc = open(model(), "scenes/wired.scene.json")
     val c = SlotConnection(node(doc, "Clock"), "timeout", node(doc, "Counter"), "bump")
     undoesExactly(doc) {
@@ -184,14 +184,14 @@ class QaCommandsSuite extends AnyFunSuite {
   // deleted (they come from the other scene); here the edit is taken, and
   // the scene then cannot be saved, or the edit is lost on save.
 
-  ignore("KNOWN BUG: renaming a node of an instance is refused, or the scene still saves") {
+  test("renaming a node of an instance is refused, or the scene still saves") {
     val (_, doc) = EditorTestKit.openMain(model())
     val sprite = node(doc, "Coin1/Sprite")
     val result = SceneEdits.rename(doc, sprite, "Picture")
     assert(result.isLeft || packs(doc).isRight, s"renamed, and then: ${packs(doc)}")
   }
 
-  ignore("KNOWN BUG: moving a node of an instance out of it is refused, or saved where it was moved") {
+  test("moving a node of an instance out of it is refused, or saved where it was moved") {
     val (m, doc) = EditorTestKit.openMain(model())
     val sprite = node(doc, "Coin1/Sprite")
     val result = SceneEdits.move(doc, Seq(sprite), doc.root.get, DropTarget.Onto)
@@ -202,7 +202,7 @@ class QaCommandsSuite extends AnyFunSuite {
     }
   }
 
-  ignore("KNOWN BUG: deleting a node of an instance is refused, as it comes back when the scene is opened again") {
+  test("deleting a node of an instance is refused, as it comes back when the scene is opened again") {
     val (m, doc) = EditorTestKit.openMain(model())
     val timer = node(doc, "Coin1/Timer")
     val result = SceneEdits.remove(doc, Seq(timer))
@@ -212,7 +212,7 @@ class QaCommandsSuite extends AnyFunSuite {
     }
   }
 
-  ignore("KNOWN BUG: a connection made by an instanced scene cannot be disconnected, as the change is not saved") {
+  test("a connection made by an instanced scene cannot be disconnected, as the change is not saved") {
     val (m, doc) = EditorTestKit.openMain(model())
     val wired = SceneEdits.instanceScene(doc, "scenes/wired.scene.json").fold(e => fail(e), identity)
     assert(m.save(doc).isRight)
@@ -238,7 +238,7 @@ class QaCommandsSuite extends AnyFunSuite {
     assert(again.nodeAt("Coin1/Sprite2").exists(_.owner.contains(again.root.get)))
   }
 
-  ignore("KNOWN BUG: a node added among the children of an instance keeps its place when saved") {
+  test("a node added among the children of an instance keeps its place when saved") {
     val (m, doc) = EditorTestKit.openMain(model())
     // Godot saves an `index` for such a node; here it comes back last.
     assert(SceneEdits.duplicate(doc, Seq(node(doc, "Coin1/Sprite"))).isRight)
@@ -250,7 +250,7 @@ class QaCommandsSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Instances and other open scenes.
 
-  ignore("KNOWN BUG: an instance made the root of an empty scene saves and opens back as the same tree") {
+  test("an instance made the root of an empty scene saves and opens back as the same tree") {
     val m = model()
     val doc = m.newScene()
     assert(SceneEdits.instanceScene(doc, "scenes/main.scene.json").isRight)
@@ -259,7 +259,7 @@ class QaCommandsSuite extends AnyFunSuite {
     assert(reopened(m.files, "scenes/copy.scene.json") === tree)
   }
 
-  ignore("KNOWN BUG: saving a scene updates its instances in the other open scenes, which keep no stale override") {
+  test("saving a scene updates its instances in the other open scenes, which keep no stale override") {
     val m = model()
     val coin = open(m, "scenes/coin.scene.json")
     val main = open(m, "scenes/main.scene.json")
@@ -276,7 +276,7 @@ class QaCommandsSuite extends AnyFunSuite {
     assert(node(again, "Coin1/Sprite").asInstanceOf[Node2D].position === Vec2(7, 7))
   }
 
-  ignore("KNOWN BUG: an open scene still saves after a node of a scene it instances is renamed there and saved") {
+  test("an open scene still saves after a node of a scene it instances is renamed there and saved") {
     val m = model()
     val coin = open(m, "scenes/coin.scene.json")
     val main = open(m, "scenes/main.scene.json")

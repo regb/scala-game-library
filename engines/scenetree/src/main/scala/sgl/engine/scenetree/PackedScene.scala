@@ -32,6 +32,10 @@ final case class SceneResource(id: Int, kind: String, path: String)
   *        the type's properties.
   * @param unique the node has a unique name in the scene, Godot's
   *        `unique_name_in_owner`.
+  * @param index where the node goes among the children of its parent, for
+  *        a node added under a node that an instanced (or inherited) scene
+  *        makes, as Godot saves `index`: the nodes of that scene come first
+  *        otherwise.
   */
 final case class SceneNode(
   name: String,
@@ -40,7 +44,8 @@ final case class SceneNode(
   instance: Option[Int] = None,
   props: Vector[(String, Json)] = Vector.empty,
   groups: Vector[String] = Vector.empty,
-  unique: Boolean = false
+  unique: Boolean = false,
+  index: Option[Int] = None
 ) {
   /** The path of the node from the scene root. */
   def path: String = parent match {
@@ -164,6 +169,7 @@ object SceneData {
     n.nodeType.foreach(t => fields += "type" -> Json.Str(t))
     n.instance.foreach(id => fields += "instance" -> Json.obj("res" -> Json.Num(id)))
     n.parent.foreach(p => fields += "parent" -> Json.Str(p))
+    n.index.foreach(i => fields += "index" -> Json.Num(i))
     if(n.unique) fields += "unique" -> Json.Bool(true)
     if(n.groups.nonEmpty) fields += "groups" -> Json.Arr(n.groups.map(Json.Str(_)))
     fields.result()
@@ -275,7 +281,13 @@ object SceneData {
         case Some(other) => fail(s"\"groups\" must be an array, got ${other.describe}", where)
       }
       if(nodeType.isDefined && instance.isDefined) fail("a node has a \"type\" or an \"instance\", not both", where)
-      SceneNode(name, parent, nodeType, instance, props, groups, bool(n, "unique", s"node '$name'", where))
+      val index = n.field("index").map { value =>
+        val i = int(value, "\"index\"", where)
+        if(i < 0) fail(s"\"index\" must not be negative, got $i", where)
+        i
+      }
+      if(index.isDefined && parent.isEmpty) fail("the root has no \"index\"", where)
+      SceneNode(name, parent, nodeType, instance, props, groups, bool(n, "unique", s"node '$name'", where), index)
     }
     if(nodes.isEmpty) fail("a scene needs at least one node")
     if(nodes.head.parent.isDefined) fail("the first node is the root and has no \"parent\"", Some(nodes.head.name))
@@ -424,6 +436,8 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
         case None => root = node
         case Some(p) =>
           p.addChild(node)
+          // Among the nodes an instanced scene made, where it was saved.
+          entry.index.foreach(i => if(i < p.childCount - 1) p.moveChild(node, i))
           node.owner = Some(root.notNull)
       }
       if(entry.unique) {
@@ -473,6 +487,9 @@ object PackedScene {
   *  - a typed node is saved with the properties that differ from a fresh
   *    node of its type, in the order of the type's properties. Its class must
   *    be registered: a subclass would be saved as its registered ancestor;
+  *  - a node added under a node made by an instance, before some of the
+  *    nodes that the instance makes there, is saved with its `index` among
+  *    the children, as Godot does;
   *  - persistent groups and unique names are saved, and persistent
   *    connections whose two ends are saved, once each, except those an
   *    instanced or inherited scene made itself;
@@ -533,8 +550,8 @@ private[scenetree] object ScenePacker {
     // The nodes that the file makes again, saved or made by an instance.
     val present = mutable.HashSet.empty[Node]
 
-    // A node the root owns.
-    def visitOwned(node: Node): Unit = {
+    // A node the root owns; `index` for one under a node of an instance.
+    def visitOwned(node: Node, index: Option[Int] = None): Unit = {
       present += node
       val nodeType = typeOf(node)
       if(node.sceneFilePath.nonEmpty) {
@@ -547,7 +564,8 @@ private[scenetree] object ScenePacker {
           instance = Some(resourceId(ResourceKinds.Scene, node.sceneFilePath)),
           props = diff(node, nodeType, reference),
           groups = node.persistentGroups.filterNot(fresh.persistentGroups.contains),
-          unique = node.uniqueNameInOwner && !fresh.uniqueNameInOwner
+          unique = node.uniqueNameInOwner && !fresh.uniqueNameInOwner,
+          index = index
         )
         visitInstanceChildren(node, fresh, node, inherited = false)
         fresh.free()
@@ -558,7 +576,8 @@ private[scenetree] object ScenePacker {
           nodeType = Some(nodeType.name),
           props = diff(node, nodeType, None),
           groups = node.persistentGroups,
-          unique = node.uniqueNameInOwner
+          unique = node.uniqueNameInOwner,
+          index = index
         )
         node.children.foreach(child => if(child.owner.exists(_ eq root)) visitOwned(child))
       }
@@ -572,7 +591,15 @@ private[scenetree] object ScenePacker {
         val counterpart = reference.getChildNamed(child.name)
         // In an inherited scene, the root owns the nodes of the inherited
         // scene too: a node is from there if it is in a fresh copy.
-        if(ownedHere && !(inherited && counterpart != null)) visitOwned(child)
+        if(ownedHere && !(inherited && counterpart != null)) {
+          // Saved with its index if a node of the scene comes after it: it
+          // would come back after them otherwise.
+          def madeByScene(sibling: Node): Boolean =
+            if(inherited) reference.getChildNamed(sibling.name) != null
+            else sibling.owner.exists(o => (o eq instanceRoot) || instanceRoot.isAncestorOf(o))
+          val later = node.children.drop(child.index + 1)
+          visitOwned(child, if(later.exists(madeByScene)) Some(child.index) else None)
+        }
         else if(counterpart != null) visitInstanced(child, counterpart.notNull, instanceRoot, inherited)
         else if(child.owner.exists(o => (o eq instanceRoot) || instanceRoot.isAncestorOf(o))) {
           val scene = if(inherited) instanceRoot.sceneInheritedPath else instanceRoot.sceneFilePath

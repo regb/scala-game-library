@@ -346,6 +346,52 @@ class CoreSuite extends AnyFunSuite {
     assert(area.bounds == Box(100f, 100f, 200f, 100f))
   }
 
+  test("a viewport that captures keys gets them while focused; only commands that work while typing run") {
+    val d = new GuiDriver
+    val delete = d.gui.shortcuts.register("node.delete", "Delete", KeyChord.parse("Delete"))
+    val run = d.gui.shortcuts.register("game.run", "Run", whileEditingText = true, repeat = false, KeyChord.parse("F5"))
+    var received = Vector.empty[GuiEvent]
+    var deletes = 0
+    var runs = 0
+    var capture = true
+    val ui = (gui: Gui) => gui.area(Box(100f, 100f, 200f, 100f)) {
+      if(gui.shortcuts.pressed(delete)) deletes += 1
+      if(gui.shortcuts.pressed(run)) runs += 1
+      received ++= gui.viewport("game", height = 100f, captureKeys = capture).events
+    }
+    d.frame(ui)
+    d.key(Keys.Delete)
+    d.frame(ui)
+    assert(deletes == 1 && !d.gui.isCapturingKeys, "not focused: the command runs")
+    d.click(150f, 150f, ui)
+    assert(d.gui.isCapturingKeys)
+    d.key(Keys.Delete)
+    d.key(Keys.F5)
+    d.frames(2)(ui)
+    assert(deletes == 1, "focused: Delete is the game's")
+    assert(received.contains(GuiEvent.Key(Keys.Delete, pressed = true)))
+    assert(runs == 1, "a command that works while typing still runs")
+    // Not drawn as capturing any more: the commands are back.
+    capture = false
+    d.frame(ui)
+    d.key(Keys.Delete)
+    d.frames(2)(ui)
+    assert(deletes == 2)
+  }
+
+  test("where the mouse was pressed last, even if a widget took the press") {
+    val d = new GuiDriver
+    var pressed = false
+    val ui = (gui: Gui) => gui.area(Area) {
+      val _ = gui.button("B")
+      pressed ||= gui.wasMousePressed(MouseButtons.Left)
+    }
+    d.frame(ui)
+    d.click(line(0), ui)
+    assert(pressed)
+    assert(d.gui.pressPosition(MouseButtons.Left) == Vec2(line(0).centerX, line(0).centerY))
+  }
+
   test("a theme scaled for a dense screen scales every size") {
     val d = new GuiDriver
     d.gui.theme = Theme.GodotDark.withScale(2f)

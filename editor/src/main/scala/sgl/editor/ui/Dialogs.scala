@@ -1,5 +1,8 @@
 package sgl.editor.ui
 
+import scala.util.control.NonFatal
+
+import sgl.Input.Keys
 import sgl.editor.gui._
 import sgl.editor.model._
 import sgl.engine.scenetree._
@@ -19,6 +22,12 @@ object Dialogs {
     var pickForInstance = false
     var connectTarget: Option[Node] = None
     var connectSource: Option[(Node, String)] = None
+    var connectMethod = ""
+    var connectAdvanced = false
+    var connectDeferred = false
+    var connectOneShot = false
+    var alert = ""
+    var conflict = ""
   }
 
   def draw(ui: EditorUi): Unit = {
@@ -57,7 +66,10 @@ object Dialogs {
     ui.wantConnect.foreach { source =>
       ui.wantConnect = None
       st.connectSource = Some(source)
-      st.connectTarget = None
+      st.connectTarget = ui.current.flatMap(_.root)
+      st.connectMethod = ""
+      st.connectDeferred = false
+      st.connectOneShot = false
       gui.openModal("connect")
     }
     ui.wantNewSceneFile.foreach { folder =>
@@ -74,6 +86,50 @@ object Dialogs {
       ui.fileTarget = path
       gui.openModal("delete file")
     }
+    if(ui.saveBranchTarget.isDefined && !gui.isPopupOpen("save branch")) {
+      val (doc, node) = ui.saveBranchTarget.get
+      val folder = sgl.editor.project.ProjectFiles.parentOf(doc.path)
+      gui.openPrompt("save branch", (if(folder.isEmpty) "" else folder + "/") + node.name.toLowerCase + ".scene.json")
+    }
+    gui.promptDialog("save branch", "Save Branch as Scene", "The path of the new scene file:", "Save") match {
+      case PromptResult.Accepted(path) =>
+        ui.saveBranchTarget.foreach((doc, node) => ui.report(ui.model.saveBranchAsScene(doc, node, path)))
+        ui.saveBranchTarget = None
+        ui.filePollTime = -10.0
+      case PromptResult.Cancelled => ui.saveBranchTarget = None
+      case _ => ()
+    }
+    if(ui.wantRecovery) {
+      ui.wantRecovery = false
+      gui.openModal("recovery")
+    }
+    if(gui.isPopupOpen("recovery")) {
+      val kept = ui.model.recovery.map(r => if(r._1.isEmpty) "[unsaved scene]" else r._1).mkString(", ")
+      gui.messageDialog("recovery", "Restore Unsaved Changes?",
+        s"The editor ended with unsaved changes to: $kept. Restore them?", "Restore", "Discard") match {
+        case 0 => ui.model.restoreRecovery()
+        case 1 => ui.model.discardRecovery(); ui.say("Discarded the unsaved changes kept when the editor ended")
+        case _ => ()
+      }
+    }
+    ui.wantDelete.foreach { target =>
+      ui.wantDelete = None
+      ui.deleteTarget = Some(target)
+      gui.openModal("delete nodes")
+    }
+    // One at a time, when no other dialog is open: the conflicts of files
+    // changed on disk, then the messages.
+    if(!gui.modalOpen) {
+      ui.model.conflicts.headOption.foreach { path =>
+        st.conflict = path
+        gui.openModal("file conflict")
+      }
+    }
+    if(!gui.modalOpen && ui.alerts.nonEmpty) {
+      st.alert = ui.alerts.head
+      ui.alerts = ui.alerts.tail
+      gui.openModal("alert")
+    }
 
     createNode(ui, st)
     pickScene(ui, st)
@@ -83,13 +139,37 @@ object Dialogs {
       case PromptResult.Accepted(path) =>
         ui.filePollTime = -10.0
         ui.saveAsTarget.foreach { doc =>
-          ui.report(ui.model.saveAs(doc, path))
-          if(!doc.isDirty && ui.closeAfterSave.contains(doc)) ui.closeNow(doc)
+          ui.model.sceneFileFor(path) match {
+            case Right(target) if target != doc.path && ui.model.files.exists(target) &&
+                !ui.model.documents.exists(d => (d ne doc) && d.path == target) =>
+              // Godot asks before replacing a file.
+              ui.overwriteTarget = Some((doc, target))
+              gui.openModal("overwrite")
+            case _ =>
+              ui.report(ui.model.saveAs(doc, path))
+              if(!doc.isDirty && ui.closeAfterSave.contains(doc)) ui.closeNow(doc)
+              ui.closeAfterSave = None
+          }
         }
-        ui.closeAfterSave = None
         ui.saveAsTarget = None
       case PromptResult.Cancelled =>
         ui.saveAsTarget = None
+        ui.closeAfterSave = None
+      case _ => ()
+    }
+
+    val replacing = ui.overwriteTarget.map(_._2).getOrElse("")
+    gui.messageDialog("overwrite", "Please Confirm...", s"$replacing already exists. Do you want to overwrite it?", "Overwrite", "Cancel") match {
+      case 0 =>
+        ui.overwriteTarget.foreach { (doc, target) =>
+          ui.report(ui.model.saveAs(doc, target, overwrite = true))
+          if(!doc.isDirty && ui.closeAfterSave.contains(doc)) ui.closeNow(doc)
+        }
+        ui.overwriteTarget = None
+        ui.closeAfterSave = None
+        ui.filePollTime = -10.0
+      case 1 =>
+        ui.overwriteTarget = None
         ui.closeAfterSave = None
       case _ => ()
     }
@@ -117,42 +197,86 @@ object Dialogs {
 
     gui.promptDialog("new scene file", "New Scene", "The path of the new scene file:", "Create") match {
       case PromptResult.Accepted(path) =>
-        val doc = ui.model.newScene()
-        SceneEdits.addNode(doc, "Node2D").foreach { root =>
-          val name = path.substring(path.lastIndexOf('/') + 1).stripSuffix(".scene.json").stripSuffix(".json")
-          if(name.nonEmpty) root.name = name.capitalize
+        ui.model.sceneFileFor(path) match {
+          case Left(error) => ui.warn(error)
+          case Right(target) if ui.model.files.exists(target) || ui.model.documents.exists(_.path == target) =>
+            // Godot refuses, it does not replace the file.
+            ui.alert(s"A file or folder with this name already exists: $target")
+            ui.warn(s"$target already exists: the new scene was not made")
+          case Right(target) =>
+            val doc = ui.model.newScene()
+            SceneEdits.addNode(doc, "Node2D").foreach { root =>
+              val name = ProjectName(target).stripSuffix(".json")
+              if(name.nonEmpty) root.name = name.capitalize
+            }
+            ui.report(ui.model.saveAs(doc, target))
         }
-        ui.report(ui.model.saveAs(doc, path))
         ui.filePollTime = -10.0
       case _ => ()
     }
 
     gui.promptDialog("rename file", "Rename File", s"The new path of ${ui.fileTarget}:", "Rename") match {
       case PromptResult.Accepted(to) if to.nonEmpty && to != ui.fileTarget =>
-        if(ui.model.files.exists(to)) ui.warn(s"$to already exists")
-        else {
-          ui.model.files.rename(ui.fileTarget, to)
-          ui.filePollTime = -10.0
-          ui.say(s"Renamed ${ui.fileTarget} to $to; scenes that refer to the old path must be fixed by hand")
-        }
+        try ui.report(ui.model.renameFile(ui.fileTarget, to))
+        catch { case NonFatal(e) => ui.warn(s"Cannot rename ${ui.fileTarget}: ${e.getMessage}") }
+        ui.filePollTime = -10.0
       case _ => ()
     }
 
     gui.messageDialog("delete file", "Please Confirm...", s"Delete ${ui.fileTarget}? It cannot be undone.", "Delete", "Cancel") match {
       case 0 =>
-        ui.model.files.delete(ui.fileTarget)
+        try {
+          ui.model.files.delete(ui.fileTarget)
+          ui.say(s"Deleted ${ui.fileTarget}")
+        } catch { case NonFatal(e) => ui.warn(s"Cannot delete ${ui.fileTarget}: ${e.getMessage}") }
         ui.filePollTime = -10.0
-        ui.say(s"Deleted ${ui.fileTarget}")
+      case _ => ()
+    }
+
+    val deleting = ui.deleteTarget.map(_._2).getOrElse(Vector.empty)
+    val deleteMessage =
+      if(deleting.size == 1) s"Delete node \"${deleting.head.name}\" and its children?"
+      else s"Delete ${deleting.size} nodes and their children?"
+    gui.messageDialog("delete nodes", "Please Confirm...", deleteMessage, "Delete", "Cancel") match {
+      case 0 =>
+        ui.deleteTarget.foreach((doc, nodes) => ui.report(SceneEdits.remove(doc, nodes)))
+        ui.deleteTarget = None
+      case 1 => ui.deleteTarget = None
+      case _ => ()
+    }
+
+    gui.messageDialog("file conflict", "Files changed on disk",
+      s"${st.conflict} is newer on disk, and has unsaved changes here. What action should be taken?",
+      "Reload from disk", "Keep mine") match {
+      case 0 =>
+        ui.model.documents.find(_.path == st.conflict).foreach(d => ui.report(ui.model.reloadFromDisk(d)))
+        ui.model.conflicts -= st.conflict
+      case 1 => ui.model.keepMine(st.conflict)
+      case _ => ()
+    }
+
+    gui.messageDialog("alert", "Alert!", st.alert, "OK") match {
       case _ => ()
     }
   }
+
+  // Escape closes a dialog even when its search field has the keyboard, as
+  // in Godot: the field would only give it up.
+  private def escapeCloses(gui: sgl.editor.gui.Gui): Boolean =
+    if(gui.keyPressed(Keys.Escape, repeat = false)) { gui.closePopup(); true } else false
 
   // Godot's Create New Node: the types by inheritance, searchable.
   private def createNode(ui: EditorUi, st: State): Unit = {
     val gui = ui.gui
     val registry = ui.model.registry
     var create: Option[String] = None
-    val _ = gui.modal("create node", if(ui.createAsRoot) "Create Root Node" else "Create New Node", 520f) {
+    val title = ui.createMode match {
+      case CreateMode.ChangeType(n) => s"Change Type of \"${n.name}\""
+      case CreateMode.ReparentToNew => "Reparent to New Node"
+      case CreateMode.Add => if(ui.createAsRoot) "Create Root Node" else "Create New Node"
+    }
+    val _ = gui.modal("create node", title, 520f) {
+      if(!escapeCloses(gui)) {
       if(st.focusSearch) { gui.focus("create node search"); st.focusSearch = false }
       st.typeFilter = gui.textField("create node search", st.typeFilter, hint = "Search")
       val searchSubmitted = gui.lastItem.submitted
@@ -186,16 +310,31 @@ object Dialogs {
       gui.statusText(chosen.map(t => s"${t.name}${t.parent.map(p => s" < ${p.name}").getOrElse("")}${if(t.isAbstract) " (abstract)" else ""}").getOrElse("Choose a type"))
       if(searchSubmitted) chosen.filterNot(_.isAbstract).foreach(t => create = Some(t.name))
       gui.row(Size.Flex(), Size.Flex()) {
-        if(gui.button("Create", enabled = chosen.exists(!_.isAbstract))) create = chosen.map(_.name)
+        val verb = ui.createMode match {
+          case CreateMode.ChangeType(_) => "Change"
+          case _ => "Create"
+        }
+        if(gui.button(s"$verb##create", enabled = chosen.exists(!_.isAbstract))) create = chosen.map(_.name)
         if(gui.button("Cancel")) gui.closePopup()
       }
       if(create.isDefined) gui.closePopup()
+      }
     }
     create.foreach { name =>
       ui.current.foreach { doc =>
-        val parent = if(doc.root.isEmpty) None else doc.selection.headOption.orElse(doc.root)
-        ui.report(SceneEdits.addNode(doc, name, parent))
+        ui.createMode match {
+          case CreateMode.ChangeType(node) =>
+            SceneEdits.changeType(doc, node, name) match {
+              case Right((_, lost)) => lost.foreach(ui.warn)
+              case left => ui.report(left)
+            }
+          case CreateMode.ReparentToNew => ui.report(SceneEdits.reparentToNew(doc, doc.selection, name))
+          case CreateMode.Add =>
+            val parent = if(doc.root.isEmpty) None else doc.selection.headOption.orElse(doc.root)
+            ui.report(SceneEdits.addNode(doc, name, parent))
+        }
       }
+      ui.createMode = CreateMode.Add
     }
   }
 
@@ -204,19 +343,21 @@ object Dialogs {
     val gui = ui.gui
     var picked: Option[String] = None
     val _ = gui.modal("pick scene", if(st.pickForInstance) "Instantiate Child Scene" else "Open Scene", 460f) {
-      if(st.focusSearch) { gui.focus("scene search"); st.focusSearch = false }
-      st.sceneFilter = gui.textField("scene search", st.sceneFilter, hint = "Search")
-      val scenes = ui.model.sceneFiles.filter(f => FilterMatch.matches(st.sceneFilter.trim, f))
-        .sortBy(f => -FilterMatch.score(st.sceneFilter.trim, f))
-      val tree = gui.tree[String]("scene files", height = 260f, multiSelect = false, renameOnDoubleClick = false, draggable = false) { t =>
-        scenes.foreach(s => t.row(s, s, 0, icon = Icon.Scene))
+      if(!escapeCloses(gui)) {
+        if(st.focusSearch) { gui.focus("scene search"); st.focusSearch = false }
+        st.sceneFilter = gui.textField("scene search", st.sceneFilter, hint = "Search")
+        val scenes = ui.model.sceneFiles.filter(f => FilterMatch.matches(st.sceneFilter.trim, f))
+          .sortBy(f => -FilterMatch.score(st.sceneFilter.trim, f))
+        val tree = gui.tree[String]("scene files", height = 260f, multiSelect = false, renameOnDoubleClick = false, draggable = false) { t =>
+          scenes.foreach(s => t.row(s, s, 0, icon = Icon.Scene))
+        }
+        tree.activated.foreach(p => picked = Some(p))
+        gui.row(Size.Flex(), Size.Flex()) {
+          if(gui.button(if(st.pickForInstance) "Instantiate" else "Open", enabled = tree.selection.nonEmpty)) picked = tree.selection.headOption
+          if(gui.button("Cancel")) gui.closePopup()
+        }
+        if(picked.isDefined) gui.closePopup()
       }
-      tree.activated.foreach(p => picked = Some(p))
-      gui.row(Size.Flex(), Size.Flex()) {
-        if(gui.button(if(st.pickForInstance) "Instantiate" else "Open", enabled = tree.selection.nonEmpty)) picked = tree.selection.headOption
-        if(gui.button("Cancel")) gui.closePopup()
-      }
-      if(picked.isDefined) gui.closePopup()
     }
     picked.foreach { path =>
       if(st.pickForInstance) ui.current.foreach(doc => ui.report(SceneEdits.instanceScene(doc, path, doc.selection.headOption)))
@@ -227,15 +368,21 @@ object Dialogs {
     }
   }
 
-  // Godot's "Connect a Signal to a Method": a node of the scene, then one of
-  // its slots that can take the signal.
+  /** The label of a slot as the Connect dialog lists it. */
+  def slotLabel(slot: SlotInfo[?]): String = if(slot.arity == 0) s"${slot.name}()" else s"${slot.name}(${slot.paramType})"
+
+  // Godot's "Connect a Signal to a Method": a node of the scene, the
+  // receiver method (one of its slots that can take the signal), and under
+  // Advanced, Deferred and One Shot.
   private def connect(ui: EditorUi, st: State): Unit = {
     val gui = ui.gui
-    val _ = gui.modal("connect", "Connect a Signal to a Method", 520f) {
+    val _ = gui.modal("connect", "Connect a Signal to a Method", 560f) {
       (ui.current, st.connectSource) match {
         case (Some(doc), Some((from, signal))) if doc.root.isDefined =>
-          gui.label(s"From ${from.name}, signal $signal, to:", bold = true)
-          val tree = gui.tree[Node]("receivers", height = 240f, multiSelect = false, renameOnDoubleClick = false, draggable = false) { t =>
+          gui.label(s"From Signal: $signal of ${from.name}", bold = true)
+          gui.statusText("Connect to Node:")
+          val tree = gui.tree[Node]("receivers", height = 200f, multiSelect = false, renameOnDoubleClick = false, draggable = false) { t =>
+            if(t.selection.isEmpty) st.connectTarget.foreach(t.select)
             def walk(n: Node, depth: Int): Unit = {
               val kids = n.children.filter(doc.isOwned)
               if(t.row(n, n.name, depth, hasChildren = kids.nonEmpty, defaultOpen = true, icon = SceneDock.iconFor(doc.registry, n))) kids.foreach(walk(_, depth + 1))
@@ -243,18 +390,55 @@ object Dialogs {
             walk(doc.root.get, 0)
           }
           if(tree.selectionChanged) st.connectTarget = tree.selection.headOption
-          st.connectTarget.foreach { to =>
-            val slots = Connections.compatibleSlots(doc, from, signal, to)
-            if(slots.isEmpty) gui.statusText(s"${to.name} has no @slot that can take $signal")
-            slots.foreach { slot =>
-              val label = if(slot.arity == 0) s"${slot.name}()" else s"${slot.name}(${slot.paramType})"
-              if(gui.withId(slot.name)(gui.button(label))) {
-                ui.report(SceneEdits.connect(doc, SlotConnection(from, signal, to, slot.name)))
-                gui.closePopup()
+          val slots = st.connectTarget.map(to => Connections.compatibleSlots(doc, from, signal, to)).getOrElse(Vector.empty)
+          if(st.connectMethod.isEmpty || !slots.exists(_.name == st.connectMethod)) {
+            if(st.connectMethod.isEmpty || tree.selectionChanged) slots.headOption.foreach(s => st.connectMethod = s.name)
+          }
+          gui.propertyGrid("connect grid", 0.3f) { g =>
+            g.property("Receiver Method") {
+              gui.row(Size.Flex(), Size.Px(56)) {
+                st.connectMethod = gui.textField("method", st.connectMethod, hint = "a @slot of the node")
+                // Godot's Pick: the methods the signal can call.
+                if(gui.button("Pick", enabled = slots.nonEmpty)) gui.openPopup("pick slot")
+                gui.tooltip("The slots of the node that can take the signal")
+                gui.popupMenu("pick slot") { menu =>
+                  slots.foreach { slot =>
+                    if(gui.withId(slot.name)(menu.item(slotLabel(slot), checked = Some(slot.name == st.connectMethod.trim)))) st.connectMethod = slot.name
+                  }
+                }
               }
             }
           }
-          if(gui.button("Cancel")) gui.closePopup()
+          val valid = slots.exists(_.name == st.connectMethod.trim)
+          val problem =
+            if(st.connectTarget.isEmpty) "Choose the node to connect to"
+            else if(slots.isEmpty) s"${st.connectTarget.get.name} has no @slot that can take $signal"
+            else if(!valid) s"${st.connectTarget.get.name} has no @slot named '${st.connectMethod.trim}' that can take $signal"
+            else ""
+          if(problem.nonEmpty) gui.statusText(problem, gui.theme.colors.warning)
+          st.connectAdvanced = gui.checkbox("Advanced", st.connectAdvanced)
+          if(st.connectAdvanced) {
+            gui.indented {
+              st.connectDeferred = gui.checkbox("Deferred", st.connectDeferred)
+              gui.tooltip("The slot runs at the end of the frame, Godot's CONNECT_DEFERRED")
+              st.connectOneShot = gui.checkbox("One Shot", st.connectOneShot)
+              gui.tooltip("Disconnects after the first emission, Godot's CONNECT_ONE_SHOT")
+            }
+          }
+          // Enter connects, as the default button of Godot's dialog.
+          val button = gui.dialogButtons("Connect", "Cancel") match {
+            case -1 if gui.keyPressed(Keys.Enter, repeat = false) => 0
+            case b => b
+          }
+          button match {
+            case 0 if valid =>
+              st.connectTarget.foreach { to =>
+                ui.report(SceneEdits.connect(doc, SlotConnection(from, signal, to, st.connectMethod.trim, st.connectOneShot, st.connectDeferred)))
+              }
+              gui.closePopup()
+            case 1 => gui.closePopup()
+            case _ => ()
+          }
         case _ => gui.closePopup()
       }
     }

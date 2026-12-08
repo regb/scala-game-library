@@ -107,7 +107,9 @@ object SceneEdits {
   /** Removes nodes; a node below another one removed goes with it. */
   def remove(doc: SceneDocument, nodes: Seq[Node]): Either[String, Unit] = {
     val tops = topmost(doc, nodes)
+    val foreign = tops.flatMap(doc.foreignReason(_, "deleted")).headOption
     if(tops.isEmpty) Left("Nothing to delete")
+    else if(foreign.isDefined) Left(foreign.get)
     else {
       doc.execute(new Batch(if(tops.size == 1) s"Remove ${tops.head.name}" else s"Remove ${tops.size} nodes",
         tops.map(n => new RemoveNode(doc, n))))
@@ -139,6 +141,7 @@ object SceneEdits {
     val clean = newName.trim
     if(clean.isEmpty) Left("A name cannot be empty")
     else if(clean == node.name) Right(())
+    else if(doc.isForeign(node)) Left(doc.foreignReason(node, "renamed").get)
     else {
       doc.execute(new Rename(node, clean))
       Right(())
@@ -155,8 +158,10 @@ object SceneEdits {
       case DropTarget.Above => (target.parent, Some(target))
       case DropTarget.Below => (target.parent, Some(target))
     }
+    val foreign = moved.flatMap(doc.foreignReason(_, "moved")).headOption
     parent match {
       case _ if moved.isEmpty => Left("Nothing to move")
+      case _ if foreign.isDefined => Left(foreign.get)
       case None => Left("Nothing can be put next to the root")
       case Some(p) if !doc.contains(p) => Left("Nodes can only go under nodes of the scene")
       case Some(p) if moved.exists(n => (n eq p) || n.isAncestorOf(p)) => Left("A node cannot go under itself")
@@ -185,7 +190,8 @@ object SceneEdits {
     case null => Left("The root cannot move")
     case p: Node =>
       val to = node.index + delta
-      if(to < 0 || to >= p.childCount || !doc.contains(p)) Left("It cannot move further")
+      if(doc.isForeign(node)) Left(doc.foreignReason(node, "moved").get)
+      else if(to < 0 || to >= p.childCount || !doc.contains(p)) Left("It cannot move further")
       else {
         doc.execute(new MoveNode(node, to))
         Right(())
@@ -202,6 +208,116 @@ object SceneEdits {
     tops.sortBy(n => order.getOrElse(n, Int.MaxValue)).toVector
   }
 
+  // Why a node cannot be replaced or moved out of where it is: made by
+  // another scene, or the root of an instance.
+  private def structural(doc: SceneDocument, node: Node, verb: String): Option[String] =
+    doc.foreignReason(node, verb).orElse(
+      if(doc.isInstance(node)) Some(s"${node.name} is an instance of ${node.sceneFilePath}: it cannot be $verb (Make Local first)")
+      else None)
+
+  /** Gives a node another type, Godot's "Change Type": a new node of that
+    * type in its place, with its name, children, groups, the values of the
+    * properties both types have, and the connections the new type can keep.
+    */
+  def changeType(doc: SceneDocument, node: Node, typeName: String): Either[String, (Node, Vector[String])] =
+    for {
+      nodeType <- doc.registry.get(typeName).toRight(s"No node type named '$typeName'")
+      _ <- if(nodeType.isAbstract) Left(s"$typeName is abstract and cannot be created") else Right(())
+      _ <- if(!doc.contains(node)) Left(s"$node is not in the scene") else Right(())
+      _ <- structural(doc, node, "given another type").toLeft(())
+      _ <- if(doc.root.exists(r => (r eq node) && r.sceneInheritedPath.nonEmpty)) Left("The root of an inherited scene keeps its type") else Right(())
+    } yield {
+      val made: Node = nodeType.create()
+      val context = DecodeContext.standalone(doc.loader)
+      (doc.typeOf(node), doc.typeOf(made)) match {
+        case (Some(from), Some(to)) =>
+          from.properties.foreach { p =>
+            to.property(p.name).foreach { q =>
+              val _ = q.asInstanceOf[Property[Node, Any]].decodeInto(made, p.asInstanceOf[Property[Node, Any]].encode(node, EncodeContext.standalone), context)
+            }
+          }
+        case _ => ()
+      }
+      node.persistentGroups.foreach(made.addToGroup(_, persistent = true))
+      val command = new ReplaceNode(doc, node, made, s"Change type of ${node.name} to ${shortName(typeName)}", moveChildren = true)
+      doc.execute(command)
+      doc.selectOnly(made)
+      (made, command.lost.map(l => s"The connection $l does not fit ${shortName(typeName)}: dropped"))
+    }
+
+  /** Makes a node the root of the scene, Godot's "Make Scene Root". */
+  def makeRoot(doc: SceneDocument, node: Node): Either[String, Unit] =
+    if(doc.root.exists(_ eq node)) Left(s"${node.name} is the root already")
+    else if(!doc.contains(node)) Left(s"$node is not in the scene")
+    else if(doc.root.exists(_.sceneInheritedPath.nonEmpty)) Left("An inherited scene keeps its root")
+    else structural(doc, node, "made the root").toLeft(()).map { _ =>
+      doc.execute(new MakeRoot(doc, node))
+    }
+
+  /** Moves nodes under a new node of a type, made where the first one was,
+    * Godot's "Reparent to New Node".
+    */
+  def reparentToNew(doc: SceneDocument, nodes: Seq[Node], typeName: String): Either[String, Node] = {
+    val moved = topmost(doc, nodes).filterNot(n => doc.root.exists(_ eq n))
+    for {
+      nodeType <- doc.registry.get(typeName).toRight(s"No node type named '$typeName'")
+      _ <- if(nodeType.isAbstract) Left(s"$typeName is abstract and cannot be created") else Right(())
+      first <- moved.headOption.toRight("Select nodes other than the root")
+      _ <- moved.flatMap(doc.foreignReason(_, "moved")).headOption.toLeft(())
+    } yield {
+      val made: Node = nodeType.create()
+      made.name = shortName(typeName)
+      val parent = first.getParent.nn
+      val commands = new AddNode(doc, Some(parent), made, Insert.Before(first)) +: moved.map(n => new Reparent(n, made))
+      doc.execute(new Batch(s"Reparent to new ${shortName(typeName)}", commands))
+      doc.selectOnly(made)
+      made
+    }
+  }
+
+  /** Makes an instance the scene's own nodes, Godot's "Make Local". */
+  def makeLocal(doc: SceneDocument, node: Node): Either[String, Unit] =
+    if(!doc.isInstance(node)) Left(s"${node.name} is not an instance of another scene")
+    else {
+      doc.execute(new MakeLocal(doc, node))
+      doc.editableInstances -= node
+      Right(())
+    }
+
+  /** Copies of nodes for the clipboard, Godot's Copy (Ctrl+C): what the
+    * scene saves of them, kept apart, each pasted as often as wanted.
+    */
+  def copy(doc: SceneDocument, nodes: Seq[Node]): Either[String, Vector[Node]] = {
+    val tops = topmost(doc, nodes).filterNot(n => doc.root.exists(_ eq n))
+    if(tops.isEmpty) Left("Select nodes other than the root to copy")
+    else {
+      // Each copy under a holder that owns it as a scene root would, so that
+      // pasting copies it again, an instance as an instance.
+      Right(tops.map { n =>
+        val holder = new Node
+        val c = NodeCopier.copy(n, doc.root.get, doc.loader)
+        holder.addChild(c)
+        c.selfAndDescendants.foreach(d => if(d.owner.isEmpty) d.owner = Some(holder))
+        c
+      })
+    }
+  }
+
+  /** Pastes copies of what [[copy]] made under a node (the root by
+    * default), Godot's Paste (Ctrl+V).
+    */
+  def paste(doc: SceneDocument, clipboard: Seq[Node], parent: Option[Node]): Either[String, Vector[Node]] =
+    if(clipboard.isEmpty) Left("Nothing to paste")
+    else parentFor(doc, parent).flatMap {
+      case None => Left("Create a root node first")
+      case Some(under) =>
+        val made = clipboard.toVector.map(c => NodeCopier.copy(c, c.getParent.nn, doc.loader))
+        doc.execute(new Batch(if(made.size == 1) s"Paste ${made.head.name}" else s"Paste ${made.size} nodes",
+          made.map(n => new AddNode(doc, Some(under), n))))
+        doc.select(made)
+        Right(made)
+    }
+
   /** Connects a signal to a slot, for the Node tab's dialog. */
   def connect(doc: SceneDocument, connection: SlotConnection): Either[String, Unit] = {
     val c = connection
@@ -217,6 +333,9 @@ object SceneEdits {
 
   def disconnect(doc: SceneDocument, connection: SlotConnection): Either[String, Unit] =
     if(Connections.find(doc, connection).isEmpty) Left("No such connection")
+    else if(doc.isForeignConnection(connection))
+      Left(s"Can't operate on connections from a foreign scene! ${connection.signal} of ${doc.pathOf(connection.from)} " +
+        s"to ${connection.slot} is made by the scene it comes from: disconnect it there")
     else {
       doc.execute(new Disconnect(doc, connection))
       Right(())

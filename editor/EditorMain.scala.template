@@ -19,4 +19,14 @@ object {{MAIN_CLASS}} extends _root_.sgl.lwjgl.LwjglApp with {{CORE_ABSTRACT_CLA
   override val windowTitle: String = "{{WINDOW_TITLE}}"
 
   override def editorAssetDirectory: String = "{{ASSET_DIRECTORY}}"
+
+  // The close button of the window: with unsaved scenes, the window stays
+  // and the editor asks first, as Godot does. Core has no close request, so
+  // GLFW's own callback, on the window that is current once created.
+  override def create(): Unit = {
+    super.create()
+    val window = _root_.org.lwjgl.glfw.GLFW.glfwGetCurrentContext()
+    val _ = _root_.org.lwjgl.glfw.GLFW.glfwSetWindowCloseCallback(window, (closing: Long) =>
+      if(!editorCloseRequested()) _root_.org.lwjgl.glfw.GLFW.glfwSetWindowShouldClose(closing, false))
+  }
 }

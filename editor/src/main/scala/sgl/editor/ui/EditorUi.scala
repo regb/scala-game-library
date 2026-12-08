@@ -60,7 +60,7 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   val runCurrent: Command = s.register("game.run_current", "Run Current Scene", whileEditingText = true, repeat = false, chord("F6"))
   val pauseGame: Command = s.register("game.pause", "Pause Running Project", whileEditingText = true, repeat = false, chord("F7"))
   val stopGame: Command = s.register("game.stop", "Stop Running Project", whileEditingText = true, repeat = false, chord("F8"))
-  val stepGame: Command = s.register("game.step", "Next Frame", whileEditingText = false, repeat = true, chord("F9"))
+  val stepGame: Command = s.register("game.step", "Next Frame", whileEditingText = true, repeat = true, chord("F9"))
   val addNode: Command = s.register("node.add", "Add Child Node...", chord("Ctrl+A"))
   val instanceScene: Command = s.register("node.instance", "Instantiate Child Scene...", chord("Ctrl+Shift+A"))
   val duplicate: Command = s.register("node.duplicate", "Duplicate", chord("Ctrl+D"))
@@ -84,10 +84,18 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   /** The node of the running game shown in the inspector. */
   var remoteSelection: Option[Node] = None
 
-  /** Instances whose own nodes the Scene dock shows, Godot's "Editable
-    * Children" (not saved in the scene: the engine has no field for it).
+  /** The instances of the current scene whose own nodes the Scene dock
+    * shows, Godot's "Editable Children": see [[SceneDocument.editableInstances]].
     */
-  val editableChildren: mutable.Set[Node] = mutable.Set.empty
+  def editableChildren: mutable.Set[Node] = current.map(_.editableInstances).getOrElse(mutable.Set.empty)
+
+  /** The panel the user clicked in last, which has the keyboard: the
+    * commands of the Scene dock (Delete, Duplicate, Move Up and Down) work
+    * only while it is the Scene dock or the 2D viewport ("Main" in the 2D
+    * screen). While the running game has the keyboard (Game screen), keys
+    * are the game's, but for the run commands (F5 to F9) and saving.
+    */
+  var focusPanel: String = "Scene"
 
   private val cameras = mutable.HashMap.empty[SceneDocument, ViewCamera]
   private val framed = mutable.Set.empty[SceneDocument]
@@ -145,12 +153,41 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   private[ui] var fileMenuPath = ""
   private[ui] var fileList: Vector[String] = Vector.empty
   private[ui] var sceneFilter = ""
+  private[ui] var overwriteTarget: Option[(SceneDocument, String)] = None
+  private[ui] var wantDelete: Option[(SceneDocument, Vector[Node])] = None
+  /** Asks whether to restore the unsaved changes kept when the editor ended. */
+  var wantRecovery = false
+  private[ui] var deleteTarget: Option[(SceneDocument, Vector[Node])] = None
+  private[ui] var alerts: Vector[String] = Vector.empty
+  /** The filter of the Output panel, and the levels it shows. */
+  var outputFilter: String = ""
+  var outputLevels: Set[LogLevel] = LogLevel.values.toSet
+
+  /** The tab of the Node dock: 0 for Signals, 1 for Groups. */
+  var nodeTab: Int = 0
+  /** A file for the FileSystem dock to select, "Show in FileSystem". */
+  var revealFile: Option[String] = None
+  /** Where the Pick button of a NodePath was drawn, and the rows of its
+    * popup, for tests to click.
+    */
+  var pickNodeBox: Box = Box.Empty
+  val pickRows: mutable.LinkedHashMap[Node, Box] = mutable.LinkedHashMap.empty
+  private[ui] var gameViewportId = 0L
 
   def say(text: String): Unit = model.log.info(text)
   def warn(text: String): Unit = model.log.warning(text)
 
-  /** Reports an error of an edit, in the Output panel as Godot does. */
-  def report(result: Either[String, Any]): Unit = result.left.foreach(warn)
+  /** Reports an error of an edit, in the Output panel as Godot does; one
+    * that refuses to change another scene's nodes in a dialog too, as
+    * Godot's "Can't operate on nodes from a foreign scene!".
+    */
+  def report(result: Either[String, Any]): Unit = result.left.foreach { message =>
+    warn(message)
+    if(message.startsWith("Can't operate")) alert(message)
+  }
+
+  /** Shows a message in a dialog with OK, Godot's `AcceptDialog`. */
+  def alert(message: String): Unit = alerts :+= message
 
   // ---------------------------------------------------------------------------
   // The frame.
@@ -161,14 +198,15 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   /** The layout of Godot's docks: Scene over FileSystem on the left, the
     * main screen over the bottom panel, Inspector and Node on the right.
     */
-  val defaultLayout: DockNode = DockNode.Row(0.19f,
+  val defaultLayout: DockNode = DockNode.Row(0.2f,
     DockNode.Column(0.52f, DockNode.Slot(Vector("Scene")), DockNode.Slot(Vector("FileSystem"))),
-    DockNode.Row(0.76f,
+    DockNode.Row(0.72f,
       DockNode.Column(0.76f, DockNode.Slot(Vector("Main"), tabs = false), DockNode.Slot(Vector("Output"))),
       DockNode.Slot(Vector("Inspector", "Node"))))
 
   /** The whole interface, in a frame of the toolkit. */
   def ui(): Unit = {
+    trackFocus()
     shortcuts()
     TopBar.draw(this)
     val rest = gui.remaining
@@ -212,6 +250,27 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   /** The nodes the commands of the scene dock act on. */
   def selection: Vector[Node] = current.map(_.selection).getOrElse(Vector.empty)
 
+  // The panel of the last press of a button, from where panels were drawn
+  // in the frame before; a press outside of them (menus, the top bar)
+  // changes nothing.
+  private def trackFocus(): Unit = {
+    val buttons = Seq(sgl.Input.MouseButtons.Left, sgl.Input.MouseButtons.Right, sgl.Input.MouseButtons.Middle)
+    buttons.find(b => gui.wasMousePressed(b)).foreach { b =>
+      if(!gui.modalOpen) {
+        val at = gui.pressPosition(b)
+        panelBoxes.collectFirst { case (name, box) if box.contains(at) => name }.foreach(focusPanel = _)
+      }
+    }
+  }
+
+  /** Whether the keys of the Scene dock's commands are for it: the Scene
+    * dock or the 2D viewport was clicked last.
+    */
+  def sceneHasFocus: Boolean = focusPanel == "Scene" || (focusPanel == "Main" && workspace == Workspace.Editor2D)
+
+  /** Whether the running game, in the Game screen, has the keyboard. */
+  def gameHasFocus: Boolean = workspace == Workspace.Game && gameViewportId != 0L && gui.isFocused(gameViewportId)
+
   private def shortcuts(): Unit = {
     if(s.pressed(newScene)) { model.newScene(); workspace = Workspace.Editor2D }
     if(s.pressed(openScene)) wantOpen = true
@@ -220,6 +279,11 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
     if(s.pressed(saveAll)) saveEverything()
     if(s.pressed(closeScene)) current.foreach(requestClose)
     if(s.pressed(quitEditor)) requestQuit()
+    // The game has the keyboard: these keys were its own (the toolkit gives
+    // them to it); a menu or a button still runs them.
+    // Undo during a drag in the viewport cancels the drag first, as Godot:
+    // its live values would be taken for the state before it.
+    if(s.isPending(undo) || s.isPending(redo)) cancelDrag()
     while(s.pressed(undo)) model.undo()
     while(s.pressed(redo)) model.redo()
     if(s.pressed(runProject)) run(model.mainScene)
@@ -234,15 +298,80 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
     }
     if(s.pressed(addNode)) openCreateNode()
     if(s.pressed(instanceScene)) if(current.exists(_.root.isDefined)) wantInstance = true
-    if(s.pressed(duplicate)) current.foreach(d => report(SceneEdits.duplicate(d, d.selection)))
-    if(s.pressed(deleteNodes)) current.foreach(d => if(d.selection.nonEmpty) report(SceneEdits.remove(d, d.selection)))
-    if(s.pressed(moveUp)) current.foreach(d => d.selection.headOption.foreach(n => report(SceneEdits.moveBy(d, n, -1))))
-    if(s.pressed(moveDown)) current.foreach(d => d.selection.headOption.foreach(n => report(SceneEdits.moveBy(d, n, 1))))
+    // The commands of the Scene dock, for the Scene dock and the viewport.
+    val sceneKeys = sceneHasFocus
+    if(s.pressed(duplicate) && sceneKeys) current.foreach(d => report(SceneEdits.duplicate(d, d.selection)))
+    if(s.pressed(deleteNodes) && sceneKeys) current.foreach(d => if(d.selection.nonEmpty) requestDelete(d, d.selection))
+    if(s.pressed(moveUp) && sceneKeys) current.foreach(d => d.selection.headOption.foreach(n => report(SceneEdits.moveBy(d, n, -1))))
+    if(s.pressed(moveDown) && sceneKeys) current.foreach(d => d.selection.headOption.foreach(n => report(SceneEdits.moveBy(d, n, 1))))
+  }
+
+  /** What Create New Node is opened for. */
+  private[ui] var createMode: CreateMode = CreateMode.Add
+
+  /** Nodes copied or cut, Godot's clipboard of the Scene dock. */
+  var nodeClipboard: Vector[Node] = Vector.empty
+  private[ui] var saveBranchTarget: Option[(SceneDocument, Node)] = None
+
+  def copyNodes(doc: SceneDocument): Unit =
+    SceneEdits.copy(doc, doc.selection) match {
+      case Right(copies) => nodeClipboard = copies
+      case Left(e) => warn(e)
+    }
+
+  def cutNodes(doc: SceneDocument): Unit = {
+    val sel = doc.selection
+    SceneEdits.copy(doc, sel) match {
+      case Right(copies) =>
+        SceneEdits.remove(doc, sel) match {
+          case Right(_) => nodeClipboard = copies
+          case left => report(left)
+        }
+      case Left(e) => warn(e)
+    }
+  }
+
+  /** Pastes under the selected node, the root if none, as Godot. */
+  def pasteNodes(doc: SceneDocument): Unit =
+    report(SceneEdits.paste(doc, nodeClipboard, doc.selection.headOption.filter(_ => doc.selection.size == 1).orElse(doc.root)))
+
+  /** Copies the path of the selected node from the root, Godot's "Copy Node
+    * Path".
+    */
+  def copyNodePath(doc: SceneDocument): Unit = doc.selection.headOption.foreach { n =>
+    val path = doc.pathOf(n)
+    gui.clipboard.copyText(path)
+    say(s"Copied the path $path")
+  }
+
+  /** Create New Node, for Change Type of a node. */
+  def openChangeType(node: Node): Unit = { createMode = CreateMode.ChangeType(node); wantCreateNode = true; createAsRoot = false }
+
+  /** Create New Node, for Reparent to New Node of the selection. */
+  def openReparentToNew(): Unit = { createMode = CreateMode.ReparentToNew; wantCreateNode = true; createAsRoot = false }
+
+  /** Asks the path of the scene a branch is saved as. */
+  def openSaveBranch(node: Node): Unit = current.foreach(d => saveBranchTarget = Some((d, node)))
+
+  /** Drops the drag of the viewport, if one goes on, putting the nodes back. */
+  def cancelDrag(): Unit = {
+    viewport.drag.foreach(_.cancel())
+    viewport.drag = None
+  }
+
+  /** Deletes nodes, asking first when one has children of its own, as
+    * Godot's "Delete node X and its children?".
+    */
+  def requestDelete(doc: SceneDocument, nodes: Seq[Node]): Unit = {
+    val tops = SceneEdits.topmost(doc, nodes)
+    if(tops.exists(n => n.children.exists(doc.isOwned) || doc.isInstance(n))) wantDelete = Some((doc, tops))
+    else report(SceneEdits.remove(doc, tops))
   }
 
   /** Opens the Create New Node dialog, for a child or for the root. */
   def openCreateNode(): Unit = current.foreach { d =>
     createAsRoot = d.root.isEmpty
+    createMode = CreateMode.Add
     wantCreateNode = true
   }
 
@@ -268,9 +397,23 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   def requestQuit(): Unit =
     if(model.documents.exists(_.isDirty)) wantQuit = true else host.quit()
 
+  /** The window is asked to close (its close button): true if it can close
+    * now; with unsaved scenes, false, and the Quit dialog asks first, as
+    * Godot does.
+    */
+  def closeRequested(): Boolean =
+    if(model.documents.exists(_.isDirty)) { wantQuit = true; false }
+    else true
+
+  /** Runs a scene, saving the scenes with changes first, as Godot does. A
+    * scene that cannot be saved does not stop the run (it runs as the editor
+    * has it): the Output says why.
+    */
   def run(path: String): Unit = {
     remote = false
     remoteSelection = None
+    cancelDrag()
+    model.saveAll().foreach(e => warn(s"Not saved before running: $e"))
     host.runScene(path)
     if(model.play.isRunning) workspace = Workspace.Game
   }
@@ -282,22 +425,43 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
     workspace = Workspace.Editor2D
   }
 
-  /** The session to save: open scenes, the tab, the docks, the views. */
+  /** The session to save: open scenes, the tab, the docks, the views, the
+    * recent scenes.
+    */
   def session: Session = Session(
     model.documents.filter(_.path.nonEmpty).map(_.path),
     model.documents.filter(_.path.nonEmpty).indexWhere(d => model.current.contains(d)).max(0),
     gui.dockLayout(DockLabel).map(LayoutJson.write),
-    model.documents.filter(_.path.nonEmpty).flatMap(d => cameras.get(d).map(c => d.path -> c.state)).toMap
+    model.documents.filter(_.path.nonEmpty).flatMap(d => cameras.get(d).map(c => d.path -> c.state)).toMap,
+    model.recent
   )
 
-  /** Puts a saved session back: opens its scenes, the docks, the views. */
+  /** Puts a saved session back: opens its scenes, the docks, the views. A
+    * scene that is gone, or a path that is not one of the project, is
+    * skipped.
+    */
   def restore(saved: Session): Unit = {
     restoredViews ++= saved.views
     saved.layout.flatMap(LayoutJson.read).foreach(l => gui.setDockLayout(DockLabel, l))
-    saved.openScenes.foreach(p => if(model.files.exists(p)) { val _ = model.open(p) })
-    val opened = model.documents.filter(d => saved.openScenes.contains(d.path))
-    opened.lift(saved.active).foreach(model.select)
+    val paths = saved.openScenes.map(p => p -> sgl.editor.project.ProjectFiles.clean(p).toOption)
+    paths.foreach {
+      case (_, Some(p)) if model.files.exists(p) => val _ = model.open(p)
+      case (p, _) => warn(s"The session names $p, which is not a scene of the project any more")
+    }
+    // The tab that was active, by its path.
+    paths.lift(saved.active).flatMap(_._2).flatMap(p => model.documents.find(_.path == p)).foreach(model.select)
+    model.setRecent((saved.recent ++ model.recent).flatMap(p => sgl.editor.project.ProjectFiles.clean(p).toOption))
   }
+}
+
+/** What the Create New Node dialog makes. */
+enum CreateMode {
+  /** A child of the selected node, or the root of an empty scene. */
+  case Add
+  /** A node of another type in the place of this one. */
+  case ChangeType(node: Node)
+  /** A new parent for the selected nodes. */
+  case ReparentToNew
 }
 
 /** The dock layout as JSON, for the session. */

@@ -80,6 +80,9 @@ class EditorUiSuite extends AnyFunSuite {
     val player = doc.nodeAt("Player").get
     doc.selectOnly(player)
     d.key(Keys.Delete)
+    // The Player has a child: Godot asks first.
+    assert(d.gui.isPopupOpen("delete nodes"))
+    d.key(Keys.Enter)
     assert(doc.nodeAt("Player").isEmpty)
     d.key(Keys.Z, Keys.LeftControl)
     assert(doc.nodeAt("Player").contains(player))

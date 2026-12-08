@@ -121,5 +121,8 @@ def sgl_editor(
             Label("//core:sgl-core"),
             Label("//editor:sgl-editor"),
             Label("//engines/scenetree:sgl-scenetree"),
+            # The close callback of the window, in the generated main.
+            Label("@maven//:org_lwjgl_lwjgl"),
+            Label("@maven//:org_lwjgl_lwjgl_glfw"),
         ],
     )

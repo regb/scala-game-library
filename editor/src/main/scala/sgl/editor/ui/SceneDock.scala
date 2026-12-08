@@ -87,7 +87,7 @@ object SceneDock {
       def walk(node: Node, depth: Int): Unit = if(visibleInFilter(ui, doc, node)) {
         val inside = doc.isInsideInstance(node)
         val shown = node match {
-          case _ if doc.isOwned(node) || inside => node.children.filter(ch => doc.isOwned(ch) || editable(ui, doc, ch))
+          case _ if doc.isOwned(node) || inside => node.children.filter(ch => doc.isOwned(ch) || editable(doc, ch))
           case _ => Vector.empty
         }
         val color =
@@ -138,37 +138,72 @@ object SceneDock {
         else if(ProjectFiles.isImage(path)) ui.report(SceneEdits.addSprite(doc, path, sgl.geometry.Vec2(0, 0), Some(parent)))
       }
     }
+    // Cut, copy and paste of nodes, while the tree has the keyboard.
+    if(gui.isFocused(t.id)) clipboardKeys(ui, doc)
     if(t.contextRequested.isDefined) gui.openPopup("scene menu")
     if(t.contextRequestedOnEmpty) gui.openPopup("scene menu")
-    gui.popupMenu("scene menu") { menu =>
-      val sel = doc.selection
-      menu.item(ui.addNode)
-      menu.item(ui.instanceScene)
+    gui.popupMenu("scene menu")(menu => contextMenu(ui, doc, menu, n => t.startRename(n)))
+  }
+
+  /** Ctrl+X, Ctrl+C and Ctrl+V on the nodes, for the Scene dock and the
+    * viewport: not commands of the whole window, so that they stay the text
+    * fields' and the Output's elsewhere.
+    */
+  def clipboardKeys(ui: EditorUi, doc: SceneDocument): Unit = {
+    val gui = ui.gui
+    if(gui.keyPressed(sgl.Input.Keys.C, Modifiers.Ctrl, repeat = false)) ui.copyNodes(doc)
+    if(gui.keyPressed(sgl.Input.Keys.X, Modifiers.Ctrl, repeat = false)) ui.cutNodes(doc)
+    if(gui.keyPressed(sgl.Input.Keys.V, Modifiers.Ctrl, repeat = false)) ui.pasteNodes(doc)
+    if(gui.keyPressed(sgl.Input.Keys.C, Modifiers.Ctrl | Modifiers.Shift, repeat = false)) ui.copyNodePath(doc)
+  }
+
+  /** Godot's context menu of the Scene dock, on the selection. */
+  def contextMenu(ui: EditorUi, doc: SceneDocument, menu: Menu, startRename: Node => Unit): Unit = {
+    val sel = doc.selection
+    val one = sel.headOption.filter(_ => sel.size == 1)
+    val notRoot = sel.nonEmpty && !sel.exists(n => doc.root.exists(_ eq n))
+    def own(n: Node): Boolean = !doc.isForeign(n)
+    ui.focusPanel = "Scene"
+    menu.item(ui.addNode)
+    menu.item(ui.instanceScene)
+    menu.separator()
+    if(menu.item("Cut", "Ctrl+X", enabled = notRoot && sel.forall(own))) ui.cutNodes(doc)
+    if(menu.item("Copy", "Ctrl+C", enabled = notRoot)) ui.copyNodes(doc)
+    if(menu.item("Paste", "Ctrl+V", enabled = ui.nodeClipboard.nonEmpty && doc.root.isDefined)) ui.pasteNodes(doc)
+    menu.separator()
+    if(menu.item("Rename", "F2", enabled = one.exists(own))) one.foreach(startRename)
+    if(menu.item("Change Type...", enabled = one.exists(n => own(n) && !doc.isInstance(n)))) one.foreach(ui.openChangeType)
+    menu.item(ui.duplicate, enabled = notRoot, checked = None)
+    menu.item(ui.moveUp, enabled = one.exists(own), checked = None)
+    menu.item(ui.moveDown, enabled = one.exists(own), checked = None)
+    if(menu.item("Reparent to New Node...", enabled = notRoot && sel.forall(own))) ui.openReparentToNew()
+    if(menu.item("Make Scene Root", enabled = one.exists(n => own(n) && !doc.isInstance(n) && !doc.root.exists(_ eq n))))
+      one.foreach(n => ui.report(SceneEdits.makeRoot(doc, n)))
+    menu.separator()
+    if(menu.item("Save Branch as Scene...", enabled = one.exists(n => own(n) && !doc.isInstance(n) && !doc.root.exists(_ eq n))))
+      one.foreach(ui.openSaveBranch)
+    if(menu.item("Copy Node Path", "Ctrl+Shift+C", enabled = one.isDefined)) ui.copyNodePath(doc)
+    one.filter(doc.isInstance).foreach { inst =>
       menu.separator()
-      if(menu.item("Rename", "F2", enabled = sel.size == 1)) sel.headOption.foreach(t.startRename)
-      menu.item(ui.duplicate, enabled = sel.exists(n => !doc.root.contains(n)), checked = None)
-      menu.item(ui.moveUp, enabled = sel.size == 1, checked = None)
-      menu.item(ui.moveDown, enabled = sel.size == 1, checked = None)
-      sel.headOption.filter(doc.isInstance).foreach { inst =>
-        menu.separator()
-        if(menu.check("Editable Children", ui.editableChildren.contains(inst)) != ui.editableChildren.contains(inst)) {
-          if(ui.editableChildren.contains(inst)) ui.editableChildren -= inst else ui.editableChildren += inst
-        }
-        if(menu.item("Open in Editor")) ui.report(ui.model.open(inst.sceneFilePath))
+      val editable = doc.editableInstances
+      if(menu.check("Editable Children", editable.contains(inst)) != editable.contains(inst)) {
+        if(editable.contains(inst)) editable -= inst else editable += inst
       }
-      menu.separator()
-      menu.item(ui.deleteNodes, enabled = sel.nonEmpty, checked = None)
+      if(menu.item("Open in Editor")) ui.report(ui.model.open(inst.sceneFilePath))
+      if(menu.item("Make Local")) ui.report(SceneEdits.makeLocal(doc, inst))
     }
+    menu.separator()
+    menu.item(ui.deleteNodes, enabled = sel.nonEmpty, checked = None)
   }
 
   // Whether a node made by an instance is shown: its instance has Editable
   // Children on.
-  private def editable(ui: EditorUi, doc: SceneDocument, node: Node): Boolean = {
+  private def editable(doc: SceneDocument, node: Node): Boolean = {
     var current: Node | Null = node.getParent
     var found = false
     while(current != null && !found) {
       val n = current.nn
-      if(doc.isInstance(n) && ui.editableChildren.contains(n) && node.owner.exists(_ eq n)) found = true
+      if(doc.isInstance(n) && doc.editableInstances.contains(n) && node.owner.exists(_ eq n)) found = true
       if(doc.isOwned(n)) current = null else current = n.getParent
     }
     found

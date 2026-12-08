@@ -99,8 +99,18 @@ trait EditorApp extends SceneTreeApp {
       case Some(saved) if saved.openScenes.nonEmpty => ui.restore(saved)
       case _ => if(files.exists(mainScene)) ui.report(model.open(mainScene))
     }
+    // Unsaved changes kept when the editor ended last: offered back.
+    if(model.recovery.nonEmpty) ui.wantRecovery = true
     editTarget = sceneRenderer.createRenderTarget(64, 64)
   }
+
+  /** The window is asked to close, by its close button: whether it may. With
+    * unsaved scenes it may not, and the editor asks first, as its Quit does
+    * (Save & Quit, Quit without saving, Cancel). Core has no hook for this:
+    * the main that `sgl_editor` generates calls it from GLFW's close
+    * callback.
+    */
+  def editorCloseRequested(): Boolean = uiValue == null || editorUi.closeRequested()
 
   /** `tree.quit()` in the game's own view, which the editor never runs: a
     * running game's quit stops Play instead ([[PlayController.frame]]).
@@ -206,6 +216,14 @@ trait EditorApp extends SceneTreeApp {
 
   override def dispose(): Unit = {
     saveSession()
+    // Ended with unsaved scenes (not by Quit, which asks): they are kept
+    // aside, and offered back at the next start.
+    if(modelValue != null && editorModel.documents.exists(_.isDirty)) {
+      try {
+        val kept = editorModel.writeRecovery()
+        if(kept.nonEmpty) java.lang.System.err.println(s"SGL editor: unsaved changes kept in ${EditorModel.RecoveryFolder}: ${kept.mkString(", ")}")
+      } catch { case NonFatal(e) => java.lang.System.err.println(s"SGL editor: cannot keep the unsaved changes: $e") }
+    }
     gameView = None
     if(modelValue != null) editorModel.play.stop()
     super.dispose()

@@ -52,6 +52,23 @@ object ProjectFiles {
     noScheme.split('/').iterator.filter(p => p.nonEmpty && p != ".").mkString("/")
   }
 
+  /** A path typed by the user made into one of the project: cleaned as
+    * [[normalize]] does, with `..` resolved, or why it is not one (empty, or
+    * outside the project).
+    */
+  def clean(path: String): Either[String, String] = {
+    val parts = scala.collection.mutable.ArrayBuffer.empty[String]
+    var outside = false
+    path.trim.stripPrefix("res://").split('/').foreach {
+      case "" | "." => ()
+      case ".." => if(parts.isEmpty) outside = true else parts.remove(parts.length - 1)
+      case part => parts += part
+    }
+    if(outside) Left(s"$path is outside the project")
+    else if(parts.isEmpty) Left("The path is empty")
+    else Right(parts.mkString("/"))
+  }
+
   /** Whether a path is hidden from listings: a part starts with a dot. */
   def isHidden(path: String): Boolean = path.split('/').exists(_.startsWith("."))
 
@@ -111,7 +128,12 @@ final class JvmProjectFiles(val root: Path) extends ProjectFiles {
     }
   }
 
-  def exists(path: String): Boolean = Files.isRegularFile(resolve(path))
+  // A path outside the project is not one of its files (reading or writing
+  // one is an error).
+  private def inside(path: String): Option[Path] =
+    try Some(resolve(path)) catch { case _: IllegalArgumentException => None }
+
+  def exists(path: String): Boolean = inside(path).exists(Files.isRegularFile(_))
 
   def readText(path: String): Option[String] = {
     val file = resolve(path)
@@ -135,9 +157,9 @@ final class JvmProjectFiles(val root: Path) extends ProjectFiles {
     val _ = Files.move(resolve(from), target)
   }
 
-  def stamp(path: String): Long = {
-    val file = resolve(path)
-    if(Files.isRegularFile(file)) Files.getLastModifiedTime(file).toMillis * 31 + Files.size(file) else -1L
+  def stamp(path: String): Long = inside(path) match {
+    case Some(file) if Files.isRegularFile(file) => Files.getLastModifiedTime(file).toMillis * 31 + Files.size(file)
+    case _ => -1L
   }
 
   def describe: String = root.toString

@@ -21,6 +21,9 @@ final class PropertyGrid private[gui] (gui: Gui) {
 
   /** The share of the width that labels take. */
   def ratio: Float = st.ratio
+
+  /** The width of the column of the editors, in pixels. */
+  def editorWidth: Float = (width - (width * st.ratio).max(0f) - gui.theme.metrics.spacing * 3).max(0f)
 }
 
 /** The two columns of Godot's inspector: labels and editors, with a split
@@ -44,8 +47,11 @@ trait PropertyGrids { this: Gui =>
     * label of the grid: grids of the same label share it.
     *
     * @param ratio the share of the width that labels take at first.
+    * @param labels when given, the labels take the room of the widest of
+    *   them (between a quarter and 55% of the width), until the split is
+    *   dragged: ordinary labels are not cut, as in Godot's inspector.
     */
-  def propertyGrid(label: String, ratio: Float = 0.42f)(body: PropertyGrid => Unit): Unit = {
+  def propertyGrid(label: String, ratio: Float = 0.42f, labels: Seq[String] = Nil)(body: PropertyGrid => Unit): Unit = {
     val id = idOf(label)
     val space = remaining
     // What an enclosing grid had, in locals: a tuple would box them.
@@ -57,6 +63,11 @@ trait PropertyGrids { this: Gui =>
     grid.x = space.x
     grid.width = space.width
     grid.st = state(id)(new PropertyGrids.GridState(ratio))
+    if(labels.nonEmpty && !grid.st.dragged && space.width > 0f) {
+      var widest = 0f
+      labels.foreach(l => widest = widest.max(TextMetrics.width(shown(l), theme.metrics.fontSize)))
+      grid.st.ratio = ((widest + theme.metrics.padding * 2) / space.width).max(0.25f).min(0.55f)
+    }
     pushId(id)
     try column(body(grid))
     finally {
@@ -86,8 +97,10 @@ trait PropertyGrids { this: Gui =>
       wantCursor(CursorShape.ResizeHorizontal)
       drawRect(handle.centerX, handle.y, m.lineWidth, handle.height, faded(c.accent, 0.5f))
     }
-    if((bits & Held) != 0 && g.width > 0f)
+    if((bits & Held) != 0 && g.width > 0f) {
       g.st.ratio = ((mouseX - g.x - gap / 2f) / g.width).max(0.15f).min(0.85f)
+      g.st.dragged = true
+    }
 
     // The editor, in a column of its own.
     pushLayout(Layout.Vertical, editorX, space.y, editorWidth, space.height)
@@ -118,5 +131,7 @@ trait PropertyGrids { this: Gui =>
 }
 
 object PropertyGrids {
-  private[gui] final class GridState(var ratio: Float)
+  private[gui] final class GridState(var ratio: Float) {
+    var dragged = false
+  }
 }

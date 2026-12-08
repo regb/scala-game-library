@@ -162,13 +162,14 @@ class EditorHeadlessSuite extends AnyFunSuite {
       frame = app.capture()
       save(frame, "2-selected")
 
-      // 3. A property changed in the Inspector: rotation, typed.
+      // 3. A property changed in the Inspector: rotation, typed in degrees
+      // as Godot shows it, kept in radians.
       val rotation = ui.propertyBoxes.getOrElse("rotation", fail(s"no rotation field: ${ui.propertyBoxes.keys}"))
       app.click(rotation.centerX, rotation.centerY)
       app.chord(Keys.LeftControl)(Keys.A)
-      app.typeText("0.5")
+      app.typeText("30")
       app.tap(Keys.Enter)
-      assert(start.rotation === 0.5f)
+      assert(start.rotation === math.toRadians(30).toFloat)
       assert(doc.isDirty)
       assert(doc.history.steps._2 === 1)
       frame = app.capture()
@@ -203,7 +204,7 @@ class EditorHeadlessSuite extends AnyFunSuite {
       assert(!doc.isDirty)
       val onDisk = new String(Files.readAllBytes(project.resolve("scenes/main.scene.json")), "UTF-8")
       assert(onDisk === doc.text)
-      assert(onDisk.contains("\"rotation\": 0.5"))
+      assert(onDisk.contains("\"rotation\": 0.5235988"))
       assert(onDisk.contains("\"name\": \"StartPosition\", \"type\": \"Node2D\", \"parent\": \".\""))
       frame = app.capture()
       save(frame, "5-saved")
@@ -243,21 +244,23 @@ class EditorHeadlessSuite extends AnyFunSuite {
       save(frame, "8-stopped")
 
       // 9. An image dragged from the FileSystem dock to the viewport: a
-      // Sprite2D where it is dropped, undone with Ctrl+Z.
+      // Sprite2D where it is dropped, a child of the selected node as in
+      // Godot, undone with Ctrl+Z.
       val image = ui.fileRows.getOrElse("sprites/mobs.png", fail(s"no row for the image: ${ui.fileRows.keys}"))
-      val children = doc.root.get.childCount
+      assert(doc.selection === Vector(start))
+      val children = start.childCount
       val dropAt = Vec2(ui.editBox.x + ui.editBox.width * 0.6f, ui.editBox.y + ui.editBox.height * 0.4f)
       app.drag(Vec2(image.x + 50f, image.centerY), dropAt)
-      assert(doc.root.get.childCount === children + 1, model.log.lines.mkString("\n"))
-      val sprite = doc.root.get.children.last.asInstanceOf[Sprite2D]
+      assert(start.childCount === children + 1, model.log.lines.mkString("\n"))
+      val sprite = start.children.last.asInstanceOf[Sprite2D]
       assert(sprite.texture.map(_.resourcePath).contains("sprites/mobs.png"))
       val expected = ui.camera(doc).toWorld(Vec2(dropAt.x - ui.editBox.x, dropAt.y - ui.editBox.y))
-      assert((sprite.position - expected).norm < 2f / ui.camera(doc).zoom + 1f, s"${sprite.position} vs $expected")
+      assert((sprite.globalPosition - expected).norm < 2f / ui.camera(doc).zoom + 1f, s"${sprite.globalPosition} vs $expected")
       app.steps(3)
       frame = app.capture()
       save(frame, "9-dropped")
       app.chord(Keys.LeftControl)(Keys.Z)
-      assert(doc.root.get.childCount === children)
+      assert(start.childCount === children)
       assert(!doc.isDirty)
 
       assert(problems.isEmpty, problems.mkString("\n"))

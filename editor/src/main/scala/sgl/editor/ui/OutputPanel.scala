@@ -1,9 +1,19 @@
 package sgl.editor.ui
 
-import sgl.editor.model.LogLevel
+import sgl.editor.gui._
+import sgl.editor.model.{LogLevel, LogLine}
 
-/** Godot's Output panel: what the editor and the game say, newest last. */
+/** Godot's Output panel: what the editor and the game say, newest last,
+  * with its filter of messages and its toggles of messages, warnings and
+  * errors (with their counts).
+  */
 object OutputPanel {
+
+  /** The lines shown for a filter and the levels on. */
+  def shown(lines: Vector[LogLine], filter: String, levels: Set[LogLevel]): Vector[LogLine] = {
+    val f = filter.trim.toLowerCase
+    lines.filter(l => levels.contains(l.level) && (f.isEmpty || l.text.toLowerCase.contains(f)))
+  }
 
   def draw(ui: EditorUi): Unit = {
     val gui = ui.gui
@@ -13,17 +23,29 @@ object OutputPanel {
       gui.space(gui.theme.metrics.padding)
       if(gui.toolButton("Clear")) ui.model.log.clear()
       gui.tooltip("Clear Output")
-      gui.statusText(s"${lines.size} lines")
+      ui.outputFilter = gui.filterField("output filter", ui.outputFilter, hint = "Filter Messages")
+      def toggle(level: LogLevel, icon: Icon, name: String): Unit = {
+        val count = lines.count(_.level == level)
+        val on = ui.outputLevels.contains(level)
+        if(gui.toolButton(icon, s"$count##$name", on, true)) {
+          ui.outputLevels = if(on) ui.outputLevels - level else ui.outputLevels + level
+        }
+        gui.tooltip(s"Toggle visibility of $name")
+      }
+      toggle(LogLevel.Info, Icon.File, "standard messages")
+      toggle(LogLevel.Warning, Icon.Warning, "warnings")
+      toggle(LogLevel.Error, Icon.Error, "errors")
     }
+    val visible = shown(lines, ui.outputFilter, ui.outputLevels)
     // Read only, selectable, copied with Ctrl+C; it stays at its end.
-    val texts = lines.map { line =>
+    val texts = visible.map { line =>
       line.level match {
         case LogLevel.Error => s"ERROR: ${line.text}"
         case LogLevel.Warning => s"WARNING: ${line.text}"
         case LogLevel.Info => line.text
       }
     }
-    gui.textView("output", texts, lineColor = i => lines(i).level match {
+    gui.textView("output", texts, lineColor = i => visible(i).level match {
       case LogLevel.Error => c.error
       case LogLevel.Warning => c.warning
       case LogLevel.Info => null

@@ -351,4 +351,43 @@ class PackedSceneSuite extends AnyFunSuite {
     assert(loaded.toVector === Vector("boom.ogg"), "the cached loader loads once")
     assert(loader.load("Texture", "x.png").isLeft)
   }
+
+  test("a node added among the children of an instance is saved with its index, and comes back there") {
+    val loader = gameLoader
+    val level = loader.loadScene("level.scene.json").instantiate()
+    val coin = level.getNode[Coin]("Coin2")
+    // Before the coin's own Life: saved with its index.
+    val halo = new Node2D
+    halo.name = "Halo"
+    coin.addChild(halo)
+    coin.moveChild(halo, 1)
+    halo.owner = Some(level)
+    // After every node of the coin: appended, no index needed.
+    val tail = new Node2D
+    tail.name = "Tail"
+    coin.addChild(tail)
+    tail.owner = Some(level)
+    assert(coin.children.map(_.name) === Vector("Sprite", "Halo", "Life", "Tail"))
+    val packed = loader.pack(level, "level.scene.json")
+    val nodes = packed.data.nodes
+    assert(nodes.find(_.name == "Halo").flatMap(_.index).contains(1))
+    assert(nodes.find(_.name == "Tail").flatMap(_.index).isEmpty)
+    assert(nodes.find(_.name == "Glow").flatMap(_.index).isEmpty, "the only child of a node of the instance needs none")
+    assert(packed.write.contains("\"parent\": \"Coin2\", \"index\": 1"))
+    val again = loaderWith("coin.scene.json" -> coinScene, "level.scene.json" -> packed.write)
+      .loadScene("level.scene.json").instantiate()
+    assert(again.getNode[Coin]("Coin2").children.map(_.name) === Vector("Sprite", "Halo", "Life", "Tail"))
+    assert(loader.pack(level, "level.scene.json").write === packed.write)
+    // The scene of the engine's test, which has none, is written as before.
+    assert(gameLoader.loadScene("level.scene.json").write === levelScene)
+  }
+
+  test("an index that is not a whole number, negative, or on the root is refused") {
+    def nodes(extra: String) = s"""{"format": 1, "nodes": [{"name": "R", "type": "Node"}, $extra]}"""
+    def error(text: String): String = intercept[SceneError](SceneData.parse(text)).getMessage
+    assert(error(nodes("""{"name": "A", "type": "Node", "parent": ".", "index": -1}""")).contains("index"))
+    assert(error(nodes("""{"name": "A", "type": "Node", "parent": ".", "index": 0.5}""")).contains("index"))
+    assert(error("""{"format": 1, "nodes": [{"name": "R", "type": "Node", "index": 0}]}""").contains("index"))
+    assert(SceneData.parse(nodes("""{"name": "A", "type": "Node", "parent": ".", "index": 3}""")).nodes(1).index.contains(3))
+  }
 }

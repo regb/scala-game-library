@@ -36,7 +36,7 @@ class QaModelSuite extends AnyFunSuite {
     }
   }
 
-  ignore("KNOWN BUG: Save As with an empty name is refused, not written to a hidden '.scene.json'") {
+  test("Save As with an empty name is refused, not written to a hidden '.scene.json'") {
     val m = model()
     val doc = m.newScene()
     assert(SceneEdits.addNode(doc, "Node2D").isRight)
@@ -45,7 +45,7 @@ class QaModelSuite extends AnyFunSuite {
     assert(!m.files.exists(".scene.json"))
   }
 
-  ignore("KNOWN BUG: Save As does not silently overwrite a scene of the project that is not open") {
+  test("Save As does not silently overwrite a scene of the project that is not open") {
     val m = model()
     val coin = m.files.readText("scenes/coin.scene.json")
     val doc = m.newScene()
@@ -56,7 +56,7 @@ class QaModelSuite extends AnyFunSuite {
     assert(m.files.readText("scenes/coin.scene.json") === coin)
   }
 
-  ignore("KNOWN BUG: a scene with unsaved changes that changes on disk is flagged, not silently overwritten at the next save") {
+  test("a scene with unsaved changes that changes on disk is flagged, not silently overwritten at the next save") {
     val m = model()
     val doc = open(m, "scenes/wired.scene.json")
     doc.execute(SetProperty(doc, node(doc, "Box"), "rotation", 1f))
@@ -178,7 +178,7 @@ class QaModelSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // The inspector's model.
 
-  ignore("KNOWN BUG: a node inside an instance has no revert arrow for what its scene sets, and revert gives the scene's value") {
+  test("a node inside an instance has no revert arrow for what its scene sets, and revert gives the scene's value") {
     val (_, doc) = EditorTestKit.openMain(model())
     val sprite = node(doc, "Coin1/Sprite")
     val texture = prop(doc, sprite, "texture")
@@ -268,7 +268,7 @@ class QaModelSuite extends AnyFunSuite {
     assert((c.toWorld(c.toScreen(Vec2(3000, -4000))) - Vec2(3000, -4000)).norm < 1f)
   }
 
-  ignore("KNOWN BUG: a child selected before its parent moves once with it, not twice") {
+  test("a child selected before its parent moves once with it, not twice") {
     val doc = open(model(), "scenes/wired.scene.json")
     val box = node(doc, "Box").asInstanceOf[Node2D]
     val inner = node(doc, "Box/Inner").asInstanceOf[Node2D]
@@ -278,7 +278,7 @@ class QaModelSuite extends AnyFunSuite {
     assert(inner.globalPosition === Vec2(65, 5), "the child moved twice")
   }
 
-  ignore("KNOWN BUG: a parent and its child scaled together: the child is scaled once, by its parent") {
+  test("a parent and its child scaled together: the child is scaled once, by its parent") {
     val doc = open(model(), "scenes/wired.scene.json")
     val box = node(doc, "Box").asInstanceOf[Node2D]
     val inner = node(doc, "Box/Inner").asInstanceOf[Node2D]
@@ -288,7 +288,7 @@ class QaModelSuite extends AnyFunSuite {
     assert(inner.scale === Vec2(1, 1), "the child is scaled by itself and by its parent")
   }
 
-  ignore("KNOWN BUG: with snap on, a click on a node without moving the mouse does not move it") {
+  test("with snap on, a click on a node without moving the mouse does not move it") {
     val doc = open(model(), "scenes/wired.scene.json")
     val inner = node(doc, "Box/Inner").asInstanceOf[Node2D]
     // Inner is at (55, 5), off the grid of 8.

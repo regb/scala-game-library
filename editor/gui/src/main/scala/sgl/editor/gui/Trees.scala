@@ -90,6 +90,9 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
   private var scrollToKey: Any = null
   private var buttonsWidth = 0f
   private var buttonsWidthNext = 0f
+  // The buttons of each row in the last frame: a label is cut only by the
+  // buttons of its own row, as in Godot.
+  private val rowButtons = mutable.HashMap.empty[Any, Int]
   private var contentWidthNext = 0f
   // The keys of the rows over each depth while rows are declared, and the
   // last known parent of the selected rows and of their ancestors: a row
@@ -163,6 +166,7 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     depths(index) = depth
     hasChildrenFlags(index) = hasChildren
     lastKey = key
+    if(index > 0 && lastVisible) rowButtons(rows(index - 1)) = buttonsOnRow
     buttonsOnRow = 0
     // Where it is in the tree, for the selection and for drops.
     if(depth >= ancestors.length) ancestors = java.util.Arrays.copyOf(ancestors.asInstanceOf[Array[AnyRef]], (depth + 1) * 2).asInstanceOf[Array[Any]]
@@ -202,8 +206,9 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
       if(hasChildren) gui.drawArrow(arrowBox.centerX, arrowBox.centerY, m.fontSize * 0.5f, open, c.textDim)
       val iconRoom = if(icon != null) m.iconSize + gui.px(4f) else 0f
       if(icon != null) gui.drawIcon(icon, arrowBox.right + gui.px(2f), y + (rowHeight - m.iconSize) / 2f, m.iconSize)
+      val ownButtons = rowButtons.get(key).fold(buttonsWidth)(n => if(n == 0) 0f else n * rowHeight + m.padding)
       val labelBox = Box(arrowBox.right + gui.px(2f) + iconRoom, y,
-        (box.right - arrowBox.right - gui.px(2f) - iconRoom - buttonsWidth).max(0f), rowHeight)
+        (box.right - arrowBox.right - gui.px(2f) - iconRoom - ownButtons).max(0f), rowHeight)
       if(scroll.horizontal) {
         val natural = labelBox.x + TextMetrics.width(label, m.fontSize) + m.padding + buttonsWidth - view.x + scroll.offsetX
         contentWidthNext = contentWidthNext.max(natural)
@@ -483,6 +488,8 @@ final class TreeView[K] private[gui] (val id: Long, gui: Gui) {
     resolveCandidate()
     val m = gui.theme.metrics
     val count = rows.length
+    if(count > 0 && lastVisible) rowButtons(rows(count - 1)) = buttonsOnRow
+    if(rowButtons.size > 4 * count + 64) rowButtons.filterInPlace((k, _) => rows.contains(k))
     val content = count * rowHeight
 
     // Holding a row: a drag once the mouse moves far enough.

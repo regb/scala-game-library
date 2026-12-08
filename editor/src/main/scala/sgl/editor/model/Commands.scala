@@ -72,7 +72,8 @@ object SetProperty {
 
 /** Adds a node, with what is below it, to the scene: a new node, a
   * duplicate, an instance of another scene. Without a parent, it becomes
-  * the root of an empty scene.
+  * the root of an empty scene; an instance made root makes the scene inherit
+  * its scene, as Godot's "New Inherited Scene".
   *
   * Owners are set as Godot sets them: the scene root owns the node and the
   * nodes below it that have no owner; the nodes an instance made keep the
@@ -81,16 +82,21 @@ object SetProperty {
 final class AddNode(doc: SceneDocument, val parent: Option[Node], val node: Node, where: Insert = Insert.End, label: String = "")
     extends EditCommand {
   private val plannedOwners: Vector[(Node, Option[Node])] = node.selfAndDescendants.map(n => n -> n.owner).toVector
+  private val instancedScene: String = node.sceneFilePath
 
   def name: String = if(label.nonEmpty) label else s"Add ${node.name}"
 
   def run(): Unit = parent match {
     case None =>
       if(doc.root.isDefined) throw new IllegalStateException("The scene already has a root")
-      doc.setRoot(Some(node))
-      // The nodes of an instance made root are the scene's own.
-      node.selfAndDescendants.foreach(n => if(n ne node) n.owner = Some(node))
+      if(instancedScene.nonEmpty) {
+        // The scene inherits the instanced one: the nodes it made are its
+        // own already, those of the instances in it stay theirs.
+        node.sceneInheritedPath = instancedScene
+        node.sceneFilePath = ""
+      } else node.selfAndDescendants.foreach(n => if((n ne node) && n.owner.isEmpty) n.owner = Some(node))
       node.owner = None
+      doc.setRoot(Some(node))
     case Some(p) =>
       val sceneRoot = doc.root.getOrElse(throw new IllegalStateException("The scene has no root"))
       p.addChild(node)
@@ -102,7 +108,12 @@ final class AddNode(doc: SceneDocument, val parent: Option[Node], val node: Node
   }
 
   def undo(): Unit = parent match {
-    case None => doc.setRoot(None)
+    case None =>
+      doc.setRoot(None)
+      if(instancedScene.nonEmpty) {
+        node.sceneFilePath = instancedScene
+        node.sceneInheritedPath = ""
+      }
     case Some(p) => if(node.getParent eq p) p.removeChild(node)
   }
 }
@@ -216,50 +227,72 @@ final class Rename(val node: Node, val newName: String) extends EditCommand {
   def undo(): Unit = node.name = oldName
 }
 
-/** Adds a node to a group saved with the scene, or removes it. */
+/** Adds a node to a group saved with the scene, or removes it. Undo gives
+  * the groups back in their order, which the scene file keeps.
+  */
 final class SetGroup(val node: Node, val group: String, val add: Boolean) extends EditCommand {
-  private var wasIn = false
-  private var wasPersistent = false
+  private var before: Vector[(String, Boolean)] = Vector.empty
   def name: String = if(add) s"Add to group $group" else s"Remove from group $group"
   def run(): Unit = {
-    wasIn = node.isInGroup(group)
-    wasPersistent = node.persistentGroups.contains(group)
+    val saved = node.persistentGroups.toSet
+    before = node.groups.map(g => g -> saved(g))
     if(add) node.addToGroup(group, persistent = true) else node.removeFromGroup(group)
   }
   def undo(): Unit = {
-    node.removeFromGroup(group)
-    if(wasIn) node.addToGroup(group, persistent = wasPersistent)
+    node.groups.foreach(node.removeFromGroup)
+    before.foreach((g, persistent) => node.addToGroup(g, persistent))
   }
 }
 
 /** A connection of a signal to a slot by name, as a scene file holds one. */
-final case class SlotConnection(from: Node, signal: String, to: Node, slot: String, oneShot: Boolean = false)
+final case class SlotConnection(from: Node, signal: String, to: Node, slot: String, oneShot: Boolean = false, deferred: Boolean = false)
 
 /** Connects a signal of a node to a slot of another, saved with the scene. */
 final class Connect(doc: SceneDocument, val connection: SlotConnection) extends EditCommand {
-  private var made: Option[Connection] = None
   def name: String = s"Connect ${connection.signal} to ${connection.slot}"
   def run(): Unit = {
     val c = connection
-    made = Some(doc.registry.connect(c.from, c.signal, c.to, c.slot, c.oneShot).fold(e => throw new IllegalArgumentException(e), identity))
+    val _ = doc.registry.connect(c.from, c.signal, c.to, c.slot, c.oneShot, None, c.deferred)
+      .fold(e => throw new IllegalArgumentException(e), identity)
   }
-  def undo(): Unit = {
-    made.foreach(_.disconnect())
-    made = None
-  }
+  // Found again by its ends: an undo of a Disconnect may have made it anew.
+  def undo(): Unit = Connections.find(doc, connection).foreach(_.disconnect())
 }
 
-/** Disconnects a saved connection. */
+/** Disconnects a saved connection. Undo makes it again as it was (one-shot,
+  * deferred, the scene that made it) at its place among the connections of
+  * the signal, which the scene file keeps: those after it are made again
+  * after it.
+  */
 final class Disconnect(doc: SceneDocument, val connection: SlotConnection) extends EditCommand {
-  private var origin: Option[Node] = None
+  private final case class Made(persist: Connection.Persist, oneShot: Boolean, deferred: Boolean)
+  private var removed: Option[Made] = None
+  private var after: Vector[Made] = Vector.empty
+
   def name: String = s"Disconnect ${connection.signal} from ${connection.slot}"
-  def run(): Unit = Connections.find(doc, connection).foreach { found =>
-    origin = found.persist.flatMap(_.origin)
-    found.disconnect()
+
+  private def made(c: Connection): Option[Made] = c.persist.map(p => Made(p, c.oneShot, c.deferred))
+
+  def run(): Unit = {
+    val all = Connections.ofSignal(doc, connection.from, connection.signal)
+    val at = all.indexWhere(c => c.persist.exists(p => (p.target eq connection.to) && p.slot == connection.slot))
+    if(at >= 0) {
+      removed = made(all(at))
+      after = all.drop(at + 1).flatMap(made)
+      all(at).disconnect()
+    } else removed = None
   }
-  def undo(): Unit = {
+
+  def undo(): Unit = removed.foreach { r =>
     val c = connection
-    val _ = doc.registry.connect(c.from, c.signal, c.to, c.slot, c.oneShot, origin)
+    def connect(m: Made): Unit = {
+      val _ = doc.registry.connect(c.from, c.signal, m.persist.target, m.persist.slot, m.oneShot, m.persist.origin, m.deferred)
+    }
+    val later = Connections.ofSignal(doc, c.from, c.signal)
+      .filter(x => x.persist.exists(p => after.exists(a => (a.persist.target eq p.target) && a.persist.slot == p.slot)))
+    later.foreach(_.disconnect())
+    connect(r)
+    after.foreach(connect)
   }
 }
 
@@ -282,8 +315,14 @@ object Connections {
       }
     }.getOrElse(Vector.empty)
 
+  /** The saved connections of one signal of a node, in their order. */
+  def ofSignal(doc: SceneDocument, node: Node, signal: String): Vector[Connection] =
+    doc.typeOf(node).flatMap(_.signal(signal))
+      .map(_.signalOf(node).connections.filter(c => c.isConnected && c.persist.isDefined))
+      .getOrElse(Vector.empty)
+
   def describe(info: SignalInfo[Node], c: Connection): Option[SlotConnection] = (c.signal.emitter, c.persist) match {
-    case (Some(from), Some(p)) => Some(SlotConnection(from, info.name, p.target, p.slot, c.oneShot))
+    case (Some(from), Some(p)) => Some(SlotConnection(from, info.name, p.target, p.slot, c.oneShot, c.deferred))
     case _ => None
   }
 
