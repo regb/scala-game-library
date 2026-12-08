@@ -387,3 +387,77 @@ that one game is the whole application. An engine can hide that, which is what `
 - **Experimental.** Everything stays on the branch `worktree-editor-design`: nothing is pushed or
   merged. Changes to `core` are kept to the minimum, and each one is listed in the table above.
   Existing engines keep their public API.
+
+## Results of the stress test (2026-12-08)
+
+Phases 0 to 4 of the plan are built on the branch, with **no change to `core/` or `backends/`**.
+The claim holds: a second engine with a different abstraction, and a full editor on top of it,
+fit on core as it is. What follows is what it cost and where core was worked around.
+
+### What was built
+
+| Part | Target | State |
+| --- | --- | --- |
+| Shared renderer `sgl.render` | `//engines/render:sgl-render` | Moved out of GameObject, which is now a thin adapter with its public names unchanged. `Frame`, render targets, bloom |
+| Node engine `sgl.engine.scenetree` | `//engines/scenetree:sgl-scenetree` | Nodes, signals, `NodeType.derived`, JSON scenes with instances, overrides and inherited scenes, 2D drawing nodes, `Control`s, areas and bodies, audio. JVM, Scala.js and Scala Native compile; JVM and headless GL are tested |
+| Example | `//engines/scenetree/examples/dodge` | Dodge the Creeps from four scene files, with `desktop-lwjgl`, `html5`, `desktop-native` and `editor` targets |
+| GUI toolkit `sgl.editor.gui` | `//editor/gui:sgl-editor-gui` | Immediate mode: docking, trees, property grid, fields, menus, modals, text views, icons |
+| Editor `sgl.editor` | `//editor`, macro `sgl_editor` | Scene documents with undo, Scene/FileSystem/Inspector/Node/Output docks, 2D viewport with gizmos, embedded Play with pause, step and a remote tree |
+
+Each part went through build, an adversarial QA pass that pinned defects as ignored tests, and a
+fix pass. `bazel test //editor/... //engines/...` runs 13 targets.
+
+### Answers to the open questions
+
+- **Where the shared renderer goes:** a target next to the engines (`//engines/render`). Both
+  engines and the editor depend on it and nothing in core had to move. It is still true that an
+  engine needs more than core to draw anything batched: the honest statement is "core plus
+  `sgl-render`".
+- **One process for Play:** works. Isolation held under QA (a running game cannot change the
+  edited documents). A game that hangs still hangs the editor.
+- **Immediate-mode GUI:** kept. The toolkit is about as large as the editor that uses it.
+- **Where it lives:** in this repository, on the branch.
+
+### The table "What this asks of core", corrected
+
+| Need | Outcome |
+| --- | --- |
+| Draw 2D from a second engine | Solved by extraction, without core |
+| Draw into part of the window | `RenderTarget` in the shared renderer, on core's framebuffer calls. **Two gaps remain:** framebuffers have no depth attachment (3D in a viewport is not possible), and blending into a transparent target is wrong without premultiplied output, which needs a change in core's `VertexBatch` shader. Targets are cleared opaque for now and two tests are ignored |
+| Asset by path | **Worked around, badly.** The engine guesses the build's layout (`text/<path>`, `raw-image/`, `audio/`) and uses the `private[sgl]` `AssetFactory`. Core should load any asset kind by project path |
+| Assets added while the editor runs | Not possible: assets are packaged at build time. The editor reads scene text from the source tree through its own `ProjectFiles`, but a new texture needs a rebuild |
+| Mouse cursor shape | Missing. The toolkit computes `wantedCursor` and nobody can apply it |
+| Window title | Missing. The scene name and its unsaved mark are not in the title |
+| Window close request | Missing. The generated `EditorMain` installs a GLFW callback itself, which is backend code in an application. Core should let an app veto a close |
+| Meta key | Missing from core's keys; shortcuts are Ctrl only |
+| Audio end | Not reported by core; `AudioStreamPlayer.finished` is estimated |
+| Gradients in the painter | Missing in `Painter2D` |
+| Text editing, clipboard, key repeat | Sufficient as they are |
+| One input consumer per app | No change needed; `SceneTree` and `TreeHost` hide it, and two trees share a window |
+
+### Build findings
+
+- A library that defines macros needs `build_ijar = False`.
+- On Scala.js the standard library on the link path is 3.1.3 (through scalajs-dom) while the
+  compiler is 3.3.8, so `.nn` does not link. The engine has its own `Nulls.scala`.
+- In Scala 3.3 a registry and the `given NodeType`s it reads must not sit in the same object:
+  their lazy vals deadlock.
+- `sgl_editor` works as designed: it generates `EditorMain` mixing the game's abstract app with
+  `EditorApp`, and the game's own targets do not depend on `//editor`.
+
+### Friction inside the new engine, found by writing the editor
+
+- `SceneView` owns its tree, so the editor draws its headless document tree by calling the
+  canvas drawer itself.
+- `SceneTreeApp.create` does everything at once; the editor wants the resources without the
+  hosting.
+- An exception does not say which node was running; the editor reads it from the stack.
+- Drawing is queued, so an exception in a node's `draw` surfaces at the end of the frame.
+
+### Where it differs from Godot today
+
+Compiled Scala classes instead of scripts, with a rebuild on code change; JSON scene files; no
+script editor, 3D, animation or tile map editors; no file dialogs, folders, rulers or guides;
+saving a scene clears the undo history of the other open scenes that instance it; no cursor
+shapes or window title (core). The window-close prompt compiles and its logic is tested, but the
+real close button was not exercised.
