@@ -183,7 +183,7 @@ class QaSceneSuite extends AnyFunSuite {
     assert(l.pack(back).write === text)
   }
 
-  test("KNOWN BUG: a scene whose root is an instance (inherited scene) packs back as an instance") {
+  test("a scene whose root is an instance (inherited scene) packs back as an instance") {
     val gold = scene(
       """{"name": "GoldCoin", "instance": {"res": 1}, "props": {"value": 50}},
         |{"name": "Sprite", "parent": ".", "props": {"zIndex": 2}}""".stripMargin,
@@ -210,7 +210,7 @@ class QaSceneSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Values.
 
-  test("KNOWN BUG: NaN and infinite floats: either saved, or the error names the node and the property") {
+  test("NaN and infinite floats: either saved, or the error names the node and the property") {
     val l = loader()
     val root = new Node
     root.name = "R"
@@ -226,7 +226,7 @@ class QaSceneSuite extends AnyFunSuite {
     }
   }
 
-  test("KNOWN BUG: a node whose default value is NaN can be saved without being touched") {
+  test("a node whose default value is NaN can be saved without being touched") {
     val l = loader()
     val n = new QaNanDefault
     n.name = "N"
@@ -235,7 +235,7 @@ class QaSceneSuite extends AnyFunSuite {
     assert(!text.get.contains("ratio"), "NaN is the default and should not be written")
   }
 
-  test("KNOWN BUG: a Long beyond 2^53 is saved and loaded back unchanged, or refused when saving") {
+  test("a Long beyond 2^53 is saved and loaded back unchanged, or refused when saving") {
     val l = loader()
     val v = new QaValues
     v.name = "V"
@@ -262,7 +262,7 @@ class QaSceneSuite extends AnyFunSuite {
     assert(l.pack(leaf).write.contains("\"baseProp\": 1"))
   }
 
-  test("KNOWN BUG: a node of a class without a NodeType is not saved silently as its registered ancestor") {
+  test("a node of a class without a NodeType is not saved silently as its registered ancestor") {
     val l = loader()
     val root = new Node2D
     root.name = "R"
@@ -287,11 +287,13 @@ class QaSceneSuite extends AnyFunSuite {
     assert(m.contains("outer.json") && m.contains("bad.json") && m.contains("'value'") && m.contains("'B'"), m)
   }
 
-  test("errors: unknown type, unknown property, override of a missing node, bad slot") {
+  test("errors: unknown type, unknown property (a warning), override of a missing node, bad slot") {
     def err(text: String): String = intercept[SceneError](loader("x.json" -> text).loadScene("x.json").instantiate()).getMessage
     val m1 = err(scene("""{"name": "R", "type": "Node"}, {"name": "K", "type": "game.Nope", "parent": "."}"""))
     assert(m1.contains("x.json") && m1.contains("'K'") && m1.contains("game.Nope"), m1)
-    val m2 = err(scene("""{"name": "R", "type": "Node2D", "props": {"speed": 1}}"""))
+    val (_, warnings) = loader("x.json" -> scene("""{"name": "R", "type": "Node2D", "props": {"speed": 1}}"""))
+      .loadScene("x.json").instantiateWithWarnings()
+    val m2 = warnings.map(_.getMessage).mkString
     assert(m2.contains("'speed'") && m2.contains("node '.'"), m2)
     val m3 = err(scene("""{"name": "R", "type": "Node"}, {"name": "Ghost", "parent": "."}"""))
     assert(m3.contains("'Ghost'"), m3)

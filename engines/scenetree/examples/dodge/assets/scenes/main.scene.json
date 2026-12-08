@@ -14,6 +14,10 @@
     {"name": "ColorRect", "type": "ColorRect", "parent": ".", "props": {
       "anchorRight": 1,
       "anchorBottom": 1,
+      "offsetLeft": -16,
+      "offsetTop": -16,
+      "offsetRight": 16,
+      "offsetBottom": 16,
       "color": [0.21, 0.33, 0.4, 1]
     }},
     {"name": "Camera2D", "type": "Camera2D", "parent": ".", "props": {

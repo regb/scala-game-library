@@ -76,12 +76,14 @@ object Json {
     catch { case e: json.ParseException => throw new ParseError(e.getMessage) }
   }
 
-  /** Writes a number the way a person would: `140`, not `140.0`. */
+  /** Writes a number the way a person would: `140`, not `140.0`, and whole
+    * numbers up to 2^53, where doubles hold every integer, in full.
+    */
   def writeNumber(value: Double): String = {
     if(value.isNaN || value.isInfinite) {
       throw new IllegalArgumentException(s"JSON has no representation for $value")
     }
-    if(value == math.rint(value) && math.abs(value) < 1e15) value.toLong.toString
+    if(value == math.rint(value) && math.abs(value) <= 9.007199254740992e15) value.toLong.toString
     else value.toString
   }
 

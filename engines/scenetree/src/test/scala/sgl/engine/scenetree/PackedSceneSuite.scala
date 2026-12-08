@@ -265,10 +265,14 @@ class PackedSceneSuite extends AnyFunSuite {
     val unknownType = errorOf("a.json" -> scene("""{"name": "R", "type": "Node2D"}, {"name": "X", "type": "game.Nope", "parent": "."}"""))("a.json")
     assert(unknownType.getMessage === "a.json, node 'X': unknown node type 'game.Nope'")
 
-    val unknownProperty = errorOf("a.json" -> scene(s"""{"name": "R", "type": "Node2D"},
-      {"name": "P", "type": "$PlayerType", "parent": ".", "props": {"sped": 1}}"""))("a.json")
+    // An unknown property is skipped with a warning, as Godot does.
+    val (loaded, warnings) = loaderWith("a.json" -> scene(s"""{"name": "R", "type": "Node2D"},
+      {"name": "P", "type": "$PlayerType", "parent": ".", "props": {"sped": 1, "speed": 3}}""")).loadScene("a.json").instantiateWithWarnings()
+    val unknownProperty = warnings.head
+    assert(warnings.size === 1)
     assert(unknownProperty.getMessage === s"a.json, node 'P', property 'sped': $PlayerType has no property 'sped'")
     assert(unknownProperty.nodePath.contains("P") && unknownProperty.property.contains("sped"))
+    assert(loaded.getNode[Player]("P").speed === 3f, "the other properties are read")
 
     val badValue = errorOf("a.json" -> scene("""{"name": "R", "type": "Node2D", "props": {"position": [1]}}"""))("a.json")
     assert(badValue.getMessage === "a.json, node '.', property 'position': expected an array of two numbers [x, y], got an array")

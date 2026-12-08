@@ -49,7 +49,41 @@ object CrossSmoke {
     (1 to 40).foreach(_ => tree.frame(1f / 60))
     check(coinNode.isFreed, "timer and queueFree")
     check(scene.childCount == 1, "freed child removed")
+    runtimeClasses()
     println("scenetree smoke ok")
+  }
+
+  // What uses classes at runtime: the checks of connections, the exact type
+  // of a node, findChildren by class name, and copies.
+  private def runtimeClasses(): Unit = {
+    val registry = FixRegistry.registry
+    val player = new Player
+    val watcher = new Watcher
+    val coinNode = new Coin
+    check(registry.connect(player, "hit", player, "onCoinPicked").isLeft, "an Int signal to a Node slot")
+    check(registry.connect(coinNode, "picked", watcher, "onPlayer").isRight, "a Node signal to a Player slot")
+    check(registry.connect(player, "hit", watcher, "onAnything").isRight, "an Int signal to an Any slot")
+    player.hit.emit(2)
+    check(watcher.anything == Vector(2), "an Int to Any")
+    check(registry.exactTypeOf(new Node2D { override def toString = "anonymous" }).isRight, "an anonymous class")
+    check(registry.exactTypeOf(new Goblin).isRight && registry.exactTypeOf(player).isRight, "exact types")
+    val root = new Node2D
+    root.name = "Root"
+    root.addChild(player)
+    player.owner = Some(root)
+    player.uniqueNameInOwner = true
+    check(root.findChildren("*", "Node2D") == Vector(player) && root.findChildren("*", "CanvasItem") == Vector(player), "findChildren")
+    check(root.getNode[Node]("%Player") eq player, "unique name")
+    val copy = root.duplicate(registry)
+    check(copy.getNode[Player]("%Player").isInstanceOf[Player], "duplicate")
+    val values = new QaValues
+    values.name = "V"
+    values.f = Float.NaN
+    values.l = Long.MaxValue
+    val loader = SceneLoader.inMemory(registry, Map.empty)
+    val text = loader.pack(values).write
+    val back = loader.parse(text).instantiate().asInstanceOf[QaValues]
+    check(back.f.isNaN && back.l == Long.MaxValue, s"NaN and a big Long, from $text")
   }
 
   def main(args: Array[String]): Unit = run()

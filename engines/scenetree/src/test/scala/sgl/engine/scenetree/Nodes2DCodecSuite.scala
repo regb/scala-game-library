@@ -50,6 +50,8 @@ class Nodes2DCodecSuite extends AnyFunSuite {
 
     val line = new Line2D
     line.points = Vector(Vec2(0, 0), Vec2(5, 5)); line.closed = true; line.width = 2.5f; line.defaultColor = Pink
+    line.jointMode = LineJointMode.Round; line.beginCapMode = LineCapMode.Box; line.endCapMode = LineCapMode.Round
+    line.sharpLimit = 3f; line.roundPrecision = 4
 
     val control = new Control
     control.anchorLeft = 0.1f; control.anchorTop = 0.2f; control.anchorRight = 0.3f; control.anchorBottom = 0.4f
@@ -57,6 +59,7 @@ class Nodes2DCodecSuite extends AnyFunSuite {
     control.growHorizontal = GrowDirection.Both; control.growVertical = GrowDirection.Begin
     control.rotation = 0.25f; control.scale = Vec2(2, 2); control.pivotOffset = Vec2(3, 3)
     control.customMinimumSize = Vec2(7, 8); control.clipContents = true; control.mouseFilter = MouseFilter.Ignore
+    control.focusMode = FocusMode.All
     control.sizeFlagsHorizontal = Control.SizeExpandFill; control.sizeFlagsVertical = Control.SizeShrinkEnd
     control.sizeFlagsStretchRatio = 2f; control.modulate = Pink; control.selfModulate = Color.Black
 
@@ -70,6 +73,7 @@ class Nodes2DCodecSuite extends AnyFunSuite {
     label.text = "two\nlines"; label.fontSize = 30; label.fontColor = Pink
     label.horizontalAlignment = HorizontalAlignment.Right; label.verticalAlignment = VerticalAlignment.Bottom
     label.autowrapMode = AutowrapMode.Word; label.uppercase = true; label.clipText = true
+    label.visibleCharacters = 3
 
     val textureRect = new TextureRect
     textureRect.texture = Some(texture("c.png")); textureRect.stretchMode = StretchMode.KeepAspectCovered

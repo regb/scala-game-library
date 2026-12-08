@@ -239,6 +239,8 @@ class Main extends Node {
   private def getViewport: Vec2 = tree.viewportSize
 
   override def process(delta: Float): Unit = {
+    // The background reaches 16 pixels past the screen (main.scene.json), so
+    // that the shake does not uncover the edges.
     if(shake > 0f) {
       shake = (shake - delta).max(0f)
       val amount = 8f * shake

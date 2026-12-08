@@ -117,7 +117,7 @@ final class CanvasContext private[scenetree] (val painter: Painter2D) {
     region: Option[Rect2] = None,
     flipH: Boolean = false,
     flipV: Boolean = false
-  ): Unit = (texture.handle, texture.size) match {
+  ): Unit = if(texture.isMissing) missing(rect, modulate) else (texture.handle, texture.size) match {
     case (Some(handle), Some(size)) if size.x > 0 && size.y > 0 =>
       val src = region.getOrElse(Rect2(Vec2(0, 0), size))
       var u0 = src.x / size.x
@@ -132,6 +132,34 @@ final class CanvasContext private[scenetree] (val painter: Painter2D) {
     case _ => ()
   }
 
+  // What a texture that failed to load shows: a magenta and black checker,
+  // as Godot shows a missing texture.
+  private def missing(rect: Rect2, modulate: Color): Unit = {
+    val r = rect.abs
+    val cells = 4
+    val w = r.width / cells
+    val h = r.height / cells
+    var j = 0
+    while(j < cells) {
+      var i = 0
+      while(i < cells) {
+        val color = if((i + j) % 2 == 0) CanvasContext.MissingColor else Color.Black
+        val p = Vec2(r.x + i * w, r.y + j * h)
+        painter.quad(current(p), current(Vec2(p.x + w, p.y)), current(Vec2(p.x + w, p.y + h)), current(Vec2(p.x, p.y + h)), colored(color * modulate))
+        i += 1
+      }
+      j += 1
+    }
+  }
+
+  /** A filled triangle. */
+  def triangle(a: Vec2, b: Vec2, c: Vec2, color: Color): Unit =
+    painter.triangle(current(a), current(b), current(c), colored(color))
+
+  /** A filled quadrilateral, its corners in order around it. */
+  def quad(a: Vec2, b: Vec2, c: Vec2, d: Vec2, color: Color): Unit =
+    painter.quad(current(a), current(b), current(c), current(d), colored(color))
+
   /** One line of text with the built-in font, `position` being the top left
     * of its line. It follows the position and the scale of the transform, not
     * its rotation.
@@ -143,6 +171,16 @@ final class CanvasContext private[scenetree] (val painter: Painter2D) {
 object CanvasContext {
   /** The size of text when none is given, Godot's default font size. */
   val DefaultFontSize: Float = 16f
+
+  /** What a texture that could not be loaded is drawn with, with black. */
+  val MissingColor: Color = Color(1f, 0f, 1f)
+
+  /** From the top of a line of text to its baseline, for a font size. */
+  def ascent(fontSize: Float): Float =
+    sgl.PortableFont.face(false).ascent * (fontSize / sgl.PortableFont.SourcePixelSize)
+
+  /** The width of a text with the built-in font. */
+  def textWidth(text: String, fontSize: Float): Float = Text2D.width(text, fontSize)
 
   private def circleSegments(pixelRadius: Float): Int = (pixelRadius / 2f).toInt.max(12).min(64)
 }
@@ -200,17 +238,23 @@ object CanvasLayer {
   *  - for the same z index, in tree order: a parent before its children,
   *    so children are drawn on top.
   *
-  * A hidden canvas item hides what is below it. Modulate is passed from a
-  * canvas item to its children; a plain `Node` in between starts afresh,
-  * as do transforms.
+  * A hidden canvas item hides what is below it, except the canvas layers
+  * below it, as in Godot. Modulate is passed from a canvas item to its
+  * children; a plain `Node` in between starts afresh, as do transforms and
+  * clipping. A control with `clipContents` clips its drawing and that of its
+  * children (to the rectangle around it on screen when it is rotated).
   *
   * `draw` is called every frame for every visible item: there is no cache
   * of what was drawn, so `queueRedraw` is not needed.
   */
 object CanvasDrawer {
 
-  /** A canvas item to draw, with where it is drawn. */
-  final case class Entry(item: CanvasItem, layer: Int, zIndex: Int, canvas: Transform2D, modulate: Color)
+  /** A canvas item to draw, with where it is drawn.
+    *
+    * @param clip the part of the viewport it is drawn in, if a control above
+    *   it (or itself) clips its contents.
+    */
+  final case class Entry(item: CanvasItem, layer: Int, zIndex: Int, canvas: Transform2D, modulate: Color, clip: Option[Rect2] = None)
 
   /** Godot clamps z indices to this range. */
   val MaxZ: Int = 4096
@@ -222,20 +266,31 @@ object CanvasDrawer {
     */
   def entries(tree: SceneTree, world: Transform2D): Vector[Entry] = {
     val out = mutable.ArrayBuffer.empty[Entry]
-    def visit(node: Node, layer: Int, canvas: Transform2D, parentModulate: Color): Unit = node match {
+    def visit(node: Node, layer: Int, canvas: Transform2D, parentModulate: Color, clip: Option[Rect2]): Unit = node match {
       case item: CanvasItem =>
         if(item.visible) {
           val modulate = parentModulate * item.modulate
           val z = item.effectiveZIndex.max(-MaxZ).min(MaxZ)
-          out += Entry(item, layer, z, canvas, modulate)
-          item.children.foreach(visit(_, layer, canvas, modulate))
-        }
+          val ownClip = item match {
+            case c: Control if c.clipContents =>
+              val r = clipRect(c, canvas)
+              Some(clip.fold(r)(intersection(_, r)))
+            case _ => clip
+          }
+          out += Entry(item, layer, z, canvas, modulate, ownClip)
+          item.children.foreach(visit(_, layer, canvas, modulate, ownClip))
+        } else layersBelow(item)
       case l: CanvasLayer =>
-        if(l.visible) l.children.foreach(visit(_, l.layer, l.transform, Color.White))
+        if(l.visible) l.children.foreach(visit(_, l.layer, l.transform, Color.White, None))
       case other =>
-        other.children.foreach(visit(_, layer, canvas, Color.White))
+        other.children.foreach(visit(_, layer, canvas, Color.White, None))
     }
-    visit(tree.root, 0, world, Color.White)
+    // The canvas layers under a hidden item still draw.
+    def layersBelow(node: Node): Unit = node.children.foreach {
+      case l: CanvasLayer => visit(l, 0, world, Color.White, None)
+      case other => layersBelow(other)
+    }
+    visit(tree.root, 0, world, Color.White, None)
     // Stable: tree order among equals.
     out.toVector.sortBy(e => (e.layer, e.zIndex))
   }
@@ -249,15 +304,64 @@ object CanvasDrawer {
   def draw(tree: SceneTree, painter: Painter2D, view: Transform2D = Transform2D.Identity, world: Option[Transform2D] = None): Unit = {
     tree.gui.layout()
     val context = new CanvasContext(painter)
-    entries(tree, world.getOrElse(tree.canvasTransform)).foreach { entry =>
+    val all = entries(tree, world.getOrElse(tree.canvasTransform))
+    def drawEntry(entry: Entry): Unit = {
       val item = entry.item
       context.begin(view * entry.canvas * item.globalTransform, entry.modulate * item.selfModulate)
       item.drawing = context
       try {
         item.internalDraw(context)
         if(tree.runsCallbacks(item)) item.runDraw()
+        item match {
+          case c: Control if c.showsFocus && c.hasFocus =>
+            context.setLocalTransform(Transform2D.Identity)
+            context.rect(Rect2(Vec2(0, 0), c.size), FocusColor, filled = false, width = 2f)
+          case _ => ()
+        }
       } finally item.drawing = null
     }
+    // Entries that follow each other with the same clip are drawn in one.
+    var i = 0
+    while(i < all.size) {
+      all(i).clip match {
+        case None =>
+          drawEntry(all(i))
+          i += 1
+        case Some(clip) =>
+          var j = i + 1
+          while(j < all.size && all(j).clip.exists(c => (c eq clip) || c == clip)) j += 1
+          val a = view(clip.position)
+          val b = view(clip.end)
+          val from = i
+          painter.clip(a.pmin(b), Vec2(math.abs(b.x - a.x), math.abs(b.y - a.y))) {
+            var k = from
+            while(k < j) { drawEntry(all(k)); k += 1 }
+          }
+          i = j
+      }
+    }
+  }
+
+  /** The outline of the control that has the keyboard focus. */
+  val FocusColor: Color = Color(0.9f, 0.9f, 1f, 0.75f)
+
+  // The rectangle of the viewport a control covers, around it if rotated.
+  private def clipRect(c: Control, canvas: Transform2D): Rect2 = {
+    val t = canvas * c.globalTransform
+    val s = c.size
+    val p0 = t(Vec2(0, 0))
+    val p1 = t(Vec2(s.x, 0))
+    val p2 = t(s)
+    val p3 = t(Vec2(0, s.y))
+    val min = p0.pmin(p1).pmin(p2).pmin(p3)
+    val max = p0.pmax(p1).pmax(p2).pmax(p3)
+    Rect2(min, max - min)
+  }
+
+  private def intersection(a: Rect2, b: Rect2): Rect2 = {
+    val p = a.position.pmax(b.position)
+    val e = a.end.pmin(b.end)
+    Rect2(p, (e - p).pmax(Vec2(0, 0)))
   }
 
   /** The width of a text with the built-in font. */

@@ -59,11 +59,19 @@ final class SceneView(
     */
   var clearColor: Color = Color(0.302f, 0.302f, 0.302f)
 
-  /** Stops the clock: `frame` does nothing while paused. Unlike the tree's
-    * `paused`, nothing runs at all, not even `WhenPaused` nodes: an editor's
-    * pause.
+  private var suspendedValue = false
+
+  /** Stops the clock and the input: `frame` does nothing and events are
+    * dropped while suspended. Unlike the tree's `paused`, nothing runs at
+    * all, not even `WhenPaused` nodes: an editor's pause. Suspending lets go
+    * of what is pressed (`InputMap.releaseAll`), whose releases the tree
+    * will not see.
     */
-  var suspended: Boolean = false
+  def suspended: Boolean = suspendedValue
+  def suspended_=(value: Boolean): Unit = if(value != suspendedValue) {
+    suspendedValue = value
+    if(value) tree.input.releaseAll()
+  }
 
   /** The tree, hosted by this view. */
   val tree: SceneTree = new SceneTree(this, mode)
@@ -108,7 +116,7 @@ final class SceneView(
   }
 
   /** Runs the tree for `delta` seconds, unless suspended. */
-  def frame(delta: Float): Unit = if(!suspended) tree.frame(delta)
+  def frame(delta: Float): Unit = if(!suspendedValue) tree.frame(delta)
 
   /** Runs one frame of the tree even while suspended: an editor's step. */
   def step(delta: Float): Unit = tree.frame(delta)
@@ -138,12 +146,14 @@ final class SceneView(
   }
 
   /** Hands an event with positions in pixels of the target to the tree.
-    * Returns whether a node handled it.
+    * Returns whether a node handled it. Dropped while [[suspended]].
     */
-  def dispatchInput(event: InputEvent): Boolean = {
-    tree.dispatchInput(Gui.localized(event, viewTransform))
-    tree.isInputHandled
-  }
+  def dispatchInput(event: InputEvent): Boolean =
+    if(suspendedValue) false
+    else {
+      tree.dispatchInput(Gui.localized(event, viewTransform))
+      tree.isInputHandled
+    }
 
   /** Core's input for this view: `sgl.Input.setInputProcessor(view.inputProcessor)`
     * for a view that is the whole window. Positions are in pixels of the

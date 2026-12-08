@@ -14,7 +14,7 @@ class QaPerfSuite extends AnyFunSuite {
     (System.nanoTime() - start) / 1000000
   }
 
-  test("KNOWN BUG: adding 1500 children of the same name (spawning) is not cubic") {
+  test("adding 1500 children of the same name (spawning) is not cubic") {
     val parent = new Node
     // Unnamed nodes are named after their class: every Bullet is "Bullet"
     // and the next free number is searched from 2 with a scan of the
@@ -25,7 +25,7 @@ class QaPerfSuite extends AnyFunSuite {
     assert(ms < 1000, s"$ms ms")
   }
 
-  test("KNOWN BUG: getNodesInGroup costs the size of the group, not of the tree") {
+  test("getNodesInGroup costs the size of the group, not of the tree") {
     val tree = new SceneTree
     val world = new Node
     tree.root.addChild(world)

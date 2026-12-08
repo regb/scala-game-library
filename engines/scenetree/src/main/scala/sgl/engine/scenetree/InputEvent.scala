@@ -13,7 +13,35 @@ import sgl.geometry.Vec2
   * buttons are core's (`sgl.Input.Keys`, `sgl.Input.MouseButtons`) used as plain
   * values: nothing here reads the global `sgl.Input`.
   */
-sealed trait InputEvent
+sealed trait InputEvent {
+  /** Whether the event presses a key, a button, a finger or an action,
+    * Godot's `is_pressed`. A key repeat is pressed too.
+    */
+  def isPressed: Boolean = this match {
+    case InputEvent.Key(_, pressed, _) => pressed
+    case InputEvent.MouseButton(_, pressed, _) => pressed
+    case InputEvent.Touch(_, pressed, _) => pressed
+    case InputEvent.Action(_, pressed, _) => pressed
+    case _ => false
+  }
+
+  /** Whether the event releases a key, a button, a finger or an action,
+    * Godot's `is_released`.
+    */
+  def isReleased: Boolean = this match {
+    case InputEvent.Key(_, pressed, _) => !pressed
+    case InputEvent.MouseButton(_, pressed, _) => !pressed
+    case InputEvent.Touch(_, pressed, _) => !pressed
+    case InputEvent.Action(_, pressed, _) => !pressed
+    case _ => false
+  }
+
+  /** Whether the event is a key repeat, Godot's `is_echo`. */
+  def isEcho: Boolean = this match {
+    case InputEvent.Key(_, _, echo) => echo
+    case _ => false
+  }
+}
 
 object InputEvent {
   /** Godot's `InputEventKey`. `echo` is a repeat sent while the key is held. */
@@ -54,9 +82,11 @@ object InputTrigger {
   /** Any finger touching the screen. */
   case object Touch extends InputTrigger
 
-  /** The trigger that an event presses or releases, if any. */
-  def of(event: InputEvent): Option[(InputTrigger, Boolean)] = event match {
-    case InputEvent.Key(key, pressed, echo) if !echo => Some((Key(key), pressed))
+  /** The trigger that an event presses or releases, if any. A key repeat
+    * presses nothing, unless `echo` says it does.
+    */
+  def of(event: InputEvent, echo: Boolean = false): Option[(InputTrigger, Boolean)] = event match {
+    case InputEvent.Key(key, pressed, isEcho) if echo || !isEcho => Some((Key(key), pressed))
     case InputEvent.MouseButton(button, pressed, _) => Some((Mouse(button), pressed))
     case InputEvent.Touch(_, pressed, _) => Some((Touch, pressed))
     case _ => None
@@ -75,7 +105,11 @@ object InputTrigger {
   * The tree updates the state from each event it dispatches, before nodes see
   * the event. "Just pressed" means pressed since the previous frame: it is true
   * for the whole frame that follows the press, in `process`, and for the first
-  * physics step after it, in `physicsProcess`.
+  * physics step after it, in `physicsProcess`, even if the action was released
+  * since (a quick tap), as in Godot 4.3. It is also true in the callbacks of
+  * the event that pressed it.
+  *
+  * Nodes reach it as `Input`, as in Godot: `Input.isActionPressed("jump")`.
   */
 final class InputMap private[scenetree] (tree: SceneTree) {
 
@@ -86,8 +120,10 @@ final class InputMap private[scenetree] (tree: SceneTree) {
     var direct = 0f
     var pressedFrame = -1L
     var pressedPhysicsFrame = -1L
+    var pressedEvent = -1L
     var releasedFrame = -1L
     var releasedPhysicsFrame = -1L
+    var releasedEvent = -1L
 
     def strength: Float = if(activeTriggers.nonEmpty) 1f else direct
     def pressed: Boolean = strength > 0f && strength >= deadzone
@@ -134,19 +170,23 @@ final class InputMap private[scenetree] (tree: SceneTree) {
 
   def isActionJustPressed(name: String): Boolean = {
     val s = state(name)
-    s.pressed && (
-      if(tree.inPhysicsStep) s.pressedPhysicsFrame == tree.physicsFrames
-      else s.pressedFrame == tree.processFrames
-    )
+    isNow(s.pressedFrame, s.pressedPhysicsFrame, s.pressedEvent)
   }
 
   def isActionJustReleased(name: String): Boolean = {
     val s = state(name)
-    !s.pressed && (
-      if(tree.inPhysicsStep) s.releasedPhysicsFrame == tree.physicsFrames
-      else s.releasedFrame == tree.processFrames
-    )
+    isNow(s.releasedFrame, s.releasedPhysicsFrame, s.releasedEvent)
   }
+
+  // Whether a change stamped with these frames and event is "just" now: in
+  // the callbacks of the event, or in the frame or physics step it is seen
+  // in. Between frames, that is the coming frame.
+  private def isNow(frame: Long, physicsFrame: Long, event: Long): Boolean =
+    (tree.currentEvent != 0L && event == tree.currentEvent) || (
+      if(tree.inPhysicsStep) physicsFrame == tree.physicsFrames
+      else if(tree.inFrame) frame == tree.processFrames
+      else frame == tree.processFrames + 1
+    )
 
   /** From 0 to 1: 1 for a key or button, what the event said for an action event. */
   def getActionStrength(name: String): Float = {
@@ -177,24 +217,41 @@ final class InputMap private[scenetree] (tree: SceneTree) {
   /** The fingers on the screen and where they are. */
   def touchPositions: Map[Int, Vec2] = touches.toMap
 
-  /** Whether an event presses or releases `action`, Godot's `InputEvent.is_action`. */
+  /** Whether an event presses or releases `action`, key repeats included,
+    * Godot's `InputEvent.is_action`.
+    */
   def isAction(event: InputEvent, action: String): Boolean = event match {
     case InputEvent.Action(name, _, _) => name == action
     case _ =>
-      InputTrigger.of(event).exists((trigger, _) => actions.get(action).exists(_.bindings.contains(trigger)))
+      InputTrigger.of(event, echo = true).exists((trigger, _) => actions.get(action).exists(_.bindings.contains(trigger)))
   }
 
-  /** Whether an event presses `action`, Godot's `InputEvent.is_action_pressed`. */
-  def isActionPressed(event: InputEvent, action: String): Boolean = isAction(event, action) && (event match {
-    case InputEvent.Action(_, pressed, _) => pressed
-    case _ => InputTrigger.of(event).exists(_._2)
-  })
+  /** Whether an event presses `action`, Godot's `InputEvent.is_action_pressed`.
+    * A key repeat counts only with `allowEcho`.
+    */
+  def isActionPressed(event: InputEvent, action: String, allowEcho: Boolean): Boolean =
+    isAction(event, action) && (event match {
+      case InputEvent.Action(_, pressed, _) => pressed
+      case _ => InputTrigger.of(event, allowEcho).exists(_._2)
+    })
 
-  /** Whether an event releases `action`. */
+  def isActionPressed(event: InputEvent, action: String): Boolean = isActionPressed(event, action, allowEcho = false)
+
+  /** Whether an event releases `action`, Godot's `is_action_released`. */
   def isActionReleased(event: InputEvent, action: String): Boolean = isAction(event, action) && (event match {
     case InputEvent.Action(_, pressed, _) => !pressed
     case _ => InputTrigger.of(event).exists(!_._2)
   })
+
+  /** How much an event presses `action`, from 0 to 1, Godot's
+    * `InputEvent.get_action_strength`.
+    */
+  def getActionStrength(event: InputEvent, action: String): Float =
+    if(!isActionPressed(event, action)) 0f
+    else event match {
+      case InputEvent.Action(_, _, strength) => strength.max(0f).min(1f)
+      case _ => 1f
+    }
 
   /** Forgets every pressed key, button and action, for a host that loses the
     * focus and will not see the releases.
@@ -209,6 +266,7 @@ final class InputMap private[scenetree] (tree: SceneTree) {
       s.direct = 0f
       if(wasPressed) markReleased(s)
     }
+    tree.gui.releaseAll()
   }
 
   private def state(name: String): ActionState =
@@ -218,11 +276,13 @@ final class InputMap private[scenetree] (tree: SceneTree) {
   private def markPressed(s: ActionState): Unit = {
     s.pressedFrame = tree.processFrames + 1
     s.pressedPhysicsFrame = tree.physicsFrames + 1
+    s.pressedEvent = tree.currentEvent
   }
 
   private def markReleased(s: ActionState): Unit = {
     s.releasedFrame = tree.processFrames + 1
     s.releasedPhysicsFrame = tree.physicsFrames + 1
+    s.releasedEvent = tree.currentEvent
   }
 
   private[scenetree] def update(event: InputEvent): Unit = {

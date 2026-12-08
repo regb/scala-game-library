@@ -61,7 +61,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(log === Seq("C:exit", "P:exit", "P:enter", "C:enter", "P:ready"), "requestReady is for the node only")
   }
 
-  test("KNOWN BUG: a child added in the parent's enterTree is ready only once all of its siblings are in the tree") {
+  test("a child added in the parent's enterTree is ready only once all of its siblings are in the tree") {
     // Godot: the parent is not ready_notified during _enter_tree, so the new
     // child is not readied by add_child; it is readied with the others, after
     // the whole subtree entered. Here it is readied at once, before its
@@ -110,7 +110,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(log.filter(_.endsWith(":process")) === Seq("A:process", "N:process"))
   }
 
-  test("KNOWN BUG: queueFree in physicsProcess takes effect before the process step (Godot flushes after each physics step)") {
+  test("queueFree in physicsProcess takes effect before the process step (Godot flushes after each physics step)") {
     val tree = new SceneTree
     val log = mutable.ArrayBuffer.empty[String]
     val bullet = QaHooked("Bullet", log)
@@ -134,7 +134,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(a.isFreed && !Node.isInstanceValid(a))
   }
 
-  test("KNOWN BUG: a deferred call that throws does not drop the other deferred calls") {
+  test("a deferred call that throws does not drop the other deferred calls") {
     val tree = new SceneTree
     var ran = false
     tree.callDeferred(throw new RuntimeException("boom"))
@@ -168,7 +168,7 @@ class QaLifecycleSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Reparent, replaceBy and owners.
 
-  test("KNOWN BUG: reparent to the same parent does nothing (Godot returns early)") {
+  test("reparent to the same parent does nothing (Godot returns early)") {
     val tree = new SceneTree
     val log = mutable.ArrayBuffer.empty[String]
     val p = node("P")
@@ -182,7 +182,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(log.isEmpty, s"the node left and entered the tree: $log")
   }
 
-  test("KNOWN BUG: reparent keeps the owner of the moved node's descendants (editor drag and drop)") {
+  test("reparent keeps the owner of the moved node's descendants (editor drag and drop)") {
     val loader = SceneLoader.inMemory(NodeTypes.builtin, Map.empty)
     val root = new Node2D
     root.name = "Scene"
@@ -197,7 +197,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(loader.pack(root).data.nodes.map(_.path) === Vector(".", "B", "B/A", "B/A/A1"))
   }
 
-  test("KNOWN BUG: replaceBy keeps the owners of the children it moves") {
+  test("replaceBy keeps the owners of the children it moves") {
     val root = new Node2D
     root.name = "Scene"
     val old = new Node2D; old.name = "Old"
@@ -393,7 +393,7 @@ class QaLifecycleSuite extends AnyFunSuite {
   // ---------------------------------------------------------------------------
   // Input.
 
-  test("KNOWN BUG: a press and a release between two frames is still just pressed (Godot 4.3+)") {
+  test("a press and a release between two frames is still just pressed (Godot 4.3+)") {
     val tree = new SceneTree
     tree.input.addAction("jump", InputTrigger.Key(Keys.Space))
     tree.frame(1f / 60)
@@ -443,7 +443,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(tree.isInputHandled)
   }
 
-  test("KNOWN BUG: an event dispatched from an input callback (virtual button) does not decide the outer event") {
+  test("an event dispatched from an input callback (virtual button) does not decide the outer event") {
     // A touch button turns a touch into an action event. The action is
     // handled by another node; the touch itself was not handled and must go
     // on to the nodes below.
@@ -464,7 +464,7 @@ class QaLifecycleSuite extends AnyFunSuite {
     assert(log.count(_ == "Below:input") === 1, s"the touch stopped: $log")
   }
 
-  test("KNOWN BUG: isActionJustPressed is true inside input() for the event that pressed the action") {
+  test("isActionJustPressed is true inside input() for the event that pressed the action") {
     val tree = new SceneTree
     tree.input.addAction("jump", InputTrigger.Key(Keys.Space))
     tree.frame(1f / 60)

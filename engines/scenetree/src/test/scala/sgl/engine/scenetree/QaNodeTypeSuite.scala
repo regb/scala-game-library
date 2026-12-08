@@ -36,7 +36,7 @@ class QaNodeTypeSuite extends AnyFunSuite {
     assert(leaf.defaultValue(baseProp.asInstanceOf[Property[QaLeaf, Int]]) === 3)
   }
 
-  test("KNOWN BUG: an @exported var, a signal and a @slot from a trait are not silently dropped") {
+  test("an @exported var, a signal and a @slot from a trait are not silently dropped") {
     val t = NodeType[QaWithTrait]
     // Either list them, or refuse the class at compile time; today they are ignored.
     assert(t.property("hp").isDefined, s"properties: ${t.properties.map(_.name)}")
@@ -63,7 +63,7 @@ class QaNodeTypeSuite extends AnyFunSuite {
     assert(n.count === 1)
   }
 
-  test("KNOWN BUG: connecting a signal to a slot of another parameter type is refused when connecting") {
+  test("connecting a signal to a slot of another parameter type is refused when connecting") {
     val registry = QaRegistry.registry
     val n = new QaSlots
     val result = registry.connect(n, "stringSignal", n, "onInt")
@@ -89,7 +89,7 @@ class QaNodeTypeSuite extends AnyFunSuite {
     assert(errors.isEmpty || !errors.head.message.contains("goes on a var"), errors.map(_.message).mkString("\n"))
   }
 
-  test("KNOWN BUG: two @slot methods with the same name are refused (a connection names one by name)") {
+  test("two @slot methods with the same name are refused (a connection names one by name)") {
     val errors = typeCheckErrors("NodeType.derived[QaOverloadedSlot]")
     assert(errors.nonEmpty, "both are listed as 'hit'; connections by name pick the first")
   }
@@ -119,7 +119,7 @@ class QaNodeTypeSuite extends AnyFunSuite {
     assert(text.contains("\"scenes\": [{\"res\": 1}, {\"res\": 1}]"))
   }
 
-  test("KNOWN BUG: a root that was never named is saved with a name the loader accepts") {
+  test("a root that was never named is saved with a name the loader accepts") {
     val loader = SceneLoader.inMemory(QaRegistry.registry, Map.empty)
     val text = loader.pack(new QaValues).write // "name": ""
     assert(scala.util.Try(loader.parse(text).instantiate()).isSuccess, text)

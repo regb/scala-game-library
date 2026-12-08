@@ -110,16 +110,30 @@ object Property {
 /** A signal of nodes of type `A`, for connections by name.
   *
   * @param argType the name of the type the signal carries, for display.
+  * @param argClass the class of what it carries, if known, to refuse a
+  *        connection to a slot that takes something else.
   */
-final case class SignalInfo[-A](name: String, argType: String, signalOf: A => SignalBase[?])
+final case class SignalInfo[-A](
+  name: String,
+  argType: String,
+  signalOf: A => SignalBase[?],
+  argClass: Option[Class[?]] = None
+)
 
 /** A method of nodes of type `A` that connections can call by name.
   *
   * @param arity 0 or 1: a slot without parameter can listen to any signal.
   * @param invoke calls the slot on a node with the value of the signal; it
   *        throws if the value is not of the parameter's type.
+  * @param paramClass the class of the parameter, if known.
   */
-final case class SlotInfo[-A](name: String, arity: Int, paramType: String, invoke: (A, Any) => Unit)
+final case class SlotInfo[-A](
+  name: String,
+  arity: Int,
+  paramType: String,
+  invoke: (A, Any) => Unit,
+  paramClass: Option[Class[?]] = None
+)
 
 /** The description of a node class: its name, how to create one, and its
   * properties, signals and slots, Godot's `ClassDB` entry for a class.
@@ -151,6 +165,12 @@ trait NodeType[A <: Node] {
   def isTool: Boolean
   def create(): A
   def isInstance(node: Node): Boolean
+
+  /** The class this type describes, if known: a node of a subclass that has
+    * no type of its own is not saved as this type, which would lose what the
+    * subclass adds.
+    */
+  def nodeClass: Option[Class[?]] = None
 
   /** The properties declared by this class, not the inherited ones. */
   def ownProperties: Vector[Property[A, ?]]
@@ -218,7 +238,7 @@ object NodeType {
     signals: Vector[SignalInfo[A]] = Vector.empty,
     slots: Vector[SlotInfo[A]] = Vector.empty
   )(using tag: ClassTag[A]): NodeType[A] =
-    new Impl[A](name, parent, false, false, create, tag.runtimeClass.isInstance(_), properties, signals, slots)
+    new Impl[A](name, parent, false, false, create, tag.runtimeClass.isInstance(_), properties, signals, slots, tag.runtimeClass)
 
   /** The implementation behind [[derived]] and [[builtin]]. Public because
     * the code the macro generates is in the game's package.
@@ -232,14 +252,38 @@ object NodeType {
     instanceTest: Node => Boolean,
     val ownProperties: Vector[Property[A, ?]],
     val ownSignals: Vector[SignalInfo[A]],
-    val ownSlots: Vector[SlotInfo[A]]
+    val ownSlots: Vector[SlotInfo[A]],
+    runtimeClass: Class[?] | Null = null
   ) extends NodeType[A] {
     def create(): A = {
       if(isAbstract) throw new UnsupportedOperationException(s"$name is abstract and cannot be created")
       creator()
     }
     def isInstance(node: Node): Boolean = instanceTest(node)
+    override def nodeClass: Option[Class[?]] = Option(runtimeClass)
   }
+
+  /** Whether a signal carrying `signalClass` can be connected to a slot
+    * taking `slotClass`: unless one class is an interface (a trait), one
+    * must extend the other, so that a value can be of both.
+    */
+  def compatible(signalClass: Class[?], slotClass: Class[?]): Boolean = {
+    val from = boxed(signalClass)
+    val to = boxed(slotClass)
+    to.isAssignableFrom(from) || from.isAssignableFrom(to) || from.isInterface || to.isInterface
+  }
+
+  private def boxed(c: Class[?]): Class[?] =
+    if(!c.isPrimitive) c
+    else if(c == classOf[Int]) classOf[java.lang.Integer]
+    else if(c == classOf[Long]) classOf[java.lang.Long]
+    else if(c == classOf[Float]) classOf[java.lang.Float]
+    else if(c == classOf[Double]) classOf[java.lang.Double]
+    else if(c == classOf[Boolean]) classOf[java.lang.Boolean]
+    else if(c == classOf[Short]) classOf[java.lang.Short]
+    else if(c == classOf[Byte]) classOf[java.lang.Byte]
+    else if(c == classOf[Char]) classOf[java.lang.Character]
+    else c
 
   /** The value a signal passed to a slot with a parameter of type `P`. Used
     * by the code that the macro generates.
@@ -290,6 +334,25 @@ final class NodeRegistry private (val types: Vector[NodeType[?]]) {
     */
   def nodeTypeOf(node: Node): Option[NodeType[Node]] = typeOf(node).map(_.asInstanceOf[NodeType[Node]])
 
+  /** The type of the class of a node, to save it or copy it, or why there is
+    * none: its class is not registered (only an ancestor is), or abstract.
+    * An anonymous class (`new Node2D { ... }`) counts as its superclass.
+    */
+  def exactTypeOf(node: Node): Either[String, NodeType[Node]] = nodeTypeOf(node) match {
+    case None => Left(s"${node.getClass.getName} has no registered node type")
+    case Some(nodeType) =>
+      // Scala names an anonymous class Outer$$anon$1 on every platform (its
+      // simple name differs between them).
+      val anonymous = node.getClass.getName.contains("$anon")
+      val subclass = nodeType.nodeClass.exists(c => !(c eq node.getClass)) && !anonymous
+      if(subclass) {
+        Left(s"${node.getClass.getName} has no registered node type, only its ancestor ${nodeType.name}: " +
+          "give it one (NodeType.derived) and register it")
+      } else if(nodeType.isAbstract) {
+        Left(s"${Node.className(node)} has no registered node type, only the abstract ${nodeType.name}")
+      } else Right(nodeType)
+  }
+
   def ++(other: NodeRegistry): NodeRegistry = NodeRegistry((types ++ other.types)*)
 
   def +(nodeType: NodeType[?]): NodeRegistry = NodeRegistry((types :+ nodeType)*)
@@ -298,10 +361,16 @@ final class NodeRegistry private (val types: Vector[NodeType[?]]) {
     * does, Godot's `connect` with `CONNECT_PERSIST`. The connection is saved
     * with the scene.
     *
+    * It is refused if the slot takes a value of a type the signal does not
+    * carry, or if the same signal is already connected to the same slot of
+    * the same node, as Godot does.
+    *
     * In edit mode the slot is not called unless `to` is a [[Tool]].
     *
     * @param origin the root of the scene whose instantiation makes this
     *        connection, if any.
+    * @param deferred call the slot at the end of the frame, Godot's
+    *        `CONNECT_DEFERRED`.
     */
   def connect(
     from: Node,
@@ -309,7 +378,8 @@ final class NodeRegistry private (val types: Vector[NodeType[?]]) {
     to: Node,
     slot: String,
     oneShot: Boolean = false,
-    origin: Option[Node] = None
+    origin: Option[Node] = None,
+    deferred: Boolean = false
   ): Either[String, Connection] = {
     for {
       fromType <- nodeTypeOf(from).toRight(s"$from has no registered node type")
@@ -319,14 +389,32 @@ final class NodeRegistry private (val types: Vector[NodeType[?]]) {
       _ <- if(slotInfo.arity == 1 && signalInfo.argType == "Unit")
              Left(s"the slot '$slot' of ${toType.name} takes a ${slotInfo.paramType}, the signal '$signal' carries nothing")
            else Right(())
+      _ <- (signalInfo.argClass, slotInfo.paramClass) match {
+             case (Some(carried), Some(taken)) if slotInfo.arity == 1 && !NodeType.compatible(carried, taken) =>
+               Left(s"the slot '$slot' of ${toType.name} takes a ${slotInfo.paramType}, the signal '$signal' carries a ${signalInfo.argType}")
+             case _ => Right(())
+           }
+      target = signalInfo.signalOf(from)
+      persist = Connection.Persist(to, slot, origin)
+      _ <- if(target.connections.exists(_.persist.exists(_.sameAs(persist))))
+             Left(s"the signal '$signal' of $from is already connected to the slot '$slot' of $to")
+           else Right(())
     } yield {
       val listener: Any => Unit = value => {
         val t = to.getTree
         if(t == null || !t.notNull.isEditMode || to.isInstanceOf[Tool]) slotInfo.invoke(to, value)
       }
-      signalInfo.signalOf(from).add(listener, Some(to), oneShot, Some(Connection.Persist(to, slot, origin)))
+      target.add(listener, Some(to), oneShot, Some(persist), deferred)
     }
   }
+
+  /** Whether a signal of `from` is connected to a slot of `to` by name, as
+    * [[connect]] connects them.
+    */
+  def isConnected(from: Node, signal: String, to: Node, slot: String): Boolean =
+    nodeTypeOf(from).flatMap(_.signal(signal)).exists { info =>
+      info.signalOf(from).connections.exists(_.persist.exists(p => (p.target eq to) && p.slot == slot))
+    }
 
   override def toString: String = names.mkString("NodeRegistry(", ", ", ")")
 }
@@ -357,7 +445,7 @@ object NodeRegistry {
 
 object NodeTypes {
   /** The node types of the engine. */
-  lazy val builtin: NodeRegistry = NodeRegistry(
+  lazy val builtin: NodeRegistry = NodeRegistry((Vector[NodeType[?]](
     Node.nodeType, CanvasItem.nodeType, Node2D.nodeType, Timer.nodeType,
     CanvasLayer.nodeType, Sprite2D.nodeType, AnimatedSprite2D.nodeType, Camera2D.nodeType,
     Polygon2D.nodeType, Line2D.nodeType,
@@ -366,7 +454,8 @@ object NodeTypes {
     CenterContainer.nodeType, MarginContainer.nodeType,
     CollisionObject2D.nodeType, Area2D.nodeType, CollisionShape2D.nodeType,
     AudioStreamPlayer.nodeType
-  )
+    // The other controls and the bodies, listed with the visual nodes.
+  ) ++ VisualNodeTypes.more)*)
 
   /** A registry of the node types of a tuple of classes, found as givens:
     * `NodeTypes.of[(Player, Enemy)]`. For one class, `NodeTypes.of[Player *: EmptyTuple]`

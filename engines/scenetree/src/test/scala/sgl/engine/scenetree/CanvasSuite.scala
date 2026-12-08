@@ -286,7 +286,10 @@ class CanvasSuite extends AnyFunSuite {
     t.root.addChild(line)
     val painter = paint(t)
     assert(painter.calls.collect { case tr: Triangle => tr }.size === 3)
-    assert(painter.calls.collect { case l: Line => l }.map(_.thickness) === Vector(3f, 3f))
+    // Two segments of width 3, and the sharp joint between them.
+    val quads = painter.calls.collect { case q: Quad => q }
+    assert(quads.size === 3)
+    assert(quads.take(2).map(q => (q.points(0) - q.points(3)).norm) === Vector(3f, 3f))
     assert(Geometry2D.triangulatePolygon(Vector(Vec2(0, 0), Vec2(1, 1))).isEmpty)
   }
 

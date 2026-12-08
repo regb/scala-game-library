@@ -2,6 +2,7 @@ package sgl.engine.scenetree
 
 import scala.collection.mutable
 import scala.reflect.ClassTag
+import scala.util.control.NonFatal
 
 import sgl.geometry.Vec2
 
@@ -32,6 +33,14 @@ trait TreeHost {
 
   /** What plays sounds. Silent by default. */
   def audio: TreeAudio = TreeAudio.silent
+
+  /** The node types of the game, for what needs them by class at runtime,
+    * as [[Node.duplicate]]: those of the scene loader by default.
+    */
+  def nodeTypes: NodeRegistry = resources match {
+    case loader: SceneLoader => loader.registry
+    case _ => NodeTypes.builtin
+  }
 }
 
 object TreeHost {
@@ -76,7 +85,9 @@ final class SceneTreeTimer private[scenetree] (
   * for each event. A frame runs, in order:
   *
   *  1. as many fixed physics steps as the time allows (`physicsProcess` on
-  *     every node, in tree order), at most `maxPhysicsStepsPerFrame`;
+  *     every node, in tree order), at most `maxPhysicsStepsPerFrame`, each
+  *     followed by the deferred calls and the nodes queued for freeing, as
+  *     in Godot;
   *  1. one process step (`process` on every node, in tree order);
   *  1. the end of the frame: deferred calls, then nodes queued for freeing,
   *     then a scene change.
@@ -86,7 +97,14 @@ final class SceneTreeTimer private[scenetree] (
   */
 final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMode = TreeMode.Run) {
 
-  private val groupMembers = mutable.HashMap.empty[String, mutable.LinkedHashSet[Node]]
+  // The members of a group, put in tree order when asked for after a change.
+  private final class Group {
+    val members = mutable.ArrayBuffer.empty[Node]
+    var sortedAt = -1L
+  }
+  private val groupMembers = mutable.HashMap.empty[String, Group]
+  // Counts the changes of structure, for the groups to know they must sort.
+  private var structureVersion = 0L
 
   /** Emitted for every node that enters the tree, after its `enterTree`. */
   val nodeAdded: Signal[Node] = Signal[Node]()
@@ -122,8 +140,16 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   private var physicsStepRunning = false
   private var frameRunning = false
   private var inputHandled = false
+  private var dispatchDepth = 0
+  private var eventCount = 0L
+  private var currentEventValue = 0L
+  // Two buffers that take turns, so that flushing allocates nothing.
   private var deferred = mutable.ArrayBuffer.empty[() => Unit]
+  private var deferredSpare = mutable.ArrayBuffer.empty[() => Unit]
   private val deleteQueue = mutable.ArrayBuffer.empty[Node]
+  private var callbackFailure: Throwable | Null = null
+  private var quitting = false
+  private var exitCodeValue = 0
   private var timers = Vector.empty[SceneTreeTimer]
 
   // Every node in tree order, and the same ordered by process priority. Built
@@ -167,6 +193,12 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
     */
   def inPhysicsStep: Boolean = physicsStepRunning
 
+  /** Whether `frame` is running. */
+  def inFrame: Boolean = frameRunning
+
+  // A number for the event being dispatched, 0 outside of a dispatch.
+  private[scenetree] def currentEvent: Long = currentEventValue
+
   /** The duration of a physics step, in seconds. */
   def physicsStep: Float = 1f / physicsTicksPerSecond
 
@@ -192,6 +224,9 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
         runPhysicsStep(step.toFloat)
         accumulator -= step
         steps += 1
+        // A node freed in physicsProcess is gone before the next step.
+        val failure = flushDeferredAndDeletes()
+        if(failure != null) throw failure.notNull
       }
       // What is left after a capped frame is dropped, not carried over.
       if(steps == maxPhysicsStepsPerFrame && accumulator >= step) accumulator = 0
@@ -235,7 +270,11 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
     tickTimers(delta, physics = false)
   }
 
-  private def flushEndOfFrame(): Unit = {
+  // Runs the deferred calls, then frees the nodes queued for it. A call or a
+  // free that throws does not stop the others; the first exception is
+  // returned, for the caller to throw once done.
+  private def flushDeferredAndDeletes(): Throwable | Null = {
+    var failure: Throwable | Null = null
     // A deferred call can defer more; those run too, up to a bound that
     // catches a call that defers itself forever.
     var rounds = 0
@@ -243,14 +282,29 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
       rounds += 1
       if(rounds > 1000) throw new IllegalStateException("Deferred calls keep deferring more calls")
       val calls = deferred
-      deferred = mutable.ArrayBuffer.empty
-      calls.foreach(_())
+      deferred = deferredSpare
+      var i = 0
+      while(i < calls.length) {
+        try calls(i)()
+        catch { case NonFatal(e) => if(failure == null) failure = e }
+        i += 1
+      }
+      calls.clear()
+      deferredSpare = calls
     }
     if(deleteQueue.nonEmpty) {
       val nodes = deleteQueue.toVector
       deleteQueue.clear()
-      nodes.foreach(n => if(!n.isFreed) n.free())
+      nodes.foreach { n =>
+        try if(!n.isFreed) n.free()
+        catch { case NonFatal(e) => if(failure == null) failure = e }
+      }
     }
+    failure
+  }
+
+  private def flushEndOfFrame(): Unit = {
+    val failure = flushDeferredAndDeletes()
     pendingScene.foreach { next =>
       pendingScene = None
       next.foreach { scene =>
@@ -260,6 +314,7 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
         }
       }
     }
+    if(failure != null) throw failure.notNull
   }
 
   /** Runs `action` at the end of the frame, Godot's `call_deferred`. Called
@@ -268,6 +323,53 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   def callDeferred(action: => Unit): Unit = deferred += (() => action)
 
   private[scenetree] def queueDelete(node: Node): Unit = deleteQueue += node
+
+  // ---------------------------------------------------------------------------
+  // Callbacks that must not stop a propagation half way.
+
+  /** Runs `body`, which goes through [[guard]] for the callbacks it calls,
+    * then throws the first exception one of them threw.
+    */
+  private[scenetree] inline def guardCallbacks(inline body: Unit): Unit = {
+    val outer = callbackFailure
+    callbackFailure = null
+    var failure: Throwable | Null = null
+    try body
+    finally {
+      failure = callbackFailure
+      callbackFailure = outer
+    }
+    if(failure != null) throw failure.notNull
+  }
+
+  /** Runs a callback; if it throws, keeps the exception for
+    * [[guardCallbacks]] and goes on.
+    */
+  private[scenetree] inline def guard(inline callback: Unit): Unit =
+    try callback
+    catch { case NonFatal(e) => if(callbackFailure == null) callbackFailure = e }
+
+  // ---------------------------------------------------------------------------
+  // Quitting.
+
+  /** Asks the program that runs the tree to stop, Godot's `quit`. The tree
+    * goes on running: the host decides, as [[SceneTreeApp]] which exits the
+    * app at the end of the frame. Only the first call counts.
+    */
+  def quit(exitCode: Int = 0): Unit = if(!quitting) {
+    quitting = true
+    exitCodeValue = exitCode
+    quitRequested.emit(exitCode)
+  }
+
+  /** Whether `quit` was called. */
+  def isQuitRequested: Boolean = quitting
+
+  /** The exit code given to `quit`. */
+  def exitCode: Int = exitCodeValue
+
+  /** Emitted with the exit code when `quit` is called. */
+  val quitRequested: Signal[Int] = Signal[Int]()
 
   // ---------------------------------------------------------------------------
   // Input.
@@ -281,21 +383,35 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
     * nothing in edit mode.
     */
   def dispatchInput(event: InputEvent): Unit = {
-    input.update(event)
-    inputHandled = false
-    val nodes = treeOrder
-    var i = nodes.length - 1
-    while(i >= 0 && !inputHandled) {
-      val node = nodes(i)
-      if((node.getTree eq this) && node.canProcess && runsCallbacks(node)) node.runInput(event)
-      i -= 1
-    }
-    if(!inputHandled && !isEditMode) gui.dispatch(event)
-    i = nodes.length - 1
-    while(i >= 0 && !inputHandled) {
-      val node = nodes(i)
-      if((node.getTree eq this) && node.canProcess && runsCallbacks(node)) node.runUnhandledInput(event)
-      i -= 1
+    // An event dispatched from a callback (a virtual button turning a touch
+    // into an action) is dispatched on its own: whether it is handled does
+    // not decide for the event being dispatched.
+    val outerHandled = inputHandled
+    val outerEvent = currentEventValue
+    eventCount += 1
+    currentEventValue = eventCount
+    dispatchDepth += 1
+    try {
+      input.update(event)
+      inputHandled = false
+      val nodes = treeOrder
+      var i = nodes.length - 1
+      while(i >= 0 && !inputHandled) {
+        val node = nodes(i)
+        if((node.getTree eq this) && node.canProcess && runsCallbacks(node)) node.runInput(event)
+        i -= 1
+      }
+      if(!inputHandled && !isEditMode) gui.dispatch(event)
+      i = nodes.length - 1
+      while(i >= 0 && !inputHandled) {
+        val node = nodes(i)
+        if((node.getTree eq this) && node.canProcess && runsCallbacks(node)) node.runUnhandledInput(event)
+        i -= 1
+      }
+    } finally {
+      dispatchDepth -= 1
+      currentEventValue = outerEvent
+      if(dispatchDepth > 0) inputHandled = outerHandled
     }
   }
 
@@ -312,6 +428,7 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   private[scenetree] def structureChanged(): Unit = {
     treeOrderCache = null
     processOrderCache = null
+    structureVersion += 1
   }
 
   private def treeOrder: Array[Node] = {
@@ -375,24 +492,46 @@ final class SceneTree(val host: TreeHost = TreeHost.headless(), val mode: TreeMo
   // ---------------------------------------------------------------------------
   // Groups.
 
-  private[scenetree] def addToGroup(group: String, node: Node): Unit =
-    groupMembers.getOrElseUpdate(group, mutable.LinkedHashSet.empty) += node
+  private[scenetree] def addToGroup(group: String, node: Node): Unit = {
+    val g = groupMembers.getOrElseUpdate(group, new Group)
+    g.members += node
+    g.sortedAt = -1L
+  }
 
   private[scenetree] def removeFromGroup(group: String, node: Node): Unit =
-    groupMembers.get(group).foreach { members =>
-      members -= node
-      if(members.isEmpty) groupMembers.remove(group)
+    groupMembers.get(group).foreach { g =>
+      val i = g.members.indexWhere(_ eq node)
+      if(i >= 0) g.members.remove(i)
+      if(g.members.isEmpty) groupMembers.remove(group)
     }
 
   def hasGroup(group: String): Boolean = groupMembers.contains(group)
 
-  /** The nodes of a group inside the tree, in tree order. */
-  def getNodesInGroup(group: String): Vector[Node] = groupMembers.get(group) match {
-    case None => Vector.empty
-    case Some(members) => treeOrder.iterator.filter(members.contains).toVector
+  // The members of a group in tree order, sorted only after a change: the
+  // cost is that of the group, not of the tree.
+  private def sortedMembers(group: String): mutable.ArrayBuffer[Node] | Null = groupMembers.get(group) match {
+    case None => null
+    case Some(g) =>
+      if(g.sortedAt != structureVersion) {
+        if(g.members.size > 1) g.members.sortInPlaceWith(Node.comesBefore)
+        g.sortedAt = structureVersion
+      }
+      g.members
   }
 
-  def getFirstNodeInGroup(group: String): Option[Node] = getNodesInGroup(group).headOption
+  /** The nodes of a group inside the tree, in tree order. */
+  def getNodesInGroup(group: String): Vector[Node] = sortedMembers(group) match {
+    case null => Vector.empty
+    case members: mutable.ArrayBuffer[Node] => members.toVector
+  }
+
+  /** How many nodes of the tree are in a group. */
+  def getNodeCountInGroup(group: String): Int = groupMembers.get(group).fold(0)(_.members.size)
+
+  def getFirstNodeInGroup(group: String): Option[Node] = sortedMembers(group) match {
+    case null => None
+    case members: mutable.ArrayBuffer[Node] => members.headOption
+  }
 
   /** Runs `action` on every node of a group that is an `A`, in tree order,
     * the typed form of Godot's `call_group`.

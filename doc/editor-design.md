@@ -216,8 +216,12 @@ A scene is a text asset, `scenes/level1.scene.json`, parsed with core's JSON:
 ```
 
 Only the properties that differ from a fresh instance are written, one node per line group, so
-diffs stay readable. An instanced scene stores its overrides. `PackedScene.instantiate()` builds the
-nodes through the registry, and reports an unknown type or property with the file and the node.
+diffs stay readable. An instanced scene stores its overrides; a scene whose root is an instance is an
+inherited scene, saved as that instance with what it changes and adds. `PackedScene.instantiate()`
+builds the nodes through the registry and fails on an unknown type with the file and the node. As in
+Godot, an unknown property (renamed or removed since the scene was saved) is skipped with a warning,
+so that the editor still opens the scene: `instantiateWithWarnings()` returns them, and
+`instantiate()` gives them to `SceneLoader.onWarning`.
 
 Resources are named by asset path. Core already resolves a drawable from a path
 (`AssetRuntime.drawableAssetFromUri`, used by Tiled); the same is needed for sounds, fonts and

@@ -77,6 +77,12 @@ final class SceneLoader(
 
   private val scenes = mutable.HashMap.empty[String, PackedScene]
 
+  /** What `instantiate` does with the problems it skips, such as a property
+    * the type of its node does not have: nothing by default. A game logs
+    * them ([[SceneTreeApp]] does); the editor shows them.
+    */
+  var onWarning: SceneError => Unit = _ => ()
+
   /** A scene by kind `Scene`, anything else through `resources`. */
   def load(kind: String, path: String): Either[String, Any] =
     if(kind == ResourceKinds.Scene) {
@@ -120,4 +126,20 @@ object SceneLoader {
   /** A loader of scenes kept in memory by path, for tests and tools. */
   def inMemory(registry: NodeRegistry, files: Map[String, String], resources: ResourceLoader = ResourceLoader.none): SceneLoader =
     new SceneLoader(registry, files.get, resources)
+
+  /** An asset path without `.` segments, `..` segments that can be
+    * resolved, nor empty segments: `./scenes//a.json` and `scenes/x/../a.json`
+    * are `scenes/a.json`. Two paths of the same file are equal once
+    * normalized.
+    */
+  def normalizePath(path: String): String = {
+    val segments = mutable.ArrayBuffer.empty[String]
+    path.split('/').foreach {
+      case "" | "." => ()
+      case ".." if segments.nonEmpty && segments.last != ".." => segments.remove(segments.size - 1)
+      case segment => segments += segment
+    }
+    val joined = segments.mkString("/")
+    if(path.startsWith("/")) "/" + joined else joined
+  }
 }

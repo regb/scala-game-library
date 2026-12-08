@@ -119,13 +119,24 @@ private[scenetree] object NodeTypeMacro {
       case other => other <:< TypeRepr.of[String]
     }
 
+    // What the class declares, and the traits it mixes in that its
+    // superclass does not: `class Hero extends Node2D with Health` has the
+    // properties, signals and slots of Health. Traits first, in the order
+    // they are mixed in, then the class.
+    val superBases = superType.baseClasses.toSet
+    val mixins = tpe.baseClasses.drop(1).takeWhile(_ != superClass)
+      .filter(t => t.flags.is(Flags.Trait) && !superBases.contains(t)).reverse
+    val declaring = mixins :+ cls
+    val declaredFields = declaring.flatMap(c => byPosition(c.declaredFields))
+    val declaredMethods = declaring.flatMap(c => byPosition(c.declaredMethods))
+
     // Properties.
     // The setter of an exported var can carry the annotation too.
-    cls.declaredMethods.filter(m => m.hasAnnotation(exportedSym) && !m.name.endsWith("_=")).foreach { m =>
+    declaredMethods.filter(m => m.hasAnnotation(exportedSym) && !m.name.endsWith("_=")).foreach { m =>
       fail(s"@exported goes on a var, not on the method ${m.name} of $typeName", m)
     }
 
-    val fields = byPosition(cls.declaredFields)
+    val fields = declaredFields
     val propertyExprs: List[Expr[Property[A, ?]]] = fields.filter(_.hasAnnotation(exportedSym)).map { field =>
       val name = field.name
       if(!field.flags.is(Flags.Mutable)) {
@@ -168,18 +179,47 @@ private[scenetree] object NodeTypeMacro {
 
     // Signals.
     val signalSym = TypeRepr.of[SignalBase[?]].typeSymbol
+    // The class of values of a type, to check connections at runtime; None
+    // for a type without one (a type parameter) or Unit.
+    def runtimeClass(t: TypeRepr): Expr[Option[Class[?]]] =
+      if(t =:= TypeRepr.of[Unit]) '{ None }
+      else t.asType match {
+        case '[c] =>
+          Expr.summon[ClassTag[c]] match {
+            case Some(tag) => '{ Some($tag.runtimeClass) }
+            case None => '{ None }
+          }
+      }
+
     val signalExprs: List[Expr[SignalInfo[A]]] = fields.filter { field =>
       isPublic(field) && !field.flags.is(Flags.Mutable) && tpe.memberType(field).widen <:< TypeRepr.of[SignalBase[?]]
     }.map { field =>
-      val argType = tpe.memberType(field).widen.baseType(signalSym) match {
-        case AppliedType(_, List(arg)) => arg.show(using Printer.TypeReprShortCode)
-        case _ => "?"
+      val (argType, argClass) = tpe.memberType(field).widen.baseType(signalSym) match {
+        case AppliedType(_, List(arg)) => (arg.show(using Printer.TypeReprShortCode), runtimeClass(arg))
+        case _ => ("?", '{ None })
       }
-      '{ SignalInfo[A](${ Expr(field.name) }, ${ Expr(argType) }, (node: A) => ${ Select('node.asTerm, field).asExprOf[SignalBase[?]] }) }
+      '{
+        SignalInfo[A](
+          ${ Expr(field.name) },
+          ${ Expr(argType) },
+          (node: A) => ${ Select('node.asTerm, field).asExprOf[SignalBase[?]] },
+          $argClass
+        )
+      }
     }
 
     // Slots.
-    val slotExprs: List[Expr[SlotInfo[A]]] = byPosition(cls.declaredMethods.filter(_.hasAnnotation(slotSym))).map { method =>
+    // A slot of a trait that the class overrides is the class's.
+    val annotated = declaredMethods.filter(_.hasAnnotation(slotSym))
+    val overridden = annotated.flatMap(_.allOverriddenSymbols).toSet
+    val slotMethods = annotated.filterNot(overridden.contains)
+    slotMethods.groupBy(_.name).foreach { (name, methods) =>
+      if(methods.size > 1) {
+        fail(s"$typeName has ${methods.size} slots named $name: a connection names a slot, so slots cannot be " +
+          "overloaded. Give them different names", methods(1))
+      }
+    }
+    val slotExprs: List[Expr[SlotInfo[A]]] = slotMethods.map { method =>
       val name = method.name
       if(!isPublic(method)) fail(s"The slot $name of $typeName must be public", method)
       val clauses = method.paramSymss
@@ -205,7 +245,7 @@ private[scenetree] object NodeTypeMacro {
                 val value: p = NodeType.slotArgument[p](arg, $tag, ${ Expr(typeName) }, ${ Expr(name) })
                 ${ Apply(Select('node.asTerm, method), List('value.asTerm)).asExpr }
                 ()
-              })
+              }, Some($tag.runtimeClass))
             }
         }
       }
@@ -223,7 +263,8 @@ private[scenetree] object NodeTypeMacro {
         (node: Node) => node.isInstanceOf[A],
         Vector(${ Varargs(propertyExprs) }*),
         Vector(${ Varargs(signalExprs) }*),
-        Vector(${ Varargs(slotExprs) }*)
+        Vector(${ Varargs(slotExprs) }*),
+        ${ Literal(ClassOfConstant(tpe)).asExprOf[Class[?]] }
       )
     }
   }

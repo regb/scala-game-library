@@ -47,8 +47,18 @@ final class Texture2D private (
 ) extends Resource {
   def resourceKind: String = ResourceKinds.Texture
 
+  private var missing = false
+
+  /** Whether the image could not be loaded. Such a texture is drawn as a
+    * magenta and black checker of [[Texture2D.MissingSize]], as Godot shows a
+    * missing texture, so that the game runs and the problem shows.
+    */
+  def isMissing: Boolean = missing
+
+  private[scenetree] def markMissing(): Unit = missing = true
+
   /** The size in pixels, once loaded. */
-  def size: Option[Vec2] = sizeOf()
+  def size: Option[Vec2] = if(missing) Some(Texture2D.MissingSize) else sizeOf()
 
   /** The size in pixels, (0, 0) until loaded, Godot's `get_size`. */
   def getSize: Vec2 = size.getOrElse(Vec2(0, 0))
@@ -66,6 +76,9 @@ final class Texture2D private (
 }
 
 object Texture2D {
+  /** The size of a texture that could not be loaded. */
+  val MissingSize: Vec2 = Vec2(64, 64)
+
   /** A texture the renderer loaded for an asset path. */
   def apply(path: String, handle: sgl.render.Texture2D, renderer: Renderer): Texture2D =
     new Texture2D(path, Some(handle), () => renderer.textureSize(handle))

@@ -118,6 +118,9 @@ class DodgeHeadlessSuite extends AnyFunSuite {
       val scoreAtEnd = game.score
       frame = capture(app)
       save(frame, "game-over")
+      // The camera shakes: the background still covers every edge.
+      assert(game.getNode[Camera2D]("Camera2D").offset != sgl.geometry.Vec2(0, 0))
+      Seq((0, 300), (479, 300), (240, 0), (240, 719)).foreach((x, y) => assertColor(pixel(frame, x, y), (54, 84, 102)))
 
       // The message timer, then a second, and Start is back; Enter starts again.
       (0 until 200).foreach(_ => app.step(Step))

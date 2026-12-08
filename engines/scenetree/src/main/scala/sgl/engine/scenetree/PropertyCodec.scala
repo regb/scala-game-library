@@ -183,31 +183,79 @@ object PropertyCodec {
     "a whole number"
   )
 
-  given PropertyCodec[Long] = simple[Long](PropertyKind.Integer(None, None, None))(l => Json.Num(l.toDouble))(
-    { case Json.Num(n) if n == math.rint(n) && math.abs(n) <= 9.007199254740992e15 => n.toLong },
+  // Numbers in JSON are doubles, exact up to 2^53: a Long beyond that is
+  // written as a string of its digits.
+  private val exactLongLimit = 1L << 53
+
+  given PropertyCodec[Long] = simple[Long](PropertyKind.Integer(None, None, None))(l =>
+    if(l >= -exactLongLimit && l <= exactLongLimit) Json.Num(l.toDouble) else Json.Str(l.toString)
+  )(
+    {
+      case Json.Num(n) if n == math.rint(n) && math.abs(n) <= exactLongLimit.toDouble => n.toLong
+      case Json.Str(digits) if digits.toLongOption.isDefined => digits.toLong
+    },
     "a whole number"
   )
 
+  /** A number of a scene file: JSON has no NaN nor infinities, so they are
+    * written `"nan"`, `"inf"` and `"-inf"`, as Godot writes them.
+    */
+  private[scenetree] object JsonNumber {
+    def apply(d: Double): Json =
+      if(d.isNaN) Json.Str("nan")
+      else if(d == Double.PositiveInfinity) Json.Str("inf")
+      else if(d == Double.NegativeInfinity) Json.Str("-inf")
+      else Json.Num(d)
+
+    def unapply(json: Json): Option[Double] = json match {
+      case Json.Num(n) => Some(n)
+      case Json.Str("nan") => Some(Double.NaN)
+      case Json.Str("inf") => Some(Double.PositiveInfinity)
+      case Json.Str("-inf") => Some(Double.NegativeInfinity)
+      case _ => None
+    }
+  }
+
   // Floats are written through their shortest decimal form, so that 0.1f is
   // saved as 0.1 and not as the double closest to the float.
-  private[scenetree] def floatJson(f: Float): Json = Json.Num(java.lang.Double.parseDouble(java.lang.Float.toString(f)))
+  private[scenetree] def floatJson(f: Float): Json =
+    if(f.isNaN || f.isInfinite) JsonNumber(f.toDouble)
+    else Json.Num(java.lang.Double.parseDouble(java.lang.Float.toString(f)))
 
-  given PropertyCodec[Float] = simple[Float](PropertyKind.Number(None, None, None))(floatJson)(
-    { case Json.Num(n) => n.toFloat },
-    "a number"
-  )
+  // NaN is not equal to itself, but a NaN property has not changed.
+  private[scenetree] def sameFloat(a: Float, b: Float): Boolean = a == b || (a.isNaN && b.isNaN)
 
-  given PropertyCodec[Double] = simple[Double](PropertyKind.Number(None, None, None))(Json.Num(_))(
-    { case Json.Num(n) => n },
-    "a number"
-  )
+  given PropertyCodec[Float] = new PropertyCodec[Float] {
+    def kind: PropertyKind = PropertyKind.Number(None, None, None)
+    def encode(value: Float, context: EncodeContext): Json = floatJson(value)
+    def decode(json: Json, context: DecodeContext): Either[String, Float] = json match {
+      case JsonNumber(n) => Right(n.toFloat)
+      case other => Left(s"expected a number, got ${other.describe}")
+    }
+    override def same(a: Float, b: Float): Boolean = sameFloat(a, b)
+  }
+
+  given PropertyCodec[Double] = new PropertyCodec[Double] {
+    def kind: PropertyKind = PropertyKind.Number(None, None, None)
+    def encode(value: Double, context: EncodeContext): Json = JsonNumber(value)
+    def decode(json: Json, context: DecodeContext): Either[String, Double] = json match {
+      case JsonNumber(n) => Right(n)
+      case other => Left(s"expected a number, got ${other.describe}")
+    }
+    override def same(a: Double, b: Double): Boolean = a == b || (a.isNaN && b.isNaN)
+  }
 
   given PropertyCodec[String] = simple[String](PropertyKind.Text(false))(Json.Str(_))({ case Json.Str(s) => s }, "a string")
 
-  given PropertyCodec[Vec2] = simple[Vec2](PropertyKind.Vec2)(v => Json.arr(floatJson(v.x), floatJson(v.y)))(
-    { case Json.Arr(Vector(Json.Num(x), Json.Num(y))) => Vec2(x.toFloat, y.toFloat) },
-    "an array of two numbers [x, y]"
-  )
+  given PropertyCodec[Vec2] = new PropertyCodec[Vec2] {
+    def kind: PropertyKind = PropertyKind.Vec2
+    def encode(v: Vec2, context: EncodeContext): Json = Json.arr(floatJson(v.x), floatJson(v.y))
+    def decode(json: Json, context: DecodeContext): Either[String, Vec2] = json match {
+      case Json.Arr(Vector(JsonNumber(x), JsonNumber(y))) => Right(Vec2(x.toFloat, y.toFloat))
+      case other => Left(s"expected an array of two numbers [x, y], got ${other.describe}")
+    }
+    override def same(a: Vec2, b: Vec2): Boolean = sameFloat(a.x, b.x) && sameFloat(a.y, b.y)
+  }
 
   /** Colors are written `[red, green, blue, alpha]`, each from 0 to 1, as
     * Godot's `Color(r, g, b, a)`. Reading also accepts `[red, green, blue]`
@@ -218,11 +266,14 @@ object PropertyCodec {
     def encode(c: Color, context: EncodeContext): Json =
       Json.arr(floatJson(c.red), floatJson(c.green), floatJson(c.blue), floatJson(c.alpha))
     def decode(json: Json, context: DecodeContext): Either[String, Color] = json match {
-      case Json.Arr(Vector(Json.Num(r), Json.Num(g), Json.Num(b), Json.Num(a))) => Right(Color(r.toFloat, g.toFloat, b.toFloat, a.toFloat))
-      case Json.Arr(Vector(Json.Num(r), Json.Num(g), Json.Num(b))) => Right(Color(r.toFloat, g.toFloat, b.toFloat))
+      case Json.Arr(Vector(JsonNumber(r), JsonNumber(g), JsonNumber(b), JsonNumber(a))) =>
+        Right(Color(r.toFloat, g.toFloat, b.toFloat, a.toFloat))
+      case Json.Arr(Vector(JsonNumber(r), JsonNumber(g), JsonNumber(b))) => Right(Color(r.toFloat, g.toFloat, b.toFloat))
       case Json.Str(hex) => ColorNames.fromHex(hex).toRight(s"expected a color \"#rrggbb\" or \"#rrggbbaa\", got \"$hex\"")
       case other => Left(s"expected a color [red, green, blue, alpha], got ${other.describe}")
     }
+    override def same(a: Color, b: Color): Boolean =
+      sameFloat(a.red, b.red) && sameFloat(a.green, b.green) && sameFloat(a.blue, b.blue) && sameFloat(a.alpha, b.alpha)
   }
 
   given PropertyCodec[NodePath] = simple[NodePath](PropertyKind.NodePath)(p => Json.Str(p.path))(

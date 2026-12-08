@@ -16,9 +16,21 @@ class Sprite2D extends Node2D {
   var offset: Vec2 = Vec2(0, 0)
   var flipH: Boolean = false
   var flipV: Boolean = false
-  var hframes: Int = 1
-  var vframes: Int = 1
-  var frame: Int = 0
+  private var hframesValue = 1
+  private var vframesValue = 1
+  private var frameValue = 0
+
+  /** Columns of frames in the texture, at least 1. */
+  def hframes: Int = hframesValue
+  def hframes_=(value: Int): Unit = { hframesValue = value.max(1); frame = frameValue }
+  /** Rows of frames in the texture, at least 1. */
+  def vframes: Int = vframesValue
+  def vframes_=(value: Int): Unit = { vframesValue = value.max(1); frame = frameValue }
+
+  /** The frame shown, kept within the `hframes` by `vframes` frames. */
+  def frame: Int = frameValue
+  def frame_=(value: Int): Unit = frameValue = value.max(0).min(hframesValue * vframesValue - 1)
+
   var regionEnabled: Boolean = false
   var regionRect: Rect2 = Rect2.Zero
 
@@ -33,8 +45,8 @@ class Sprite2D extends Node2D {
 
   /** The column and row of `frame`. */
   def frameCoords: (Int, Int) = {
-    val columns = hframes.max(1)
-    (frame % columns, frame / columns)
+    val columns = hframesValue
+    (frameValue % columns, frameValue / columns)
   }
 
   def frameCoords_=(coords: (Int, Int)): Unit = frame = coords._2 * hframes.max(1) + coords._1
@@ -90,8 +102,20 @@ object Sprite2D {
   */
 class AnimatedSprite2D extends Node2D {
   var spriteFrames: Option[SpriteFrames] = None
-  /** The current animation. */
-  var animation: String = "default"
+  private var animationValue = "default"
+
+  /** The current animation. Setting another one goes to its first frame (its
+    * last when playing backwards) and emits `animationChanged`, as Godot's
+    * `set_animation`; setting the same one does nothing.
+    */
+  def animation: String = animationValue
+  def animation_=(name: String): Unit = if(name != animationValue) {
+    animationValue = name
+    val count = frameCount
+    if(backwardsNow && count > 0) { frame = count - 1; frameProgress = 1f }
+    else { frame = 0; frameProgress = 0f }
+    animationChanged.emit()
+  }
   /** The animation played when the node is ready, none if empty. */
   var autoplay: String = ""
   /** The current frame of the animation. */
@@ -111,29 +135,34 @@ class AnimatedSprite2D extends Node2D {
 
   private var playing = false
   private var customSpeed = 1f
-  private var backwards = false
 
   def isPlaying: Boolean = playing
 
   /** Plays an animation, the current one if `name` is empty, Godot's `play`.
-    * A negative speed plays it backwards.
+    * A negative speed (or `speedScale`) plays it backwards. Playing the
+    * animation that is at its end (a one-shot that finished) starts it again;
+    * playing the one that is playing goes on.
     */
   def play(name: String = "", customSpeed: Float = 1f, fromEnd: Boolean = false): Unit = {
-    val wanted = if(name.isEmpty) animation else name
-    if(wanted != animation) {
-      animation = wanted
-      frame = 0
-      frameProgress = 0f
+    val wanted = if(name.isEmpty) animationValue else name
+    this.customSpeed = customSpeed
+    val end = (frameCount - 1).max(0)
+    if(wanted != animationValue) {
+      animationValue = wanted
+      val last = (frameCount - 1).max(0)
+      if(fromEnd) { frame = last; frameProgress = 1f }
+      else { frame = 0; frameProgress = 0f }
       animationChanged.emit()
-    }
-    this.customSpeed = math.abs(customSpeed)
-    backwards = customSpeed < 0
-    if(fromEnd || backwards) {
-      val count = frameCount
-      if(fromEnd && count > 0) { frame = count - 1; frameProgress = 1f }
+    } else if(fromEnd && backwardsNow && frame == 0 && frameProgress <= 0f) {
+      frame = end; frameProgress = 1f
+    } else if(!fromEnd && !backwardsNow && frame >= end && frameProgress >= 1f) {
+      frame = 0; frameProgress = 0f
     }
     playing = true
   }
+
+  // Godot's `signbit(get_playing_speed())`.
+  private def backwardsNow: Boolean = speedScale * customSpeed < 0f
 
   def playBackwards(name: String = ""): Unit = play(name, -1f, fromEnd = true)
 
@@ -147,7 +176,7 @@ class AnimatedSprite2D extends Node2D {
   /** Stops where it is. */
   def pause(): Unit = playing = false
 
-  private def current: Option[SpriteAnimation] = spriteFrames.flatMap(_.animation(animation))
+  private def current: Option[SpriteAnimation] = spriteFrames.flatMap(_.animation(animationValue))
 
   private def frameCount: Int = current.map(_.frames.size).getOrElse(0)
 
@@ -157,8 +186,10 @@ class AnimatedSprite2D extends Node2D {
 
   private def advance(delta: Float): Unit = current match {
     case Some(anim) if anim.frames.nonEmpty && anim.fps > 0f =>
-      var time = delta * speedScale * customSpeed * anim.fps
+      val backwards = backwardsNow
+      var time = delta * math.abs(speedScale * customSpeed) * anim.fps
       if(frame >= anim.frames.size) frame = anim.frames.size - 1
+      if(frame < 0) frame = 0
       // A frame of duration d lasts d / fps seconds.
       var guard = 0
       while(time > 0f && playing && guard < 1000) {
@@ -299,10 +330,15 @@ class Camera2D extends Node2D {
       case AnchorMode.FixedTopLeft => position + half
     }
     val center = anchored + offset
-    def clamp(v: Float, low: Float, high: Float, halfSize: Float): Float =
-      if(high - low < 2 * halfSize) (low + high) / 2f
-      else v.max(low + halfSize).min(high - halfSize)
-    Vec2(clamp(center.x, limitLeft.toFloat, limitRight.toFloat, half.x), clamp(center.y, limitTop.toFloat, limitBottom.toFloat, half.y))
+    // Godot's order: a view wider than the limits has its right edge on the
+    // right limit, one higher than them has its top edge on the top limit.
+    var left = center.x - half.x
+    if(left < limitLeft) left = limitLeft.toFloat
+    if(left + 2 * half.x > limitRight) left = limitRight - 2 * half.x
+    var top = center.y - half.y
+    if(top + 2 * half.y > limitBottom) top = limitBottom - 2 * half.y
+    if(top < limitTop) top = limitTop.toFloat
+    Vec2(left + half.x, top + half.y)
   }
 
   /** From the canvas to the viewport. */
@@ -382,19 +418,149 @@ object Polygon2D {
   )
 }
 
-/** A line through points, Godot's `Line2D`. Joints and caps are not drawn. */
+/** How a [[Line2D]] joins two segments, Godot's `LineJointMode`. */
+enum LineJointMode {
+  /** The edges meet in a point, or are cut as `Bevel` past `sharpLimit`. */
+  case Sharp
+  /** The corner is cut. */
+  case Bevel
+  /** The corner is rounded. */
+  case Round
+}
+
+/** How a [[Line2D]] ends, Godot's `LineCapMode`. */
+enum LineCapMode {
+  /** At the point. */
+  case None
+  /** Half its width past the point, square. */
+  case Box
+  /** Half its width past the point, round. */
+  case Round
+}
+
+/** A line through points, Godot's `Line2D`, with Godot's joints and caps.
+  * Unlike Godot's, the segments overlap at the inner side of the joints,
+  * which shows with a translucent color.
+  */
 class Line2D extends Node2D {
   var points: Vector[Vec2] = Vector.empty
   var closed: Boolean = false
   var width: Float = 10f
   var defaultColor: Color = Color(0.4f, 0.5f, 1f)
+  var jointMode: LineJointMode = LineJointMode.Sharp
+  var beginCapMode: LineCapMode = LineCapMode.None
+  var endCapMode: LineCapMode = LineCapMode.None
+  /** How far a sharp joint goes, in half widths, before it is cut. */
+  var sharpLimit: Float = 2f
+  /** Segments of a half circle of a round joint or cap. */
+  var roundPrecision: Int = 8
 
   def addPoint(point: Vec2): Unit = points = points :+ point
   def clearPoints(): Unit = points = Vector.empty
   def getPointCount: Int = points.size
 
-  override private[scenetree] def internalDraw(canvas: CanvasContext): Unit =
-    canvas.polyline(points, defaultColor, width, closed)
+  /** The points' bounds, grown by what the width, joints and caps add. */
+  override def editorBounds: Option[Rect2] =
+    if(points.isEmpty) None
+    else {
+      val min = points.reduce(_.pmin(_))
+      val max = points.reduce(_.pmax(_))
+      val half = math.abs(width) / 2f
+      val grow = if(jointMode == LineJointMode.Sharp) half * sharpLimit.max(1f) else half
+      Some(Rect2(min, max - min).grow(grow))
+    }
+
+  override private[scenetree] def internalDraw(canvas: CanvasContext): Unit = {
+    // Repeated points make no segment.
+    val clean = points.foldLeft(Vector.empty[Vec2])((acc, p) => if(acc.nonEmpty && acc.last == p) acc else acc :+ p)
+    val loop = closed && clean.size > 2
+    val ps = if(loop && clean.head == clean.last) clean.init else clean
+    if(ps.size >= 2 && width > 0f) {
+      val h = width / 2f
+      val color = defaultColor
+      val n = ps.size
+      val segments = if(loop) n else n - 1
+      def dir(i: Int): Vec2 = (ps((i + 1) % n) - ps(i)).normalized
+      def normal(d: Vec2): Vec2 = Vec2(-d.y, d.x)
+      var i = 0
+      while(i < segments) {
+        val a = ps(i)
+        val b = ps((i + 1) % n)
+        val d = dir(i)
+        val nn = normal(d) * h
+        // Box caps lengthen the first and last segments.
+        val a2 = if(!loop && i == 0 && beginCapMode == LineCapMode.Box) a - d * h else a
+        val b2 = if(!loop && i == segments - 1 && endCapMode == LineCapMode.Box) b + d * h else b
+        canvas.quad(a2 + nn, b2 + nn, b2 - nn, a2 - nn, color)
+        i += 1
+      }
+      // Joints, at each point between two segments.
+      val first = if(loop) 0 else 1
+      val last = if(loop) n - 1 else n - 2
+      var k = first
+      while(k <= last) {
+        val p = ps(k)
+        val d0 = dir((k - 1 + n) % n)
+        val d1 = dir(k)
+        val cross = d0.x * d1.y - d0.y * d1.x
+        if(cross != 0f) {
+          // The outer side of the turn.
+          val side = if(cross > 0f) -1f else 1f
+          val o0 = normal(d0) * (h * side)
+          val o1 = normal(d1) * (h * side)
+          jointMode match {
+            case LineJointMode.Round => fan(canvas, p, o0, o1, color, Vec2(0, 0))
+            case mode =>
+              val m = o0 + o1
+              val mn = m.norm
+              val cos = if(mn == 0f) 0f else (m * (1f / mn)) * (o0 * (1f / h))
+              val miter = if(cos <= 0f) Float.MaxValue else h / cos
+              if(mode == LineJointMode.Sharp && miter <= h * sharpLimit.max(1f))
+                canvas.quad(p, p + o0, p + m * (miter / mn), p + o1, color)
+              else canvas.triangle(p, p + o0, p + o1, color)
+          }
+        }
+        k += 1
+      }
+      if(!loop) {
+        if(beginCapMode == LineCapMode.Round) {
+          val d = dir(0)
+          fan(canvas, ps(0), normal(d) * h, normal(d) * -h, color, d * -h)
+        }
+        if(endCapMode == LineCapMode.Round) {
+          val d = dir(n - 2)
+          fan(canvas, ps(n - 1), normal(d) * -h, normal(d) * h, color, d * h)
+        }
+      }
+    }
+  }
+
+  // Triangles around `center` from the offset `from` to `to`: the short way,
+  // or the half circle through `around` when it is not zero.
+  private def fan(canvas: CanvasContext, center: Vec2, from: Vec2, to: Vec2, color: Color, around: Vec2): Unit = {
+    val a0 = math.atan2(from.y.toDouble, from.x.toDouble)
+    var sweep = math.atan2(to.y.toDouble, to.x.toDouble) - a0
+    if(around.isZero) {
+      while(sweep > math.Pi) sweep -= 2 * math.Pi
+      while(sweep < -math.Pi) sweep += 2 * math.Pi
+    } else {
+      var toMid = math.atan2(around.y.toDouble, around.x.toDouble) - a0
+      while(toMid > math.Pi) toMid -= 2 * math.Pi
+      while(toMid < -math.Pi) toMid += 2 * math.Pi
+      sweep = if(toMid >= 0) math.Pi else -math.Pi
+    }
+    val r = from.norm
+    val steps = (math.abs(sweep) / math.Pi * roundPrecision.max(1)).ceil.toInt.max(1)
+    var previous = center + from
+    var s = 1
+    while(s <= steps) {
+      val angle = a0 + sweep * s / steps
+      val next = center + Vec2(math.cos(angle).toFloat * r, math.sin(angle).toFloat * r)
+      canvas.triangle(center, previous, next, color)
+      previous = next
+      s += 1
+    }
+  }
 }
 
 object Line2D {
@@ -403,7 +569,12 @@ object Line2D {
       Property[Line2D, Vector[Vec2]]("points", _.points, _.points = _),
       Property[Line2D, Boolean]("closed", _.closed, _.closed = _),
       Property[Line2D, Float]("width", _.width, _.width = _),
-      Property[Line2D, Color]("defaultColor", _.defaultColor, _.defaultColor = _)
+      Property[Line2D, Color]("defaultColor", _.defaultColor, _.defaultColor = _),
+      Property[Line2D, LineJointMode]("jointMode", _.jointMode, _.jointMode = _),
+      Property[Line2D, LineCapMode]("beginCapMode", _.beginCapMode, _.beginCapMode = _),
+      Property[Line2D, LineCapMode]("endCapMode", _.endCapMode, _.endCapMode = _),
+      Property[Line2D, Float]("sharpLimit", _.sharpLimit, _.sharpLimit = _),
+      Property[Line2D, Int]("roundPrecision", _.roundPrecision, _.roundPrecision = _, PropertyHints(range = Some((1, 32, 1))))
     )
   )
 }

@@ -1,5 +1,6 @@
 package sgl.engine.scenetree
 
+import scala.annotation.unused
 import scala.collection.mutable
 import scala.util.{Failure, Success}
 import scala.util.control.NonFatal
@@ -89,6 +90,7 @@ trait SceneTreeApp extends Application
   private var viewValue: SceneView | Null = null
   private var started = false
   private var failure: Option[String] = None
+  private var quitHandled = false
 
   /** The renderer, from `create` on. */
   def sceneRenderer: Renderer = rendererValue.notNull
@@ -138,7 +140,18 @@ trait SceneTreeApp extends Application
     sceneView.frame(delta)
     if(started) sceneView.draw()
     else drawStatus()
+    // A node called tree.quit(): the frame is done, the game stops.
+    if(sceneView.tree.isQuitRequested && !quitHandled) {
+      quitHandled = true
+      quitRequested(sceneView.tree.exitCode)
+    }
   }
+
+  /** What `tree.quit()` in the game's tree does, once the frame is drawn:
+    * exits the app, Godot's `SceneTree.quit`. An editor that runs the game in
+    * a view of its own overrides it, or watches its view's tree.
+    */
+  protected def quitRequested(@unused exitCode: Int): Unit = System.exit()
 
   override def resize(width: Int, height: Int): Unit = {
     if(rendererValue != null) rendererValue.notNull.resize(width, height)
@@ -177,7 +190,8 @@ trait SceneTreeApp extends Application
     if(started) {
       val tree = sceneView.tree
       tree.currentScene match {
-        case Some(scene) if scene.sceneFilePath.nonEmpty =>
+        case Some(scene) if scene.sceneFilePath.nonEmpty &&
+            SceneTreeApp.dependsOn(scene.sceneFilePath, paths, sceneAssets.sceneText) =>
           try {
             tree.reloadCurrentScene()
             logger.info(s"Reloaded ${scene.sceneFilePath} after a change of ${paths.mkString(", ")}")
@@ -240,6 +254,7 @@ trait SceneTreeApp extends Application
 
     /** Loads scenes from the preloaded files, and the rest by kind. */
     val sceneLoader: SceneLoader = new SceneLoader(registry, path => texts.get(path), other)
+    sceneLoader.onWarning = e => logger.warning(e.getMessage)
 
     /** Plays the sounds of the game. */
     val audio: TreeAudio = sounds
@@ -298,7 +313,10 @@ trait SceneTreeApp extends Application
       texturesLoading.toVector.foreach { (path, loader) =>
         loader.value.foreach { result =>
           texturesLoading.remove(path)
-          result.failed.foreach(e => logger.warning(s"Cannot load the texture $path: ${e.getMessage}"))
+          result.failed.foreach { e =>
+            logger.warning(s"Cannot load the texture $path: ${e.getMessage}; it is drawn as a checker")
+            textures.get(path).foreach(_.markMissing())
+          }
         }
       }
       if(changed.nonEmpty && reading.isEmpty) {
@@ -401,5 +419,29 @@ trait SceneTreeApp extends Application
           AssetFactory.drawable("raw-image/" + path)
       }
     }
+  }
+}
+
+object SceneTreeApp {
+  /** Whether the scene at `path` is one of `changed`, or refers to one of
+    * them, directly or through the scenes it refers to (instances, inherited
+    * scenes, `PackedScene` properties): what a change of those files reloads.
+    *
+    * @param text the text of a scene file, if read.
+    */
+  def dependsOn(path: String, changed: Set[String], text: String => Option[String]): Boolean = {
+    val seen = mutable.HashSet.empty[String]
+    def visit(p: String): Boolean =
+      if(changed.contains(p)) true
+      else if(!seen.add(p)) false
+      else text(p) match {
+        case None => false
+        case Some(t) =>
+          val refs =
+            try SceneData.parse(t, p).resources.filter(_.kind == ResourceKinds.Scene).map(_.path)
+            catch { case NonFatal(_) => Vector.empty }
+          refs.exists(visit)
+      }
+    visit(path)
   }
 }

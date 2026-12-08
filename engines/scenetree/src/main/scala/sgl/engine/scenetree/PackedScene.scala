@@ -1,6 +1,7 @@
 package sgl.engine.scenetree
 
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 /** A problem with a scene, naming the file, the node and the property it is
   * about when known.
@@ -22,12 +23,15 @@ final case class SceneResource(id: Int, kind: String, path: String)
   *
   * It is one of three things: a new node of a type (`nodeType`), an instance
   * of another scene (`instance`, a resource id), or neither, the overrides of
-  * a node that an instanced scene already made.
+  * a node that an instanced scene already made. A root that is an instance
+  * makes an inherited scene.
   *
   * @param parent the path of the parent from the scene root, `.` for the
   *        root itself; None for the root.
   * @param props the properties that differ from the default, in the order of
   *        the type's properties.
+  * @param unique the node has a unique name in the scene, Godot's
+  *        `unique_name_in_owner`.
   */
 final case class SceneNode(
   name: String,
@@ -35,7 +39,8 @@ final case class SceneNode(
   nodeType: Option[String] = None,
   instance: Option[Int] = None,
   props: Vector[(String, Json)] = Vector.empty,
-  groups: Vector[String] = Vector.empty
+  groups: Vector[String] = Vector.empty,
+  unique: Boolean = false
 ) {
   /** The path of the node from the scene root. */
   def path: String = parent match {
@@ -45,8 +50,17 @@ final case class SceneNode(
   }
 }
 
-/** A signal of one node wired to a slot of another, paths from the scene root. */
-final case class SceneConnection(from: String, signal: String, to: String, slot: String, oneShot: Boolean = false)
+/** A signal of one node wired to a slot of another, paths from the scene
+  * root. `deferred` is Godot's `CONNECT_DEFERRED`.
+  */
+final case class SceneConnection(
+  from: String,
+  signal: String,
+  to: String,
+  slot: String,
+  oneShot: Boolean = false,
+  deferred: Boolean = false
+)
 
 /** The content of a scene file, as data.
   *
@@ -83,6 +97,9 @@ final case class SceneData(
 ) {
 
   def resource(id: Int): Option[SceneResource] = resources.find(_.id == id)
+
+  /** The path of the scene this one inherits, when its root is an instance. */
+  def inheritedScene: Option[String] = nodes.headOption.flatMap(_.instance).flatMap(resource).map(_.path)
 
   def toJson: Json = Json.obj(
     "format" -> Json.Num(SceneData.Format),
@@ -134,7 +151,11 @@ object SceneData {
       "to" -> Json.Str(c.to),
       "slot" -> Json.Str(c.slot)
     )
-    Json.Obj(if(c.oneShot) fields :+ ("oneShot" -> Json.Bool(true)) else fields)
+    val flags = Vector(
+      Option.when(c.oneShot)("oneShot" -> Json.Bool(true)),
+      Option.when(c.deferred)("deferred" -> Json.Bool(true))
+    ).flatten
+    Json.Obj(fields ++ flags)
   }
 
   private def nodeHeader(n: SceneNode): Vector[(String, Json)] = {
@@ -143,6 +164,7 @@ object SceneData {
     n.nodeType.foreach(t => fields += "type" -> Json.Str(t))
     n.instance.foreach(id => fields += "instance" -> Json.obj("res" -> Json.Num(id)))
     n.parent.foreach(p => fields += "parent" -> Json.Str(p))
+    if(n.unique) fields += "unique" -> Json.Bool(true)
     if(n.groups.nonEmpty) fields += "groups" -> Json.Arr(n.groups.map(Json.Str(_)))
     fields.result()
   }
@@ -220,8 +242,15 @@ object SceneData {
     resources.groupBy(_.id).collectFirst { case (id, rs) if rs.size > 1 => id }
       .foreach(id => fail(s"two resources have the id $id"))
 
+    def bool(obj: Json, key: String, what: String, node: Option[String] = None): Boolean = obj.field(key) match {
+      case None => false
+      case Some(Json.Bool(b)) => b
+      case Some(other) => fail(s"\"$key\" of $what must be a boolean, got ${other.describe}", node)
+    }
+
     val nodes = array("nodes").zipWithIndex.map { (n, i) =>
       val name = string(n, "name", s"node #$i")
+      if(name.isEmpty) fail(s"node #$i has an empty name")
       val parent = optString(n, "parent", s"node '$name'", Some(name))
       val where = Some(SceneNode(name, parent).path)
       val nodeType = optString(n, "type", s"node '$name'", where)
@@ -246,7 +275,7 @@ object SceneData {
         case Some(other) => fail(s"\"groups\" must be an array, got ${other.describe}", where)
       }
       if(nodeType.isDefined && instance.isDefined) fail("a node has a \"type\" or an \"instance\", not both", where)
-      SceneNode(name, parent, nodeType, instance, props, groups)
+      SceneNode(name, parent, nodeType, instance, props, groups, bool(n, "unique", s"node '$name'", where))
     }
     if(nodes.isEmpty) fail("a scene needs at least one node")
     if(nodes.head.parent.isDefined) fail("the first node is the root and has no \"parent\"", Some(nodes.head.name))
@@ -260,11 +289,8 @@ object SceneData {
         string(c, "signal", what),
         string(c, "to", what),
         string(c, "slot", what),
-        c.field("oneShot") match {
-          case None => false
-          case Some(Json.Bool(b)) => b
-          case Some(other) => fail(s"\"oneShot\" of $what must be a boolean, got ${other.describe}")
-        }
+        bool(c, "oneShot", what),
+        bool(c, "deferred", what)
       )
     }
     SceneData(resources, nodes, connections)
@@ -291,14 +317,43 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
     * root of that instance as theirs. The root's `sceneFilePath` is the path
     * of this scene. Signal connections are made, and saved again by `pack`.
     *
+    * As in Godot, a property that the type of its node does not have (it was
+    * renamed or removed since the scene was saved) is skipped with a
+    * warning, given to the loader's [[SceneLoader.onWarning]]; see
+    * [[instantiateWithWarnings]].
+    *
     * @throws SceneError naming the file, node and property of a problem.
     */
-  def instantiate(): Node = instantiate(Nil)
+  def instantiate(): Node = instantiate(Nil, loader.onWarning)
 
-  private[scenetree] def instantiate(stack: List[String]): Node = {
-    if(path.nonEmpty && stack.contains(path)) {
-      throw new SceneError(path, None, None, s"the scene instances itself: ${(path :: stack).reverse.mkString(" -> ")}")
+  /** [[instantiate]], and the problems it skipped (unknown properties, a
+    * connection listed twice), each naming its file, node and property.
+    */
+  def instantiateWithWarnings(): (Node, Vector[SceneError]) = {
+    val warnings = Vector.newBuilder[SceneError]
+    val root = instantiate(Nil, warnings += _)
+    (root, warnings.result())
+  }
+
+  /** A new scene that inherits this one, Godot's "New Inherited Scene": the
+    * nodes of this scene, whose root has no `sceneFilePath` but this scene as
+    * its `sceneInheritedPath`. Packed, it is saved as an instance of this
+    * scene with what was changed and added.
+    */
+  def instantiateInherited(): Node = {
+    if(path.isEmpty) throw new IllegalStateException("A scene without a path cannot be inherited")
+    val root = instantiate()
+    root.sceneFilePath = ""
+    root.sceneInheritedPath = path
+    root
+  }
+
+  private[scenetree] def instantiate(stack: List[String], warn: SceneError => Unit): Node = {
+    val here = SceneLoader.normalizePath(path)
+    if(path.nonEmpty && stack.contains(here)) {
+      throw new SceneError(path, None, None, s"the scene instances itself: ${(here :: stack).reverse.mkString(" -> ")}")
     }
+    val innerStack = if(path.isEmpty) stack else here :: stack
     val registry = loader.registry
     val decode = new DecodeContext {
       def resolveResource(ref: Json, kind: String): Either[String, Any] = ref.field("res") match {
@@ -337,8 +392,10 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
             try loader.loadScene(resource.path)
             catch { case e: SceneError => fail(s"cannot load the instanced scene: ${e.getMessage}") }
           val instanced =
-            try sub.instantiate(if(path.isEmpty) stack else path :: stack)
+            try sub.instantiate(innerStack, warn)
             catch { case e: SceneError => fail(s"cannot instance ${resource.path}: ${e.getMessage}") }
+          // A root that is an instance: this scene inherits that one.
+          if(entry.parent.isEmpty) instanced.sceneInheritedPath = resource.path
           (instanced, true)
         case (None, None) =>
           val existing = parentNode.flatMap(p => Option(p.getChildNamed(entry.name)))
@@ -354,8 +411,12 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
 
       val nodeType = registry.nodeTypeOf(node).getOrElse(fail(s"${Node.className(node)} has no registered node type"))
       entry.props.foreach { (key, value) =>
-        val property = nodeType.property(key).getOrElse(fail(s"${nodeType.name} has no property '$key'", Some(key)))
-        property.decodeInto(node, value, decode).left.foreach(message => fail(message, Some(key)))
+        nodeType.property(key) match {
+          // Godot drops what it does not know, so that a scene still opens
+          // after a property of its classes was renamed or removed.
+          case None => warn(new SceneError(path, Some(nodePath), Some(key), s"${nodeType.name} has no property '$key'"))
+          case Some(property) => property.decodeInto(node, value, decode).left.foreach(message => fail(message, Some(key)))
+        }
       }
       entry.groups.foreach(node.addToGroup(_, persistent = true))
 
@@ -365,16 +426,21 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
           p.addChild(node)
           node.owner = Some(root.notNull)
       }
+      if(entry.unique) {
+        try node.uniqueNameInOwner = true
+        catch { case e: IllegalStateException => fail(e.getMessage) }
+      }
       byPath(nodePath) = node
     }
 
     val sceneRoot = root.notNull
     data.connections.foreach { c =>
-      def fail(message: String): Nothing =
-        throw new SceneError(path, None, None, s"connection ${c.from}.${c.signal} -> ${c.to}.${c.slot}: $message")
+      val described = s"connection ${c.from}.${c.signal} -> ${c.to}.${c.slot}"
+      def fail(message: String): Nothing = throw new SceneError(path, None, None, s"$described: $message")
       val from = lookup(c.from).getOrElse(fail(s"no node '${c.from}'"))
       val to = lookup(c.to).getOrElse(fail(s"no node '${c.to}'"))
-      registry.connect(from, c.signal, to, c.slot, c.oneShot, Some(sceneRoot)).left.foreach(fail)
+      if(registry.isConnected(from, c.signal, to, c.slot)) warn(new SceneError(path, None, None, s"$described: listed twice"))
+      else registry.connect(from, c.signal, to, c.slot, c.oneShot, Some(sceneRoot), c.deferred).left.foreach(fail)
     }
     sceneRoot.sceneFilePath = path
     sceneRoot
@@ -395,16 +461,21 @@ object PackedScene {
 
 /** Turns a tree of nodes into [[SceneData]], with Godot's rules:
   *
-  *  - the root is saved with its type;
+  *  - the root is saved with its type, or, for an inherited scene (its
+  *    `sceneInheritedPath` is set), as an instance of the inherited scene;
   *  - a node is saved if its owner is the root; a node without owner (added
   *    by code) is not, nor what is below it;
   *  - a node with a `sceneFilePath` is saved as an instance of that scene,
   *    with the properties that differ from a fresh instance; the nodes the
-  *    instance made are saved only for what differs from a fresh instance;
+  *    instance made are saved only for what differs from a fresh instance.
+  *    Such a node cannot be renamed or moved: it would be lost, so it is an
+  *    error;
   *  - a typed node is saved with the properties that differ from a fresh
-  *    node of its type, in the order of the type's properties;
-  *  - persistent groups are saved, and persistent connections whose two ends
-  *    are saved, except those an instanced scene made itself;
+  *    node of its type, in the order of the type's properties. Its class must
+  *    be registered: a subclass would be saved as its registered ancestor;
+  *  - persistent groups and unique names are saved, and persistent
+  *    connections whose two ends are saved, once each, except those an
+  *    instanced or inherited scene made itself;
   *  - resources are numbered in the order they are first met.
   */
 private[scenetree] object ScenePacker {
@@ -418,17 +489,31 @@ private[scenetree] object ScenePacker {
       def resourceRef(kind: String, resourcePath: String): Json =
         Json.obj("res" -> Json.Num(resourceId(kind, resourcePath)))
     }
-    def fail(node: Node, message: String): Nothing =
-      throw new SceneError(path, Some(root.getPathTo(node)), None, message)
+    def fail(node: Node, message: String, property: Option[String] = None): Nothing =
+      throw new SceneError(path, Some(root.getPathTo(node)), property, message)
 
-    def typeOf(node: Node): NodeType[Node] = {
-      val nodeType = registry.nodeTypeOf(node).getOrElse(fail(node, s"${Node.className(node)} has no registered node type"))
-      if(nodeType.isAbstract) fail(node, s"${Node.className(node)} has no registered node type, only the abstract ${nodeType.name}")
-      nodeType
+    def typeOf(node: Node): NodeType[Node] = registry.exactTypeOf(node) match {
+      case Right(nodeType) => nodeType
+      case Left(message) => fail(node, message)
     }
 
     def parentPath(node: Node): Option[String] =
       if(node eq root) None else Some(root.getPathTo(node.getParent.notNull))
+
+    def finite(json: Json): Boolean = json match {
+      case Json.Num(n) => !n.isNaN && !n.isInfinite
+      case Json.Arr(values) => values.forall(finite)
+      case Json.Obj(fields) => fields.forall((_, v) => finite(v))
+      case _ => true
+    }
+
+    def encodeValue(node: Node, property: Property[Node, ?]): Json = {
+      val json =
+        try property.encode(node, encode)
+        catch { case NonFatal(e) => fail(node, s"cannot be saved: ${e.getMessage}", Some(property.name)) }
+      if(!finite(json)) fail(node, s"the codec wrote a number JSON cannot hold: ${property.get(node)}", Some(property.name))
+      json
+    }
 
     // Properties of `node` that differ from `reference`, or from defaults.
     def diff(node: Node, nodeType: NodeType[Node], reference: Option[Node]): Vector[(String, Json)] =
@@ -437,28 +522,34 @@ private[scenetree] object ScenePacker {
           case Some(ref) => property.sameValue(node, ref)
           case None => nodeType.isDefault(node, property)
         }
-        if(same) None else Some(property.name -> property.encode(node, encode))
+        if(same) None else Some(property.name -> encodeValue(node, property))
       }
 
-    val entries = Vector.newBuilder[SceneNode]
+    def freshInstance(node: Node, scenePath: String): Node =
+      try loader.loadScene(scenePath).instantiate(Nil, _ => ())
+      catch { case e: SceneError => fail(node, s"cannot load its scene $scenePath: ${e.getMessage}") }
 
+    val entries = Vector.newBuilder[SceneNode]
+    // The nodes that the file makes again, saved or made by an instance.
+    val present = mutable.HashSet.empty[Node]
+
+    // A node the root owns.
     def visitOwned(node: Node): Unit = {
+      present += node
       val nodeType = typeOf(node)
-      if((node ne root) && node.sceneFilePath.nonEmpty) {
-        val fresh =
-          try loader.loadScene(node.sceneFilePath).instantiate()
-          catch { case e: SceneError => fail(node, s"cannot load its scene ${node.sceneFilePath}: ${e.getMessage}") }
-        val freshType = registry.nodeTypeOf(fresh)
+      if(node.sceneFilePath.nonEmpty) {
+        val fresh = freshInstance(node, node.sceneFilePath)
         // A root of another type than the scene's is compared with defaults.
-        val reference = if(freshType.exists(_ eq nodeType)) Some(fresh) else None
+        val reference = if(registry.nodeTypeOf(fresh).exists(_ eq nodeType)) Some(fresh) else None
         entries += SceneNode(
           node.name,
           parentPath(node),
           instance = Some(resourceId(ResourceKinds.Scene, node.sceneFilePath)),
           props = diff(node, nodeType, reference),
-          groups = node.persistentGroups.filterNot(fresh.persistentGroups.contains)
+          groups = node.persistentGroups.filterNot(fresh.persistentGroups.contains),
+          unique = node.uniqueNameInOwner && !fresh.uniqueNameInOwner
         )
-        node.children.foreach(visitInInstance(_, node, fresh))
+        visitInstanceChildren(node, fresh, node, inherited = false)
         fresh.free()
       } else {
         entries += SceneNode(
@@ -466,61 +557,160 @@ private[scenetree] object ScenePacker {
           parentPath(node),
           nodeType = Some(nodeType.name),
           props = diff(node, nodeType, None),
-          groups = node.persistentGroups
+          groups = node.persistentGroups,
+          unique = node.uniqueNameInOwner
         )
         node.children.foreach(child => if(child.owner.exists(_ eq root)) visitOwned(child))
       }
     }
 
-    def visitInInstance(node: Node, instanceRoot: Node, fresh: Node): Unit = {
-      if(node.owner.exists(_ eq root)) visitOwned(node)
-      else {
-        // Made by the instance (or by code, then it is not in the fresh copy).
-        fresh.resolvePath(instanceRoot.getPathTo(node)) match {
-          case null => ()
-          case reference: Node =>
-            val nodeType = typeOf(node)
-            val sameType = registry.nodeTypeOf(reference).exists(_ eq nodeType)
-            val props = diff(node, nodeType, if(sameType) Some(reference) else None)
-            val groups = node.persistentGroups.filterNot(reference.persistentGroups.contains)
-            if(props.nonEmpty || groups.nonEmpty) entries += SceneNode(node.name, parentPath(node), props = props, groups = groups)
-            node.children.foreach(visitInInstance(_, instanceRoot, fresh))
+    // The children of a node made by an instance (or by the inherited scene),
+    // `reference` being the same node in a fresh instance.
+    def visitInstanceChildren(node: Node, reference: Node, instanceRoot: Node, inherited: Boolean): Unit =
+      node.children.foreach { child =>
+        val ownedHere = child.owner.exists(_ eq root)
+        val counterpart = reference.getChildNamed(child.name)
+        // In an inherited scene, the root owns the nodes of the inherited
+        // scene too: a node is from there if it is in a fresh copy.
+        if(ownedHere && !(inherited && counterpart != null)) visitOwned(child)
+        else if(counterpart != null) visitInstanced(child, counterpart.notNull, instanceRoot, inherited)
+        else if(child.owner.exists(o => (o eq instanceRoot) || instanceRoot.isAncestorOf(o))) {
+          val scene = if(inherited) instanceRoot.sceneInheritedPath else instanceRoot.sceneFilePath
+          fail(child, s"$scene makes no node at this place: a node made by an instance was renamed or moved, " +
+            "which a scene cannot save (it would be lost)")
         }
+        // Else it was added by code, and is not saved.
       }
+
+    def visitInstanced(node: Node, reference: Node, instanceRoot: Node, inherited: Boolean): Unit = {
+      present += node
+      val nodeType = typeOf(node)
+      val sameType = registry.nodeTypeOf(reference).exists(_ eq nodeType)
+      val props = diff(node, nodeType, if(sameType) Some(reference) else None)
+      val groups = node.persistentGroups.filterNot(reference.persistentGroups.contains)
+      val unique = node.uniqueNameInOwner && !reference.uniqueNameInOwner
+      if(props.nonEmpty || groups.nonEmpty || unique) {
+        entries += SceneNode(node.name, parentPath(node), props = props, groups = groups, unique = unique)
+      }
+      visitInstanceChildren(node, reference, instanceRoot, inherited)
     }
 
-    visitOwned(root)
-
-    // Whether a node is part of what is saved: the root, or owned by
-    // something saved.
-    def isSaved(node: Node): Boolean =
-      (node eq root) || node.owner.exists(o => (o eq root) || (root.isAncestorOf(o) && isSaved(o)))
-
-    val connections = Vector.newBuilder[SceneConnection]
-    root.selfAndDescendants.filter(isSaved).foreach { from =>
-      registry.nodeTypeOf(from).foreach { fromType =>
-        fromType.signals.foreach { info =>
-          info.signalOf(from).connections.foreach { connection =>
-            connection.persist.foreach { persist =>
-              val madeHere = persist.origin.forall(_ eq root)
-              if(madeHere && connection.isConnected && isSaved(persist.target)) {
-                connections += SceneConnection(
-                  root.getPathTo(from),
-                  info.name,
-                  root.getPathTo(persist.target),
-                  persist.slot,
-                  connection.oneShot
-                )
+    // The persistent connections between nodes of `top` that `saved` accepts,
+    // made by `top` itself (or by code), paths from `top`.
+    def persistentConnections(top: Node, saved: Node => Boolean): Vector[SceneConnection] = {
+      val found = Vector.newBuilder[SceneConnection]
+      top.selfAndDescendants.filter(saved).foreach { from =>
+        registry.nodeTypeOf(from).foreach { fromType =>
+          fromType.signals.foreach { info =>
+            info.signalOf(from).connections.foreach { connection =>
+              connection.persist.foreach { persist =>
+                val madeHere = persist.origin.forall(_ eq top)
+                if(madeHere && connection.isConnected && saved(persist.target)) {
+                  found += SceneConnection(
+                    top.getPathTo(from),
+                    info.name,
+                    top.getPathTo(persist.target),
+                    persist.slot,
+                    connection.oneShot,
+                    connection.deferred
+                  )
+                }
               }
             }
           }
         }
       }
+      found.result()
+    }
+
+    val rootName = if(root.name.isEmpty) root.defaultName else root.name
+    val rootType = typeOf(root)
+    present += root
+    // The connections that the inherited scene makes itself.
+    var inheritedConnections = Set.empty[SceneConnection]
+    if(root.sceneInheritedPath.nonEmpty) {
+      val base = root.sceneInheritedPath
+      val fresh = freshInstance(root, base)
+      val reference = if(registry.nodeTypeOf(fresh).exists(_ eq rootType)) Some(fresh) else None
+      entries += SceneNode(
+        rootName,
+        None,
+        instance = Some(resourceId(ResourceKinds.Scene, base)),
+        props = diff(root, rootType, reference),
+        groups = root.persistentGroups.filterNot(fresh.persistentGroups.contains),
+        unique = root.uniqueNameInOwner && !fresh.uniqueNameInOwner
+      )
+      visitInstanceChildren(root, fresh, root, inherited = true)
+      inheritedConnections = persistentConnections(fresh, _ => true).toSet
+      fresh.free()
+    } else {
+      entries += SceneNode(
+        rootName,
+        None,
+        nodeType = Some(rootType.name),
+        props = diff(root, rootType, None),
+        groups = root.persistentGroups,
+        unique = root.uniqueNameInOwner
+      )
+      root.children.foreach(child => if(child.owner.exists(_ eq root)) visitOwned(child))
+    }
+
+    // Once each, as Godot refuses to connect the same twice.
+    val connections = mutable.LinkedHashSet.empty[SceneConnection]
+    persistentConnections(root, present.contains).foreach { c =>
+      if(!inheritedConnections.contains(c)) connections += c
     }
 
     val nodes = entries.result()
-    val connectionList = connections.result()
     val resources = resourceIds.iterator.map { case ((kind, resourcePath), id) => SceneResource(id, kind, resourcePath) }.toVector
-    SceneData(resources, nodes, connectionList)
+    SceneData(resources, nodes, connections.toVector)
+  }
+}
+
+/** Copies of nodes, see [[Node.duplicate]]. */
+private[scenetree] object NodeCopies {
+
+  def copy(source: Node, registry: NodeRegistry): Node = {
+    val copies = mutable.HashMap.empty[Node, Node]
+    def exact(node: Node): NodeType[Node] = registry.exactTypeOf(node) match {
+      case Right(nodeType) if nodeType.nodeClass.forall(_ eq node.getClass) => nodeType
+      case Right(nodeType) => throw new IllegalStateException(s"Cannot copy $node: its class has no node type, only ${nodeType.name}")
+      case Left(message) => throw new IllegalStateException(s"Cannot copy $node: $message")
+    }
+    def build(node: Node): Node = {
+      val nodeType = exact(node)
+      val made: Node = nodeType.create()
+      nodeType.properties.foreach(_.copyValue(node, made))
+      node.copyStateTo(made)
+      copies(node) = made
+      node.children.foreach(child => made.addChild(build(child)))
+      made
+    }
+    val top = build(source)
+    val originals = source.selfAndDescendants.toVector
+    // Owners inside the copy, then the unique names they hold.
+    originals.foreach { node =>
+      node.ownerOrNull match {
+        case null => ()
+        case o: Node => copies.get(o).foreach(c => copies(node).owner = Some(c))
+      }
+    }
+    originals.foreach(node => if(node.uniqueNameInOwner) copies(node).uniqueNameInOwner = true)
+    // The persistent connections from inside, to the copy of their target if
+    // it is inside too, as Godot's duplicate does.
+    originals.foreach { node =>
+      registry.nodeTypeOf(node).foreach { nodeType =>
+        nodeType.signals.foreach { info =>
+          info.signalOf(node).connections.foreach { connection =>
+            connection.persist.foreach { persist =>
+              val target = copies.getOrElse(persist.target, persist.target)
+              val origin = persist.origin.flatMap(copies.get)
+              val _ = registry.connect(copies(node), info.name, target, persist.slot, connection.oneShot, origin, connection.deferred)
+            }
+          }
+        }
+      }
+    }
+    top
   }
 }

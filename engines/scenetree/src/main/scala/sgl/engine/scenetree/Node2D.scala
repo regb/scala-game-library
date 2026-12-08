@@ -48,6 +48,20 @@ final case class Transform2D(x: Vec2, y: Vec2, origin: Vec2) {
 
   /** Moved by `offset` after the transform. */
   def translated(offset: Vec2): Transform2D = copy(origin = origin + offset)
+
+  /** The angle between the axes minus 90 degrees, in radians, Godot's
+    * `get_skew`: 0 unless the transform shears.
+    */
+  def skew: Float = {
+    val xn = x.norm
+    val yn = y.norm
+    if(xn == 0f || yn == 0f) 0f
+    else {
+      val sign = if(determinant < 0) -1f else 1f
+      val dot = ((x.x * y.x + x.y * y.y) * sign / (xn * yn)).max(-1f).min(1f)
+      (math.acos(dot.toDouble) - math.Pi / 2).toFloat
+    }
+  }
 }
 
 object Transform2D {
@@ -65,6 +79,20 @@ object Transform2D {
     val s = math.sin(rotation.toDouble).toFloat
     Transform2D(Vec2(c * scale.x, s * scale.x), Vec2(-s * scale.y, c * scale.y), position)
   }
+
+  /** Scales, skews, then rotates, then translates, Godot's
+    * `Transform2D(rotation, scale, skew, position)`: the y axis is turned by
+    * `skew` radians more than the x axis.
+    */
+  def apply(position: Vec2, rotation: Float, scale: Vec2, skew: Float): Transform2D =
+    if(skew == 0f) apply(position, rotation, scale)
+    else {
+      val c = math.cos(rotation.toDouble).toFloat
+      val s = math.sin(rotation.toDouble).toFloat
+      val cy = math.cos((rotation + skew).toDouble).toFloat
+      val sy = math.sin((rotation + skew).toDouble).toFloat
+      Transform2D(Vec2(c * scale.x, s * scale.x), Vec2(-sy * scale.y, cy * scale.y), position)
+    }
 }
 
 /** Something drawn on the 2D canvas, Godot's `CanvasItem`: the common base of
@@ -111,8 +139,17 @@ class CanvasItem extends Node {
   def visible_=(value: Boolean): Unit = {
     if(value != visibleValue) {
       visibleValue = value
+      internalVisibilityChanged()
       visibilityChanged.emit()
     }
+  }
+
+  /** What the built-in classes do when `visible` changes, before the signal. */
+  private[scenetree] def internalVisibilityChanged(): Unit = getTree match {
+    case null => ()
+    case t =>
+      t.notNull.gui.invalidateLayout()
+      if(!visibleValue) t.notNull.gui.itemHidden(this)
   }
 
   def show(): Unit = visible = true
@@ -262,6 +299,27 @@ class CanvasItem extends Node {
     */
   def drawString(position: Vec2, text: String, fontSize: Float = CanvasContext.DefaultFontSize, modulate: Color = Color.White): Unit =
     canvas.string(text, position, fontSize, modulate)
+
+  /** A line of text with the built-in font placed as Godot's `draw_string`
+    * places it: `position` is on the baseline, at the start of the text, or
+    * of the `width` it is aligned in when `width` is positive.
+    */
+  def drawStringBaseline(
+    position: Vec2,
+    text: String,
+    alignment: HorizontalAlignment = HorizontalAlignment.Left,
+    width: Float = -1f,
+    fontSize: Float = CanvasContext.DefaultFontSize,
+    modulate: Color = Color.White
+  ): Unit = {
+    val textWidth = if(width > 0f && alignment != HorizontalAlignment.Left) CanvasContext.textWidth(text, fontSize) else 0f
+    val x = if(width <= 0f) 0f else alignment match {
+      case HorizontalAlignment.Left | HorizontalAlignment.Fill => 0f
+      case HorizontalAlignment.Center => (width - textWidth) / 2f
+      case HorizontalAlignment.Right => width - textWidth
+    }
+    canvas.string(text, Vec2(position.x + x, position.y - CanvasContext.ascent(fontSize)), fontSize, modulate)
+  }
 }
 
 object CanvasItem {
@@ -318,16 +376,21 @@ class Node2D extends CanvasItem {
   var position: Vec2 = Vec2(0, 0)
   var rotation: Float = 0f
   var scale: Vec2 = Vec2(1, 1)
+  /** Shears the node: its y axis turns by this many radians more than its x
+    * axis, Godot's `skew`.
+    */
+  var skew: Float = 0f
 
   def rotationDegrees: Float = math.toDegrees(rotation.toDouble).toFloat
   def rotationDegrees_=(degrees: Float): Unit = rotation = math.toRadians(degrees.toDouble).toFloat
 
-  override def transform: Transform2D = Transform2D(position, rotation, scale)
+  override def transform: Transform2D = Transform2D(position, rotation, scale, skew)
 
   def transform_=(t: Transform2D): Unit = {
     position = t.position
     rotation = t.rotation
     scale = t.scale
+    skew = t.skew
   }
 
   def globalTransform_=(t: Transform2D): Unit = transform = parentTransform.inverse * t
@@ -336,10 +399,13 @@ class Node2D extends CanvasItem {
   def globalPosition_=(p: Vec2): Unit = position = parentTransform.inverse(p)
 
   def globalRotation: Float = globalTransform.rotation
-  def globalRotation_=(r: Float): Unit = globalTransform = Transform2D(globalPosition, r, globalScale)
+  def globalRotation_=(r: Float): Unit = globalTransform = Transform2D(globalPosition, r, globalScale, globalSkew)
 
   def globalScale: Vec2 = globalTransform.scale
-  def globalScale_=(s: Vec2): Unit = globalTransform = Transform2D(globalPosition, globalRotation, s)
+  def globalScale_=(s: Vec2): Unit = globalTransform = Transform2D(globalPosition, globalRotation, s, globalSkew)
+
+  def globalSkew: Float = globalTransform.skew
+  def globalSkew_=(k: Float): Unit = globalTransform = Transform2D(globalPosition, globalRotation, globalScale, k)
 
   /** Moves by `offset`, in the parent's space. */
   def translate(offset: Vec2): Unit = position = position + offset
@@ -350,7 +416,21 @@ class Node2D extends CanvasItem {
   /** Moves by `offset` along this node's own axes, Godot's `move_local_x/y`
     * in one call.
     */
-  def moveLocal(offset: Vec2): Unit = position = position + Transform2D(Vec2(0, 0), rotation, scale).basis(offset)
+  def moveLocal(offset: Vec2): Unit = position = position + Transform2D(Vec2(0, 0), rotation, scale, skew).basis(offset)
+
+  /** Moves by `delta` along this node's x axis, Godot's `move_local_x`:
+    * `delta` units, or `delta` times the x scale with `scaled`.
+    */
+  def moveLocalX(delta: Float, scaled: Boolean = false): Unit = {
+    val length = if(scaled) delta * scale.x else delta
+    position = position + Vec2(math.cos(rotation.toDouble).toFloat, math.sin(rotation.toDouble).toFloat) * length
+  }
+
+  /** Moves by `delta` along this node's y axis, Godot's `move_local_y`. */
+  def moveLocalY(delta: Float, scaled: Boolean = false): Unit = {
+    val length = if(scaled) delta * scale.y else delta
+    position = position + Vec2(-math.sin(rotation.toDouble).toFloat, math.cos(rotation.toDouble).toFloat) * length
+  }
 
   /** Turns the node so that its x axis points at a point of the canvas. */
   def lookAt(point: Vec2): Unit = {
@@ -379,7 +459,8 @@ object Node2D {
     properties = Vector(
       Property[Node2D, Vec2]("position", _.position, _.position = _),
       Property[Node2D, Float]("rotation", _.rotation, _.rotation = _),
-      Property[Node2D, Vec2]("scale", _.scale, _.scale = _)
+      Property[Node2D, Vec2]("scale", _.scale, _.scale = _),
+      Property[Node2D, Float]("skew", _.skew, _.skew = _)
     ) ++ CanvasItem.colorProperties[Node2D]
   )
 }
