@@ -1,8 +1,14 @@
 package sgl.headless.opengl
 
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream}
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
+import javax.imageio.ImageIO
+import scala.concurrent.ExecutionContext
+
 import org.scalatest.funsuite.AnyFunSuite
 import sgl.{Application, CapturedFrame, DesktopSystemProvider, Input, InputProcessor}
-import sgl.util.NoLoggingProvider
+import sgl.assets.TextureFilter
+import sgl.util.{Loader, NoLoggingProvider}
 
 class HeadlessOpenGLAppSuite extends AnyFunSuite {
   test("surfaceless EGL accepts input and captures frames with llvmpipe") {
@@ -93,6 +99,78 @@ class HeadlessOpenGLAppSuite extends AnyFunSuite {
     app.Window.copyText("Hi é")
     assert(app.Window.pasteText().value.exists(_.toOption.contains("Hi é")))
     assert(!app.Window.canFullscreen)
+  }
+
+  test("closing during startup drains queued texture uploads and rejects late workers") {
+    val bytes = new ByteArrayOutputStream
+    assert(ImageIO.write(new java.awt.image.BufferedImage(2, 3, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", bytes))
+    val png = bytes.toByteArray
+
+    for(_ <- 0 until 3) {
+      val workers = Executors.newFixedThreadPool(5)
+      val owner = Thread.currentThread()
+      val submitDuringDispose = new CountDownLatch(1)
+      val queued = new CountDownLatch(4)
+      val finishAfterStop = new CountDownLatch(1)
+      val rejected = new CountDownLatch(1)
+      val errors = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]
+      var uploaded = 0
+
+      object app extends HeadlessOpenGLApp with Application with DesktopSystemProvider with NoLoggingProvider {
+        override val frameDimension: (Int, Int) = (8, 6)
+        override implicit val executionContext: ExecutionContext = ExecutionContext.fromExecutor(workers, error => { val _ = errors.add(error) })
+        var late: Loader[OpenGL.TextureImage] = _
+
+        override protected[sgl] def openDesktopResource(name: String): InputStream = {
+          if(name == "late.png") assert(finishAfterStop.await(10, TimeUnit.SECONDS))
+          new ByteArrayInputStream(png)
+        }
+
+        override def runOnOpenGLThread(task: => Unit): Unit = {
+          if(Thread.currentThread() eq owner) super.runOnOpenGLThread(task)
+          else {
+            assert(submitDuringDispose.await(10, TimeUnit.SECONDS))
+            super.runOnOpenGLThread(task)
+            queued.countDown()
+          }
+        }
+
+        private def resource(name: String) = OpenGL.loadTexture2DResource(name, TextureFilter.Nearest, generateMipmaps = false)
+
+        override def create(): Unit = {
+          val loads = Vector(resource("first.png"), resource("shared.png"),
+            resource("second.png"), resource("shared.png"))
+          loads.foreach(_.onLoad { result => runOnOpenGLThread {
+            val image = result.get
+            assert((image.width, image.height) == (2, 3))
+            OpenGL.deleteTexture(image.texture)
+            uploaded += 1
+          }})
+          late = resource("late.png")
+          late.onLoad(_ => rejected.countDown())
+        }
+        override def frame(dt: Double): Unit = ()
+        override def dispose(): Unit = {
+          submitDuringDispose.countDown()
+          assert(queued.await(10, TimeUnit.SECONDS))
+        }
+      }
+
+      try {
+        app.start()
+        app.stop()
+        finishAfterStop.countDown()
+        assert(rejected.await(10, TimeUnit.SECONDS))
+      } finally {
+        finishAfterStop.countDown()
+        workers.shutdown()
+        assert(workers.awaitTermination(10, TimeUnit.SECONDS))
+      }
+      assert(uploaded == 4)
+      assert(app.late.value.exists(_.failed.toOption.exists(_.getMessage.contains("context is not running"))))
+      assert(errors.isEmpty, errors.toString)
+      intercept[IllegalStateException](app.runOnOpenGLThread(fail("the context is closed")))
+    }
   }
 
   private def assertEveryPixel(frame: CapturedFrame, red: Int, green: Int, blue: Int, alpha: Int): Unit = {

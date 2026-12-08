@@ -126,7 +126,7 @@ final class OpenGLRenderer(
   private val pageGenerations = mutable.HashMap.empty[PageKey, Int]
   private val maxTextureSize: Int = GL.maxTextureSize
   private val materials = mutable.ArrayBuffer.empty[Option[GLMaterial]]
-  private var disposed = false
+  @volatile private var disposed = false
 
   GL.enable(GL.DepthTest)
 
@@ -1144,25 +1144,31 @@ final class OpenGLRenderer(
       case _ => pages(key) = PageLoading(updated.loader)
     }
     loader.onLoad { result =>
-      val current = !disposed && pageGenerations.get(key).contains(generation)
-      result match {
-        case Success(texture) =>
-          // An upload can complete after dispose, or after a newer upload of
-          // the same page; nothing else owns it then.
-          if(!current) GL.deleteTexture(texture)
-          else {
-            pages.get(key) match {
-              case Some(PageReady(previous)) => GL.deleteTexture(previous)
-              case _ => ()
+      try app.runOnOpenGLThread {
+        val current = !disposed && pageGenerations.get(key).contains(generation)
+        result match {
+          case Success(texture) =>
+            // An upload can complete after dispose, or after a newer upload of
+            // the same page; nothing else owns it then.
+            if(!current) GL.deleteTexture(texture)
+            else {
+              pages.get(key) match {
+                case Some(PageReady(previous)) => GL.deleteTexture(previous)
+                case _ => ()
+              }
+              pages(key) = PageReady(texture)
             }
-            pages(key) = PageReady(texture)
-          }
-        case Failure(cause) =>
-          // A failed reload keeps the image that was there.
-          if(current && !pages.get(key).exists(_.isInstanceOf[PageReady])) pages(key) = PageFailed(cause)
+          case Failure(cause) =>
+            // A failed reload keeps the image that was there.
+            if(current && !pages.get(key).exists(_.isInstanceOf[PageReady])) pages(key) = PageFailed(cause)
+        }
+        val _ = updated.complete(result)
+      } catch {
+        case rejected: IllegalStateException if disposed && result.isFailure =>
+          // A late decode can fail after the render queue closes. There is no GPU
+          // resource or page state left to update; only finish the loader.
+          if(!updated.tryComplete(result)) throw rejected
       }
-      updated.complete(result)
-      ()
     }
     updated.loader
   }
