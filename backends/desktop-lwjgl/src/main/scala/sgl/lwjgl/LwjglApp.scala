@@ -29,11 +29,16 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
 
   private val renderThreadTasks = new ConcurrentLinkedQueue[() => Unit]
   private val renderTaskLock = new Object
-  @volatile private var acceptingRenderTasks = true
+  private var acceptingRenderTasks = true
+  @volatile private var finalDrainThread: Thread = _
 
-  override def runOnOpenGLThread(task: => Unit): Unit = renderTaskLock.synchronized {
-    if(!acceptingRenderTasks) throw new IllegalStateException("The OpenGL render thread has stopped")
-    renderThreadTasks.add(() => task)
+  override def runOnOpenGLThread(task: => Unit): Unit = {
+    // During the final drain only the context owner may dispatch follow-up work.
+    if(Thread.currentThread() eq finalDrainThread) task
+    else renderTaskLock.synchronized {
+      if(!acceptingRenderTasks) throw new IllegalStateException("The OpenGL render thread has stopped")
+      renderThreadTasks.add(() => task)
+    }
   }
 
   private def runPendingRenderThreadTasks(): Unit = {
@@ -258,12 +263,18 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
       try {
         if(applicationCreated) dispose()
       } finally {
-        renderTaskLock.synchronized { acceptingRenderTasks = false }
-        runPendingRenderThreadTasks()
-        try disposeAudio()
+        renderTaskLock.synchronized {
+          acceptingRenderTasks = false
+          finalDrainThread = Thread.currentThread()
+        }
+        try runPendingRenderThreadTasks()
         finally {
-          glfwDestroyWindow(window)
-          glfwTerminate()
+          finalDrainThread = null
+          try disposeAudio()
+          finally {
+            glfwDestroyWindow(window)
+            glfwTerminate()
+          }
         }
       }
     }

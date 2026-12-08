@@ -12,6 +12,8 @@ import org.lwjgl.system.MemoryStack
 import java.io.ByteArrayOutputStream
 
 import scala.concurrent.Future
+import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 trait LwjglOpenGLProvider extends OpenGLProvider {
   this: DesktopSystemProvider with LwjglRenderThreadDispatcher with LwjglWindowProvider =>
@@ -204,25 +206,25 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
 
     override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
       val promise = new DefaultLoader[TextureImage]
-      Future {
-        val decoded = decodeTexture(resourceName)
-        try {
-          runOnOpenGLThread {
-            try {
+      Future(decodeTexture(resourceName)).onComplete {
+        case Failure(cause) => promise.failure(cause)
+        case Success(decoded) =>
+          var uploadStarted = false
+          try runOnOpenGLThread {
+            uploadStarted = true
+            val result = try Try {
               val texture = uploadTexture(decoded, filter, generateMipmaps)
-              promise.success(new TextureImage(texture, decoded.width, decoded.height))
-            } catch {
-              case t: Throwable => promise.failure(t)
-            } finally {
+              new TextureImage(texture, decoded.width, decoded.height)
+            } finally STBImage.stbi_image_free(decoded.pixels)
+            // Completion invokes observers. Their exceptions are not upload failures.
+            promise.complete(result)
+          } catch {
+            case NonFatal(cause) if !uploadStarted =>
+              // Dispatch rejected the task before it took ownership of the pixels.
               STBImage.stbi_image_free(decoded.pixels)
-            }
+              promise.failure(cause)
           }
-        } catch {
-          case t: Throwable =>
-            STBImage.stbi_image_free(decoded.pixels)
-            promise.failure(t)
-        }
-      }.failed.foreach(promise.failure)
+      }
       promise.loader
     }
 

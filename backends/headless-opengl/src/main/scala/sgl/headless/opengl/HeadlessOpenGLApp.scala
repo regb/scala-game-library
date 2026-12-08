@@ -184,16 +184,22 @@ trait HeadlessOpenGLApp extends LwjglWindowProvider
     try dispose()
     finally {
       renderTaskLock.synchronized { acceptingRenderTasks = false }
-      runPendingRenderThreadTasks()
-      started = false
-      destroyEgl()
+      try runPendingRenderThreadTasks()
+      finally {
+        started = false
+        destroyEgl()
+      }
     }
   }
 
-  override def runOnOpenGLThread(task: => Unit): Unit = renderTaskLock.synchronized {
-    if(!acceptingRenderTasks) throw new IllegalStateException("The headless OpenGL context is not running")
-    if(Thread.currentThread() eq ownerThread) task
-    else renderThreadTasks.add(() => task)
+  override def runOnOpenGLThread(task: => Unit): Unit = {
+    // Accepted uploads can run completion callbacks during the final drain.
+    // Those callbacks already own the context, even though workers can no longer enqueue.
+    if((Thread.currentThread() eq ownerThread) && started) task
+    else renderTaskLock.synchronized {
+      if(!acceptingRenderTasks) throw new IllegalStateException("The headless OpenGL context is not running")
+      renderThreadTasks.add(() => task)
+    }
   }
 
   private def enqueueInput(event: => Unit): Unit = inputLock.synchronized {
