@@ -202,10 +202,16 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
 
     override private[sgl] lazy val maxTextureSize: Int = GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE)
 
-    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
+    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] =
+      loadEncodedTexture(resourceName, readTextureBytes(resourceName), filter, generateMipmaps)
+
+    override private[sgl] def loadTexture2DPng(png: Array[Byte]): Loader[TextureImage] =
+      loadEncodedTexture("embedded PNG", png, TextureFilter.Nearest, generateMipmaps = true)
+
+    private def loadEncodedTexture(name: String, encoded: => Array[Byte], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
       val promise = new DefaultLoader[TextureImage]
       Future {
-        val decoded = decodeTexture(resourceName)
+        val decoded = decodeTexture(name, encoded)
         try {
           runOnOpenGLThread {
             try {
@@ -226,10 +232,9 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
       promise.loader
     }
 
-    private case class DecodedTexture(path: String, width: Int, height: Int, pixels: java.nio.ByteBuffer)
+    private case class DecodedTexture(width: Int, height: Int, pixels: java.nio.ByteBuffer)
 
-    private def decodeTexture(path: String): DecodedTexture = {
-      val encoded = readTextureBytes(path)
+    private def decodeTexture(name: String, encoded: Array[Byte]): DecodedTexture = {
       val encodedBuffer = BufferUtils.createByteBuffer(encoded.length)
       encodedBuffer.put(encoded)
       encodedBuffer.flip()
@@ -241,8 +246,8 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
         val c = stack.mallocInt(1)
         STBImage.stbi_set_flip_vertically_on_load(false)
         val pixels = STBImage.stbi_load_from_memory(encodedBuffer, w, h, c, 4)
-        if(pixels == null) throw new RuntimeException("Could not load texture " + path + ": " + STBImage.stbi_failure_reason())
-        DecodedTexture(path, w.get(0), h.get(0), pixels)
+        if(pixels == null) throw new RuntimeException("Could not load texture " + name + ": " + STBImage.stbi_failure_reason())
+        DecodedTexture(w.get(0), h.get(0), pixels)
       } finally stack.pop()
     }
 

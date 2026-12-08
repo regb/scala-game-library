@@ -784,6 +784,105 @@ the helper does not consult the depth buffer. To work with an existing
 Run `bazel run //engines/gameobject/examples/board-picking:desktop-lwjgl` for
 a board with raised tiles, click selection, and projected 2D markers.
 
+### Load and place a GLB model
+
+Declare the `.glb` in `sgl_binary_assets` and any external images in
+`sgl_raw_image_assets`, using the same `strip_prefix`. Keep the relative paths
+in the model's image URIs.
+
+```scala
+import sgl.engine.gameobject.{GameContext, Scope}
+import sgl.engine.gameobject.render3d.GlbModel
+import sgl.engine.gameobject.render3d.GlbModel.{Fit, Pivot}
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+import sgl.util.Loader
+
+// Inside an AsyncScene[GlbModel.Loaded] in an OpenGLGameObjectApp:
+override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded] =
+  context.track(GlbModel.load(context, System, Assets.binary.tile))
+
+override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
+  val board = context.spawn3D("Board")
+  val cell = tile.fit(Vec3(1f, 0.15f, 1f), Fit.PerAxis, Pivot.BottomCenter)
+  for(x <- 0 until 6; z <- 0 until 5)
+    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat)),
+      adjustment = cell)
+}
+```
+
+`GlbModel.load` waits for the model's textures. Load once, then call `instantiate`
+on the game thread as often as needed. Each call creates its own root and
+parts under the parent but shares the uploaded meshes and base materials.
+Move or destroy `instance.root` to move or remove the whole instance. Use the
+loading scope to place instances. If the model belongs to the world's global
+scope, you can place instances in scene scopes in that world.
+
+`model.bounds` is the model-space AABB, or `None` for an empty scene.
+`model.parts(i).bounds` is the AABB of the same part as `instance.parts(i)`.
+Both describe the imported pose, before fit and placement. `fit` takes a
+positive target size and returns an adjustment in model axes. The default
+`Fit.Uniform` preserves proportions and fits inside the target box.
+`Fit.PerAxis` matches the target on each non-flat axis. Flat axes are ignored
+for a uniform fit and keep scale 1 for per-axis fit. `Pivot.BottomCenter`
+puts the center of the bottom face at the root origin; `Pivot.Center` uses the
+box center. `model.repivot(pivot)` moves the pivot without scaling.
+
+Set `material = GlbModel.MaterialOverride(tint = Some(Color(...)))` on an
+instance to multiply the imported linear base color. The override can also set
+a scalar `emissive` value or replace the texture with a loaded `Texture2D`.
+The replacement texture must live as long as the spawning scope.
+`partMaterials = Map(index -> settings)` takes precedence field by field.
+Variants with identical settings share a material within the same spawning
+scope. Overrides leave the imported materials unchanged.
+
+To crop or offset the texture per instance, use
+`uv = Some(TextureUvTransform(scale = Vec2(0.5f, 0.5f), offset = Vec2(0.5f, 0f)))`.
+This maps UVs into the upper-right quarter of the image without reuploading the
+mesh. It works within a typed atlas region too; sampling clamps to the image.
+
+If a replacement texture needs different UVs altogether, supply an import-time
+mapping on a baked model. For example, a tile with nonzero X and Z extents can
+project its top onto a new image:
+
+```scala
+val projectXZ: GlbModel.UvMapping = (bounds, p, _, _) =>
+  Vec2((p.x - bounds.min.x) / bounds.size.x, (p.z - bounds.min.z) / bounds.size.z)
+
+GlbModel.load(context, System, Assets.binary.tile, uvMapping = Some(projectXZ))
+```
+
+The mapping receives model-space position and normal, whole-model bounds,
+and the imported UV after any glTF texture transform. It runs once before
+upload, so all instances still share those meshes. Use the normal if your
+sides need a different projection. This option requires baked geometry;
+material UV scale and offset also work with retained nodes.
+
+By default node transforms are baked into the meshes. With
+`GlbModel.load(..., keepHierarchy = true)`, `instance.nodes` maps each glTF node
+index to a named `GameObject3D`. Edit its `spatial.local` to move it. For a node
+with an authored matrix, `spatial.local` starts as identity and acts as an
+offset in that node's own axes. Changing one instance does not change other
+instances or the loaded bounds.
+
+The loader handles static triangle meshes with 16-bit indices and up to
+65,535 vertices per primitive. It uses base color factors and either relative
+images or embedded PNGs. The game logger and `model.warnings` report ignored
+features such as alpha blend or mask, other PBR inputs, and animations.
+Materials still draw opaque, and the shader clamps texture coordinates to the
+image. Skins, morph targets, sparse accessors, and compressed meshes fail to
+load. Embedded PNGs work on every OpenGL backend.
+
+`GlbModel.parse(bytes)` reads the baked CPU data without a renderer; pass an
+`onWarning` callback to collect its diagnostics.
+
+Run the example, which places a model twice with different materials, or its headless test:
+
+```sh
+bazel run //engines/gameobject/examples/glb-model:desktop-lwjgl
+bazel test //engines/gameobject/examples/glb-model:headless-test
+```
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

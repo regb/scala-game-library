@@ -4,7 +4,7 @@ import org.scalatest.funsuite.AnyFunSuite
 
 import sgl.assets.{DrawableAsset, RawImageAsset}
 import sgl.engine.gameobject.render2d.Texture2D
-import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, Renderer}
+import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, Renderer, TextureUvTransform}
 import sgl.engine.gameobject.spatial2d._
 import sgl.geometry.Vec2
 
@@ -1407,7 +1407,9 @@ class GameObjectSuite extends AnyFunSuite {
     override def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D = new Texture2D(0)
     override def loadFont(asset: sgl.assets.FontAsset)(using Scope): sgl.util.Loader[sgl.FontFace] = sgl.util.Loader.successful(sgl.FontFace.default())
     override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material = new Material(0)
-    override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): Material = new Material(0)
+    override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color,
+        uv: TextureUvTransform)(using Scope): Material = new Material(0)
+    override def loadTexture2D(png: Array[Byte])(using Scope): Texture2D = new Texture2D(0)
     override def releaseMesh(mesh: Mesh): Unit = ()
     override def releaseTexture(texture: Texture2D): Unit = ()
     override def releaseMaterial(material: Material): Unit = ()

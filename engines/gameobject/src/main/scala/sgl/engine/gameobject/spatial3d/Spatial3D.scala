@@ -29,8 +29,17 @@ object Transform3D {
 final class Spatial3D private[spatial3d] (override val owner: GameObject, var local: Transform3D)
     extends Component with Hierarchy[Spatial3D] {
 
+  // Matrix-authored imports retain their exact affine transform. Ordinary
+  // objects and TRS-authored imports have only the editable local TRS.
+  private[gameobject] var importedMatrix: Option[Mat4] = None
+
+  /** Local-to-parent matrix. For a matrix-authored node, `local` is an offset
+    * in the node's authored coordinate system.
+    */
+  def localMatrix: Mat4 = importedMatrix.fold(local.matrix)(_ * local.matrix)
+
   /** Local-to-world matrix, computed from the current parent chain. */
-  def globalMatrix: Mat4 = parent.map(_.globalMatrix * local.matrix).getOrElse(local.matrix)
+  def globalMatrix: Mat4 = parent.fold(localMatrix)(_.globalMatrix * localMatrix)
 }
 
 object Spatial3D {

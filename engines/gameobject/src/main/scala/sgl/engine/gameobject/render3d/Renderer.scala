@@ -18,6 +18,18 @@ final class Material private[gameobject] (private[gameobject] val id: Int) {
   override def toString: String = s"Material($id)"
 }
 
+/** Maps mesh UVs to `offset + uv * scale` before atlas placement and clamping.
+  * Coordinates are relative to the image, with (0, 0) at the top left.
+  */
+final case class TextureUvTransform(scale: Vec2 = Vec2(1f, 1f), offset: Vec2 = Vec2(0f, 0f)) {
+  require(scale.x.isFinite && scale.y.isFinite && offset.x.isFinite && offset.y.isFinite,
+    "Texture UV scale and offset must be finite")
+}
+
+object TextureUvTransform {
+  val Identity: TextureUvTransform = TextureUvTransform()
+}
+
 /** Interleaved position/normal/UV vertices with unsigned-short triangle indices. */
 final case class MeshData(vertices: Array[Float], indices: Array[Short])
 
@@ -138,6 +150,12 @@ trait Renderer {
   def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D
   def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D
 
+  /** Loads an in-memory PNG, such as one embedded in a model file, following
+    * the same readiness and ownership rules as an image asset. Loading the
+    * same array again shares the upload. Do not modify the bytes while loading.
+    */
+  def loadTexture2D(png: Array[Byte])(using Scope): Texture2D
+
   /** Completes with the texture once its image is loaded and usable, or fails
     * with what went wrong. A scene waits on it in `preload` to appear with its
     * images already there, and to hear about the ones that could not load.
@@ -157,9 +175,12 @@ trait Renderer {
 
   /** An opaque material with a linear RGB base color, such as one read from a
     * model file. A texture's color is multiplied by the base color; without a
-    * texture the mesh has the base color alone. Alpha is ignored.
+    * texture the mesh has the base color alone. Alpha is ignored. `uv` scales
+    * and offsets the mesh's texture coordinates, so that meshes can share an
+    * upload and sample different parts of an image.
     */
-  def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): Material
+  def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color,
+      uv: TextureUvTransform = TextureUvTransform.Identity)(using Scope): Material
 
   /** Keeps a drawing on the GPU, to be drawn with `Painter2D.baked`. Its points
     * are in the space of the drawing it is drawn in, before the offset. It

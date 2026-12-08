@@ -34,8 +34,11 @@ final class OpenGLRenderer(
   private case object MeshReleased extends MeshState
   private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float])
 
-  /** One uploaded image: a standalone drawable or raw image, or a texture-atlas page. */
-  private final case class PageKey(resourceName: String, filter: TextureFilter, atlasPage: Boolean)
+  /** One uploaded image: a standalone asset, a texture-atlas page, or an in-memory PNG. */
+  private sealed trait PageKey
+  private final case class ResourcePage(resourceName: String, filter: TextureFilter, atlasPage: Boolean) extends PageKey
+  // Arrays compare by identity: loading the same array again shares its upload.
+  private final case class EmbeddedPage(png: Array[Byte]) extends PageKey
   private sealed trait PageState
   private final case class PageLoading(loader: Loader[GLTexture]) extends PageState
   private final case class PageReady(texture: GLTexture) extends PageState
@@ -56,24 +59,24 @@ final class OpenGLRenderer(
     def u(local: Float): Float = uOffset + local * uScale
     def v(local: Float): Float = vOffset + local * vScale
 
-    def materialPlacement(baseColor: Color): Array[Float] =
-      meshPlacement(baseColor, uOffset, vOffset, uScale, vScale, uMin, vMin, uMax, vMax)
+    def materialPlacement(baseColor: Color, uv: TextureUvTransform): Array[Float] =
+      meshPlacement(baseColor, uv, uOffset, vOffset, uScale, vScale, uMin, vMin, uMax, vMax)
   }
   private final case class ResolvedTexture(texture: GLTexture, view: ImageView)
 
   /** Where the image is in its texture and how to tint it, for the mesh
     * shader: offset and scale, the bounds coordinates are clamped to, then
-    * the linear RGB base color.
+    * the linear RGB base color, then the material's UV offset and scale.
     */
   private def meshPlacement(
-      color: Color,
+      color: Color, uv: TextureUvTransform,
       uOffset: Float = 0f, vOffset: Float = 0f, uScale: Float = 1f, vScale: Float = 1f,
       uMin: Float = 0f, vMin: Float = 0f, uMax: Float = 1f, vMax: Float = 1f
   ): Array[Float] = Array(
     uOffset, vOffset, uScale, vScale,
     uMin, vMin, uMax, vMax,
     color.red, color.green, color.blue, color.alpha,
-    0f, 0f, 0f, 0f
+    uv.offset.x, uv.offset.y, uv.scale.x, uv.scale.y
   )
 
   private val program: GLProgram = createProgram()
@@ -133,7 +136,8 @@ final class OpenGLRenderer(
   private val pages = mutable.HashMap.empty[PageKey, PageState]
   private val pageUses = mutable.HashMap.empty[PageKey, Int]
   // Only the latest upload of a page is kept; older ones finishing late are deleted.
-  private val pageGenerations = mutable.HashMap.empty[PageKey, Int]
+  private val pageGenerations = mutable.HashMap.empty[PageKey, Long]
+  private var nextPageGeneration = 0L
   private val maxTextureSize: Int = GL.maxTextureSize
   private val materials = mutable.ArrayBuffer.empty[Option[GLMaterial]]
   // Sampled by materials without a texture, so that they draw their base color.
@@ -206,7 +210,10 @@ final class OpenGLRenderer(
 
   override def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D = loadView(viewOf(asset))
   override def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D =
-    loadView(ImageView(PageKey(asset.resourceName, TextureFilter.Nearest, atlasPage = false)))
+    loadView(ImageView(ResourcePage(asset.resourceName, TextureFilter.Nearest, atlasPage = false)))
+
+  override def loadTexture2D(png: Array[Byte])(using Scope): Texture2D =
+    loadView(ImageView(EmbeddedPage(png)))
 
   private def loadView(view: ImageView)(using scope: Scope): Texture2D = owned(scope) {
     val id = textures.size
@@ -227,9 +234,10 @@ final class OpenGLRenderer(
   override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material =
     createMaterial(Some(texture), emissive, Color.White)
 
-  override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using scope: Scope): Material = owned(scope) {
+  override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color,
+      uv: TextureUvTransform)(using scope: Scope): Material = owned(scope) {
     val id = materials.size
-    val placement = texture.flatMap(viewOf).fold(meshPlacement(baseColor))(_.materialPlacement(baseColor))
+    val placement = texture.flatMap(viewOf).fold(meshPlacement(baseColor, uv))(_.materialPlacement(baseColor, uv))
     materials += Some(GLMaterial(texture, emissive, placement))
     new Material(id)
   }(releaseMaterial)
@@ -257,7 +265,8 @@ final class OpenGLRenderer(
         case _ => ()
       }
       // An upload still under way is no longer the latest, and is deleted.
-      pageGenerations(view.page) = pageGenerations.getOrElse(view.page, 0) + 1
+      // Forgetting the page also frees the key of an in-memory image.
+      pageGenerations.remove(view.page)
     }
   }
 
@@ -1123,7 +1132,7 @@ final class OpenGLRenderer(
         val width = region.pageWidth.toFloat
         val height = region.pageHeight.toFloat
         ImageView(
-          PageKey(region.pagePath, region.filter, atlasPage = true),
+          ResourcePage(region.pagePath, region.filter, atlasPage = true),
           uOffset = region.x / width,
           vOffset = region.y / height,
           uScale = region.width / width,
@@ -1134,7 +1143,7 @@ final class OpenGLRenderer(
           vMax = (region.y + region.height - 0.5f) / height
         )
       case _ =>
-        ImageView(PageKey(variant.resourceName, TextureFilter.Nearest, atlasPage = false))
+        ImageView(ResourcePage(variant.resourceName, TextureFilter.Nearest, atlasPage = false))
     }
   }
 
@@ -1151,10 +1160,17 @@ final class OpenGLRenderer(
     * completes once the page state has been updated.
     */
   private def uploadPage(key: PageKey): Loader[GLTexture] = {
-    val generation = pageGenerations.getOrElse(key, 0) + 1
+    nextPageGeneration += 1
+    val generation = nextPageGeneration
     pageGenerations(key) = generation
     val loader =
-      try GL.loadTexture2DResource(key.resourceName, key.filter, generateMipmaps = !key.atlasPage).map(_.texture)
+      try {
+        val image = key match {
+          case ResourcePage(name, filter, atlas) => GL.loadTexture2DResource(name, filter, generateMipmaps = !atlas)
+          case EmbeddedPage(png) => GL.loadTexture2DPng(png)
+        }
+        image.map(_.texture)
+      }
       catch { case NonFatal(cause) => Loader.failed[GLTexture](cause) }
     val updated = new DefaultLoader[GLTexture]
     pages.get(key) match {
@@ -1188,8 +1204,10 @@ final class OpenGLRenderer(
   // Runs on the game thread, at the start of a frame.
   private def reloadImages(change: AssetChange): Unit = {
     if(disposed) return
-    pages.keys.toVector.foreach { key =>
-      if(change.affectsPath(key.resourceName)) change.track(key.resourceName, uploadPage(key))
+    pages.keys.toVector.foreach {
+      case key: ResourcePage if change.affectsPath(key.resourceName) =>
+        change.track(key.resourceName, uploadPage(key))
+      case _ => ()
     }
   }
 
@@ -1303,6 +1321,7 @@ final class OpenGLRenderer(
     }
     pages.clear()
     pageUses.clear()
+    pageGenerations.clear()
     whiteTexture.foreach(GL.deleteTexture)
     whiteTexture = None
     glyphCache.dispose()
@@ -1357,7 +1376,8 @@ final class OpenGLRenderer(
       uniform sampler2D u_texture;
       uniform float u_emissive;
       // Where the image is in the texture: offset and scale, then the bounds
-      // its coordinates are clamped to, then the linear RGB base color.
+      // its coordinates are clamped to, then the linear RGB base color, then
+      // the material's own offset and scale of the mesh coordinates.
       uniform mat4 u_region;
 
       out vec4 out_color;
@@ -1374,7 +1394,8 @@ final class OpenGLRenderer(
         vec3 light_dir = normalize(vec3(-0.5, 0.4, 1.0));
         float diffuse = max(dot(normalize(v_normal), light_dir), 0.0);
         float light = max(u_emissive, 0.18 + diffuse * 0.9);
-        vec2 uv = clamp(u_region[0].xy + v_uv * u_region[0].zw, u_region[1].xy, u_region[1].zw);
+        vec2 local = u_region[3].xy + v_uv * u_region[3].zw;
+        vec2 uv = clamp(u_region[0].xy + local * u_region[0].zw, u_region[1].xy, u_region[1].zw);
         vec3 color = texture(u_texture, uv).rgb;
         vec3 tint = u_region[2].rgb;
         // Images are sRGB and the base color is linear. A white base color

@@ -390,12 +390,18 @@ trait NativeOpenGLProvider extends OpenGLProvider {
       !value
     }
 
-    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
+    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] =
+      loadSurfaceTexture(loadTextureSurface(resourceName), filter, generateMipmaps)
+
+    override private[sgl] def loadTexture2DPng(png: Array[Byte]): Loader[TextureImage] =
+      loadSurfaceTexture(decodePngSurface(png), TextureFilter.Nearest, generateMipmaps = true)
+
+    private def loadSurfaceTexture(decode: => Ptr[SDL_Surface], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
       val promise = new DefaultLoader[TextureImage]
       val thread = new Thread(new Runnable {
         override def run(): Unit = {
           try {
-            val surface = loadTextureSurface(resourceName)
+            val surface = decode
             try {
               runOnOpenGLThread {
                 try {
@@ -424,7 +430,25 @@ trait NativeOpenGLProvider extends OpenGLProvider {
 
     private def loadTextureSurface(resourceName: String): Ptr[SDL_Surface] = Zone.acquire { implicit z =>
       val path = nativeAssetPath(resourceName)
-      val surface = IMG_Load(toCString(path))
+      toRgba(IMG_Load(toCString(path)), path)
+    }
+
+    private def decodePngSurface(png: Array[Byte]): Ptr[SDL_Surface] = {
+      // SDL reads from memory that the garbage collector does not move.
+      val copy = stdlib.malloc(png.length.toUInt)
+      if(copy == null) throw new OutOfMemoryError("Could not copy an embedded PNG")
+      try {
+        var i = 0
+        while(i < png.length) {
+          copy(i) = png(i)
+          i += 1
+        }
+        // The second argument closes the stream once the image is read.
+        toRgba(IMG_Load_RW(SDL_RWFromConstMem(copy, png.length), 1), "embedded PNG")
+      } finally stdlib.free(copy)
+    }
+
+    private def toRgba(surface: Ptr[SDL_Surface], path: String): Ptr[SDL_Surface] = {
       if(surface == null) throw new RuntimeException("Could not load texture " + path + ": " + fromCString(SDL_GetError()))
       // Images can also have a palette, gray levels, or no alpha. What is
       // uploaded is always RGBA, a byte each.

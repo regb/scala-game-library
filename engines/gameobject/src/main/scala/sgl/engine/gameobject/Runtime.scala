@@ -284,6 +284,8 @@ final class GameContext private[gameobject] (
 trait Engine {
   def renderer: Renderer
 
+  private[gameobject] def warn(tag: String, message: String): Unit = ()
+
   /** Notifications of hot-reloaded assets. Disabled unless the app installed
     * a development hub.
     */
@@ -804,5 +806,6 @@ trait OpenGLGameObjectApp extends GameObjectEngineApp
 
   def drawableAssetFromUri(uri: String): DrawableAsset = throw new NoSuchElementException(s"No drawable asset registered for URI $uri")
 
-  override protected def createEngine(): Engine = new OpenGLEngine(this)
+  override protected def createEngine(): Engine =
+    new OpenGLEngine(this, (tag, message) => logger.warning(message)(using Logger.Tag(tag)))
 }

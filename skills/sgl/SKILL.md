@@ -112,6 +112,53 @@ nearest world-space box in the frustum; the result has `value`, `point` and
 `distance`. See `engines/gameobject/examples/board-picking/` for mouse
 hover, left-button selection, panning, and a headless test with frame captures.
 
+### Load and place GLB models
+
+Package the `.glb` with `sgl_binary_assets` and external textures with
+`sgl_raw_image_assets`. Use the same `strip_prefix` so image URIs resolve
+relative to the model.
+
+```scala
+import sgl.engine.gameobject.{GameContext, Scope}
+import sgl.engine.gameobject.render3d.GlbModel
+import sgl.engine.gameobject.render3d.GlbModel.{Fit, Pivot}
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+import sgl.util.Loader
+
+// Inside an AsyncScene[GlbModel.Loaded] in an OpenGLGameObjectApp:
+override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded] =
+  context.track(GlbModel.load(context, System, Assets.binary.tile))
+
+override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
+  val board = context.spawn3D("Board")
+  val cell = tile.fit(Vec3(1f, 0.15f, 1f), Fit.PerAxis, Pivot.BottomCenter)
+  for(x <- 0 until 6; z <- 0 until 5)
+    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat)),
+      adjustment = cell)
+}
+```
+
+Load the model once per scope. Instances share meshes and materials; moving or
+destroying an instance's `root` moves or removes its parts. `tile.bounds` and
+`tile.parts(i).bounds` describe the original pose in model space. `fit` can scale
+uniformly instead and `repivot(Pivot.Center)` changes the pivot without resizing.
+
+Pass `material = GlbModel.MaterialOverride(tint = Some(Color(...)))` when
+instantiating to multiply the imported color. The same override also accepts
+`emissive`, a replacement `Texture2D` and `uv = Some(TextureUvTransform(scale, offset))`.
+A UV transform crops or offsets an image without uploading another mesh. If
+the original UVs don't fit the replacement image, pass a baked `uvMapping` to
+`GlbModel.load`. It takes `(bounds, position, normal, importedUv)` and returns a
+`Vec2` before upload. Use `partMaterials = Map(index -> settings)` for specific parts. For editable named nodes, load with
+`keepHierarchy = true` and look up `instance.nodes` by glTF node index. Edit a
+node's `spatial.local` without moving other instances. The default bakes node
+transforms. Check `model.warnings` or the log for ignored animation,
+alpha modes and PBR inputs.
+
+See `engines/gameobject/examples/glb-model/` for two instances of a model with
+different materials and UV transforms, and a headless test.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:
