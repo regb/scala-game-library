@@ -263,6 +263,7 @@ class ExtrasSuite extends AnyFunSuite {
     override def loadTexture2D(asset: sgl.assets.RawImageAsset)(using Scope): Texture2D = new Texture2D(0)
     override def loadFont(asset: sgl.assets.FontAsset)(using Scope): sgl.util.Loader[sgl.FontFace] = sgl.util.Loader.successful(sgl.FontFace.default())
     override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): render3d.Material = new render3d.Material(0)
+    override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): render3d.Material = new render3d.Material(0)
     override def releaseMesh(mesh: render3d.Mesh): Unit = ()
     override def releaseTexture(texture: Texture2D): Unit = ()
     override def releaseMaterial(material: render3d.Material): Unit = ()

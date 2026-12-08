@@ -2,7 +2,7 @@ package sgl.engine.gameobject.render3d
 
 import sgl.FontFace
 import sgl.assets.{DrawableAsset, FontAsset, RawImageAsset}
-import sgl.engine.gameobject.{ComponentOf, Scope, World}
+import sgl.engine.gameobject.{Color, ComponentOf, Scope, World}
 import sgl.engine.gameobject.render2d.{Baked2D, Effect2D, Painter2D, Render2D, Texture2D}
 import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D}
 import sgl.geometry.Mat4
@@ -13,7 +13,7 @@ final class Mesh private[gameobject] (private[gameobject] val id: Int) {
   override def toString: String = s"Mesh($id)"
 }
 
-/** How a mesh is shaded: a texture and how much it glows by itself. */
+/** How a mesh is shaded: a base color, an optional texture, and how much it glows by itself. */
 final class Material private[gameobject] (private[gameobject] val id: Int) {
   override def toString: String = s"Material($id)"
 }
@@ -91,6 +91,12 @@ trait Renderer {
     * clamped to the edge of the image, an atlas region included.
     */
   def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material
+
+  /** An opaque material with a linear RGB base color, such as one read from a
+    * model file. A texture's color is multiplied by the base color; without a
+    * texture the mesh has the base color alone. Alpha is ignored.
+    */
+  def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): Material
 
   /** Keeps a drawing on the GPU, to be drawn with `Painter2D.baked`. Its points
     * are in the space of the drawing it is drawn in, before the offset. It

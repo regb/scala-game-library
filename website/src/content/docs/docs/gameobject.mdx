@@ -731,6 +731,11 @@ of them, a drawable packed in an atlas included. Texture coordinates outside of 
 to the edge of the image. `releaseMesh`, `releaseTexture`, and `releaseMaterial` free one before its scope ends,
 and `scope.onDestroy(action)` registers anything else a scene needs to release.
 
+For a mesh of a single color, give a material a base color and no texture:
+`renderer.createMaterial(None, emissive = 0f, baseColor = Color(0.2f, 0.5f, 0.8f, 1f))`. The base
+color is in linear RGB, as in glTF, and alpha is ignored. With a texture, the base color multiplies
+the image's colors. A white base color leaves the image as it is.
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

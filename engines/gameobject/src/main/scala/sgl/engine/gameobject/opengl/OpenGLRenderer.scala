@@ -32,7 +32,7 @@ final class OpenGLRenderer(
   private final case class MeshFailed(cause: Throwable) extends MeshState
   private case object MeshLoading extends MeshState
   private case object MeshReleased extends MeshState
-  private final case class GLMaterial(texture: Texture2D, emissive: Float)
+  private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float])
 
   /** One uploaded image: a standalone drawable or raw image, or a texture-atlas page. */
   private final case class PageKey(resourceName: String, filter: TextureFilter, atlasPage: Boolean)
@@ -56,15 +56,25 @@ final class OpenGLRenderer(
     def u(local: Float): Float = uOffset + local * uScale
     def v(local: Float): Float = vOffset + local * vScale
 
-    /** The above for the mesh shader, as the two used columns of a matrix. */
-    val region: Array[Float] = Array(
-      uOffset, vOffset, uScale, vScale,
-      uMin, vMin, uMax, vMax,
-      0f, 0f, 0f, 0f,
-      0f, 0f, 0f, 0f
-    )
+    def materialPlacement(baseColor: Color): Array[Float] =
+      meshPlacement(baseColor, uOffset, vOffset, uScale, vScale, uMin, vMin, uMax, vMax)
   }
   private final case class ResolvedTexture(texture: GLTexture, view: ImageView)
+
+  /** Where the image is in its texture and how to tint it, for the mesh
+    * shader: offset and scale, the bounds coordinates are clamped to, then
+    * the linear RGB base color.
+    */
+  private def meshPlacement(
+      color: Color,
+      uOffset: Float = 0f, vOffset: Float = 0f, uScale: Float = 1f, vScale: Float = 1f,
+      uMin: Float = 0f, vMin: Float = 0f, uMax: Float = 1f, vMax: Float = 1f
+  ): Array[Float] = Array(
+    uOffset, vOffset, uScale, vScale,
+    uMin, vMin, uMax, vMax,
+    color.red, color.green, color.blue, color.alpha,
+    0f, 0f, 0f, 0f
+  )
 
   private val program: GLProgram = createProgram()
   // Textures one draw of shapes can mix.
@@ -126,6 +136,13 @@ final class OpenGLRenderer(
   private val pageGenerations = mutable.HashMap.empty[PageKey, Int]
   private val maxTextureSize: Int = GL.maxTextureSize
   private val materials = mutable.ArrayBuffer.empty[Option[GLMaterial]]
+  // Sampled by materials without a texture, so that they draw their base color.
+  private var whiteTexture: Option[GLTexture] = None
+  private def white: GLTexture = whiteTexture.getOrElse {
+    val created = GL.createTextureImage2D(1, 1, Array.fill[Byte](4)(-1)).texture
+    whiteTexture = Some(created)
+    created
+  }
   private var disposed = false
 
   GL.enable(GL.DepthTest)
@@ -207,9 +224,13 @@ final class OpenGLRenderer(
   private def viewOf(texture: Texture2D): Option[ImageView] =
     if(texture.id >= 0 && texture.id < textures.size) textures(texture.id) else None
 
-  override def createMaterial(texture: Texture2D, emissive: Float)(using scope: Scope): Material = owned(scope) {
+  override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material =
+    createMaterial(Some(texture), emissive, Color.White)
+
+  override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using scope: Scope): Material = owned(scope) {
     val id = materials.size
-    materials += Some(GLMaterial(texture, emissive))
+    val placement = texture.flatMap(viewOf).fold(meshPlacement(baseColor))(_.materialPlacement(baseColor))
+    materials += Some(GLMaterial(texture, emissive, placement))
     new Material(id)
   }(releaseMaterial)
 
@@ -1242,16 +1263,20 @@ final class OpenGLRenderer(
     materials(materialHandle.id).foreach { material =>
       meshes(mesh.id) match {
         case ready: MeshReady =>
-          // A texture that is still loading, or was released, draws nothing.
-          resolve(material.texture).foreach { resolved =>
+          def draw(image: GLTexture): Unit = {
             val mvp = viewProjection * model
             GL.uniformMatrix4fv(mvpLocation, transpose = false, mvp.values)
             GL.uniformMatrix4fv(modelLocation, transpose = false, model.values)
-            GL.uniformMatrix4fv(regionLocation, transpose = false, resolved.view.region)
+            GL.uniformMatrix4fv(regionLocation, transpose = false, material.placement)
             GL.uniform1f(emissiveLocation, material.emissive)
-            GL.bindTexture(GL.Texture2D, resolved.texture)
+            GL.bindTexture(GL.Texture2D, image)
             GL.bindVertexArray(ready.vao)
             GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
+          }
+          material.texture match {
+            // A texture that is still loading, or was released, draws nothing.
+            case Some(texture) => resolve(texture).foreach(resolved => draw(resolved.texture))
+            case None => draw(white)
           }
         case MeshLoading | MeshReleased =>
         case MeshFailed(cause) => throw cause
@@ -1289,6 +1314,8 @@ final class OpenGLRenderer(
     }
     pages.clear()
     pageUses.clear()
+    whiteTexture.foreach(GL.deleteTexture)
+    whiteTexture = None
     glyphCache.dispose()
 
     effects.foreach(deleteEffect)
@@ -1341,18 +1368,30 @@ final class OpenGLRenderer(
       uniform sampler2D u_texture;
       uniform float u_emissive;
       // Where the image is in the texture: offset and scale, then the bounds
-      // its coordinates are clamped to.
+      // its coordinates are clamped to, then the linear RGB base color.
       uniform mat4 u_region;
 
       out vec4 out_color;
+
+      vec3 toLinear(vec3 color) {
+        return mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), color));
+      }
+
+      vec3 toSrgb(vec3 color) {
+        return mix(12.92 * color, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
+      }
 
       void main() {
         vec3 light_dir = normalize(vec3(-0.5, 0.4, 1.0));
         float diffuse = max(dot(normalize(v_normal), light_dir), 0.0);
         float light = max(u_emissive, 0.18 + diffuse * 0.9);
         vec2 uv = clamp(u_region[0].xy + v_uv * u_region[0].zw, u_region[1].xy, u_region[1].zw);
-        vec3 color = texture(u_texture, uv).rgb * light;
-        out_color = vec4(color, 1.0);
+        vec3 color = texture(u_texture, uv).rgb;
+        vec3 tint = u_region[2].rgb;
+        // Images are sRGB and the base color is linear. A white base color
+        // leaves the image as it is.
+        if (any(notEqual(tint, vec3(1.0)))) color = toSrgb(toLinear(color) * tint);
+        out_color = vec4(color * light, 1.0);
       }
     """
 
