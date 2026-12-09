@@ -80,6 +80,11 @@ trait CodeSource {
     */
   def buildLabels: Vector[String]
 
+  /** What the build says of the code: its flags and sources. None when it
+    * does not come from a build.
+    */
+  def manifest: Option[CodeJars] = None
+
   /** Forgets what it read of the build, which changed it. */
   def refresh(): Unit = ()
 }
@@ -107,9 +112,18 @@ object CodeSource {
   *   generated assets provider, if it has one.
   * @param jars the jars, in their order on the class path.
   * @param labels the Bazel targets to build.
+  * @param flags what the jars were built with that decides where Bazel
+  *   writes them.
+  * @param sources the files of the workspace the jars are made from; None
+  *   when the manifest does not say (the editor then always builds before
+  *   Play).
+  * @param execroot Bazel's execution root, where the manifest really is.
+  * @param jarPaths the jars as the manifest names them, relative to the
+  *   execution root (`bazel-out/k8-fastbuild/bin/game/core.jar`).
   */
 final case class CodeJars(project: String, assetsBridge: Option[String], jars: Vector[Path], labels: Vector[String],
-  manifest: Option[Path] = None)
+  manifest: Option[Path] = None, flags: BuildFlags = BuildFlags.Unknown, sources: Option[SourceList] = None,
+  execroot: Option[Path] = None, jarPaths: Vector[String] = Vector.empty)
 
 object CodeManifest {
   /** Reads a manifest found in the runfiles of the editor.
@@ -146,11 +160,20 @@ object CodeManifest {
         val inRunfiles = runfilesMain.map(_.resolve(short).normalize()).filter(Files.isRegularFile(_))
         inExecroot.orElse(inRunfiles).getOrElse(throw new IllegalArgumentException(s"$path, listed by $manifest, is not built"))
       }
-      val labels = json.field("labels") match {
+      def strings(of: Option[Json]): Vector[String] = of match {
         case Some(Json.Arr(values)) => values.collect { case Json.Str(l) => l }
         case _ => Vector.empty
       }
-      project.map(p => CodeJars(p, str("assets_bridge").filter(_.nonEmpty), jars, labels, Some(manifest)))
+      val labels = strings(json.field("labels"))
+      val build = json.field("build")
+      def buildStr(key: String): Option[String] = build.flatMap(_.field(key)).collect { case Json.Str(s) if s.nonEmpty => s }
+      val flags = BuildFlags(buildStr("compilation_mode"), buildStr("bin_dir"))
+      val sources = json.field("sources").map { s =>
+        SourceList(strings(s.field("files")), strings(s.field("game_files")).toSet, strings(s.field("packages")),
+          strings(s.field("unwatched")))
+      }
+      project.map(p => CodeJars(p, str("assets_bridge").filter(_.nonEmpty), jars, labels, Some(manifest), flags, sources,
+        execroot, entries.map(_._1)))
     } catch { case NonFatal(e) => Left(s"Cannot read the code manifest $manifest: ${e.getMessage}") }
 
   /** Where a file of the runfiles is: under `JAVA_RUNFILES`, `RUNFILES_DIR`
@@ -179,7 +202,8 @@ final class JarCodeSource(jars: () => Either[String, CodeJars], parent: ClassLoa
   // The manifest, read again at most every quarter of a second: the
   // interface asks for the labels at every frame.
   private var recent: Option[(Long, Either[String, CodeJars])] = None
-  private def manifest(): Either[String, CodeJars] = {
+  override def manifest: Option[CodeJars] = cached().toOption
+  private def cached(): Either[String, CodeJars] = {
     val now = java.lang.System.nanoTime()
     recent match {
       case Some((at, j)) if now - at < 250000000L => j
@@ -190,17 +214,17 @@ final class JarCodeSource(jars: () => Either[String, CodeJars], parent: ClassLoa
     }
   }
 
-  def describe: String = manifest() match {
+  def describe: String = cached() match {
     case Right(j) => s"the game's code in ${j.jars.size} jar(s), project ${j.project}"
     case Left(e) => e
   }
 
-  def watched(): Vector[Path] = manifest() match {
+  def watched(): Vector[Path] = cached() match {
     case Right(j) => j.jars ++ j.manifest.toVector
     case Left(_) => Vector.empty
   }
 
-  def buildLabels: Vector[String] = manifest().map(_.labels).getOrElse(Vector.empty)
+  def buildLabels: Vector[String] = cached().map(_.labels).getOrElse(Vector.empty)
 
   override def refresh(): Unit = recent = None
 

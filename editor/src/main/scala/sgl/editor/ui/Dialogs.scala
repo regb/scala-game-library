@@ -416,15 +416,19 @@ object Dialogs {
             .map((c, from) => s"$c ($from)").getOrElse("none found")
           st.settingsEditor = gui.textField("external editor", st.settingsEditor, hint = default)
           gui.tooltip("Opens a file at a line: {file}, {line} and {col} are replaced. Empty: SGL_EDITOR_OPEN, else " +
-            "the first of VS Code, IntelliJ IDEA and xdg-open that is installed")
+            "the first of VS Code, IntelliJ IDEA and xdg-open that is installed. Yours, for every project, kept in " +
+            ui.model.userSettings.describe)
         }
         g.property("Build Command") {
           st.settingsBuild = gui.textField("build command", st.settingsBuild, hint = EditorSettings.DefaultBuildCommand)
-          gui.tooltip("Run in the workspace by the Build button; {labels} is the game's targets")
+          gui.tooltip("Run in the workspace by the Build button: {flags} is the flags the editor was built with " +
+            s"(${ui.code.buildFlags.args.mkString(" ")}), {labels} the game's targets. Yours, for this project, kept in " +
+            ui.model.userSettings.describe)
         }
         g.property("Build Before Play") {
           st.settingsBuildBeforePlay = gui.checkbox("##build before play", st.settingsBuildBeforePlay)
-          gui.tooltip("Run Project builds the game's code first, and loads it if it changed, as Godot does for C#")
+          gui.tooltip("Run Project builds the game's code first, and loads it if it changed, as Godot does for C#, when " +
+            s"its sources changed since the code in use was built. The project's, kept in its ${EditorSettings.Path}")
         }
       }
       gui.dialogButtons("Save", "Cancel") match {
@@ -434,7 +438,8 @@ object Dialogs {
             buildCommand = Some(st.settingsBuild.trim).filter(_.nonEmpty).getOrElse(EditorSettings.DefaultBuildCommand),
             buildBeforePlay = st.settingsBuildBeforePlay
           ))
-          ui.say(s"Editor settings saved in ${EditorSettings.Path}")
+          ui.say(s"Editor settings saved: Build Before Play in the project's ${EditorSettings.Path}, the external editor " +
+            s"and the build command in ${ui.model.userSettings.describe}")
           gui.closePopup()
         case 1 => gui.closePopup()
         case _ => ()

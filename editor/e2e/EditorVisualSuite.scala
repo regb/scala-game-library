@@ -66,6 +66,8 @@ class EditorVisualSuite extends AnyFunSuite {
     override val frameDimension: (Int, Int) = (1280, 800)
     override def editorAssetDirectory: String = project.toString
     override def editorProjectFiles: ProjectFiles = new JvmProjectFiles(project)
+    // Never the user's own settings file.
+    override def editorUserSettings: SettingsStore = new SettingsStore.Memory()
     override def editorCodeManifest: Option[String] = Some("engines/scenetree/examples/dodge/editor_code.json")
     override def drawableAssetFromUri(uri: String): sgl.assets.DrawableAsset = editorDrawable(uri)
     // The runfiles are the workspace: the game's App.scala is there.

@@ -51,6 +51,8 @@ class EditorHeadlessSuite extends AnyFunSuite {
     override val frameDimension: (Int, Int) = (1280, 800)
     override def editorAssetDirectory: String = project.toString
     override def editorProjectFiles: ProjectFiles = new JvmProjectFiles(project)
+    // Never the user's own settings file.
+    override def editorUserSettings: SettingsStore = new SettingsStore.Memory()
 
     def steps(n: Int): Unit = (0 until n).foreach(_ => step(Step))
 

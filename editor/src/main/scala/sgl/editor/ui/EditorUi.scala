@@ -465,12 +465,14 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
     *
     * With Build Before Play (the default, as Godot does for C#), the game's
     * code is built first, and loaded again if it changed; the scene runs
-    * once that is done, and not if the build fails.
+    * once that is done, and not if the build fails. Not when the code in use
+    * was built from the sources as they are: the scene runs at once.
     */
-  def run(path: String): Unit =
+  def run(path: String): Unit = {
+    lazy val why = if(model.settings.buildBeforePlay && code.canBuild && !code.isBuilding) code.whyBuildBeforePlay else None
     if(path.isEmpty) warn("The game has no main scene: its code could not be loaded")
-    else if(model.settings.buildBeforePlay && code.canBuild && !code.isBuilding) {
-      code.build(clock()) match {
+    else if(why.isDefined) {
+      code.build(clock(), why) match {
         case Right(()) =>
           pendingRun = Some(path)
           reloadFailed = false
@@ -482,6 +484,7 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
       pendingRun = Some(path)
     }
     else runNow(path)
+  }
 
   private def runNow(path: String): Unit = {
     remote = false

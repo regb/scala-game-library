@@ -24,6 +24,9 @@ import sgl.geometry.Vec2
   * @param viewportSize the size the game is made for: the outline in the
   *   viewport, and what controls anchor to while edited.
   * @param mainScene the scene Run Project starts.
+  * @param userSettings the user's settings, outside of the project: in
+  *   memory unless given, so that a model made by a test never reads or
+  *   writes the user's file.
   */
 final class EditorModel(
   val files: ProjectFiles,
@@ -31,7 +34,8 @@ final class EditorModel(
   val resources: ResourceLoader,
   initialViewportSize: Vec2,
   initialMainScene: String,
-  val log: OutputLog = new OutputLog
+  val log: OutputLog = new OutputLog,
+  val userSettings: UserSettings = UserSettings.inMemory()
 ) {
 
   private var registryValue = initialRegistry
@@ -65,13 +69,16 @@ final class EditorModel(
   /** The host of the trees of the documents: the game's size, the loader. */
   def host: TreeHost = hostValue
 
-  /** The settings of the editor, kept in `.sgl-editor/settings.json`. */
-  var settings: EditorSettings = EditorSettings.load(files)
+  /** The settings of the editor: the project's `.sgl-editor/settings.json`,
+    * and the user's own file for those that run a program.
+    */
+  var settings: EditorSettings = EditorSettings.load(files, userSettings, log)
 
   /** Changes the settings, and keeps them. */
   def changeSettings(update: EditorSettings => EditorSettings): Unit = {
+    val before = settings
     settings = update(settings)
-    try EditorSettings.save(files, settings)
+    try EditorSettings.save(files, userSettings, before, settings)
     catch { case NonFatal(e) => log.warning(s"Cannot save the editor settings: ${e.getMessage}") }
   }
 

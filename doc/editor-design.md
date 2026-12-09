@@ -492,9 +492,9 @@ The editor opens a location two ways, both always there:
   line, highlighted, read from the workspace (`BUILD_WORKSPACE_DIRECTORY`) and read again when it
   changes on disk;
 - **Open in External Editor**: a command template (`{file}`, `{line}`, `{col}`) from Editor >
-  Editor Settings (`.sgl-editor/settings.json`), else `SGL_EDITOR_OPEN`, else the first installed of
-  `code -g {file}:{line}`, `idea --line {line} {file}` and `xdg-open {file}`. Processes are started
-  through a `ProcessLauncher`, faked in tests.
+  Editor Settings (kept in the user's own file, see "Settings that run a program" below), else
+  `SGL_EDITOR_OPEN`, else the first installed of `code -g {file}:{line}`, `idea --line {line} {file}`
+  and `xdg-open {file}`. Processes are started through a `ProcessLauncher`, faked in tests.
 
 They are reached from the script icon of a node of a game type in the Scene dock, Open Script and
 Open Script in External Editor in its context menu (any type, the engine's included), a double
@@ -519,18 +519,42 @@ reflection in the engine.
 
 - `editor_code`, a rule that computes the transitive runtime jars of `deps` minus those the editor
   binary has (the engine, core, the backends, Scala), ships them as runfiles, and writes a JSON
-  manifest: the project's class, the jars by execution-root path and by runfiles path, and its own
-  label, which is what the editor builds;
+  manifest: the project's class, the jars by execution-root path and by runfiles path, its own
+  label, which is what the editor builds, what it was built with that decides where Bazel writes
+  (`build`: the compilation mode and the `bazel-out/<config>/bin` folder), and what the jars are made
+  from (`sources`): an aspect over `deps` (on every attribute) collects the source files of every
+  target of the workspace in their transitive closure, with their packages, minus the asset folder;
+  the files of the targets whose own jar is one of the game's are listed apart (`game_files`);
 - `editor_assets`, a jar of the game's packaged assets on the editor's class path. The LWJGL audio
   backend reads sounds with `getClass.getClassLoader.getResource`, which a child loader cannot
   serve, so the assets cannot come from the game's jar. They are packaged at build time anyway: a
   new texture or sound still needs a restart;
-- with `assets_provider`, `editor_assets_bridge`, a generated
-  `class EditorAssetsBridge extends DesktopSystemProvider with game.GeneratedAssetsProvider` compiled
-  into the game's side. `GeneratedAssetsProvider` gives the editor one thing, `drawableAssetFromUri`
-  for `sgl_drawable_assets` (its `Assets` object is not used: scenes name assets by path, and raw
-  images do not need it). The editor makes the bridge by name and asks it, so no trait of the game
-  is mixed into the editor;
+- `editor_bridge`, generated code compiled into the game's side (its jar is one of the game's). It
+  always has `object EditorProjectCheck { val project: SceneTreeProject = _root_.<project> }`, so a
+  wrong `project` is an error of the build of the editor, not of its start: scalac's error shows
+  the generated line, which ends with a comment that names the `sgl_editor` target and what
+  `project` must be (a name that is not a dotted name of identifiers fails earlier, when the BUILD
+  file is loaded). For a misspelt name and an object of another type it prints:
+
+  ```
+  -- [E008] Not Found Error: bazel-out/k8-fastbuild/bin/.../misspelt_bridge_src.scala:9:45
+  9 |    _root_.sgl.examples.scenetree.dodge.core.DodgeProjct // <- sgl_editor(project = "sgl.examples.scenetree.dodge.core.DodgeProjct") of //engines/scenetree/examples/tmpcheck:misspelt: must be an object of the game's code (deps) that extends sgl.engine.scenetree.SceneTreeProject
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |value DodgeProjct is not a member of sgl.examples.scenetree.dodge.core - did you mean core.DodgeProject?
+
+  -- [E007] Type Mismatch Error: bazel-out/k8-fastbuild/bin/.../wrongtype_bridge_src.scala:9:45
+  9 |    _root_.sgl.examples.scenetree.dodge.core.DodgeTypes // <- sgl_editor(project = ...) of ...:wrongtype: must be an object ...
+    |    Found:    sgl.examples.scenetree.dodge.core.DodgeTypes.type
+    |    Required: sgl.engine.scenetree².SceneTreeProject
+  ```
+
+  The project must now be an `object` (the editor still makes a class with a constructor without
+  parameters by name, for manifests written by hand). With `assets_provider`, the same file has
+  `class EditorAssetsBridge extends DesktopSystemProvider with game.GeneratedAssetsProvider` (this
+  target was `editor_assets_bridge`). `GeneratedAssetsProvider` gives the editor one thing,
+  `drawableAssetFromUri` for `sgl_drawable_assets` (its `Assets` object is not used: scenes name
+  assets by path, and raw images do not need it). The editor makes the bridge by name and asks it,
+  so no trait of the game is mixed into the editor;
 - the binary, `object EditorMain extends LwjglApp with EditorApp ...`, whose class path has no jar
   of the game (checked by a test: `Class.forName` of the project fails in the visual test).
 
@@ -549,7 +573,8 @@ execution root, whose path the manifest gives.
 ### Loading it again
 
 New code comes from the **Build** button (Godot's hammer, Alt+B, Project > Build), which runs
-`bazel build --color=no --curses=no //pkg:editor_code` in the workspace as a process, its output
+`bazel build --color=no --curses=no {flags} //pkg:editor_code` in the workspace as a process
+(`{flags}` is `--compilation_mode=<mode>` of the manifest, see "Builds with other flags"), its output
 streamed to the Output (errors in red, double click to see the line; the progress lines go to the
 status bar), and from a **watch** on the jars, once a second, for builds from a terminal or ibazel:
 jars that changed and then stayed the same for half a second are loaded. A `bazel build` started by
@@ -602,8 +627,34 @@ written by hand: what the dodge `main.scene.json` showed.)
 
 **Play builds first** by default (Editor Settings > Build Before Play), as Godot does for C#: the
 scene runs once the build is done and the new code loaded, and not if the build fails or the new
-code cannot be loaded (it would run the old code as if it were the new). A build with nothing to do
-took 0.7 to 1.3 s here, which is why it is on.
+code cannot be loaded (it would run the old code as if it were the new). **But only when a source
+changed** since the code in use was built: otherwise the scene runs at once, and the Output says
+nothing of a build (when one runs, its first line says why: `Building the game's code
+(game/App.scala changed): ...`). `SourceWatch` compares the sources of the manifest with the state
+recorded for the code in use:
+
+- what is looked at: the files of `sources`, the `BUILD`/`BUILD.bazel` and `.bzl` files of its
+  packages, the names in the folders of both (a file added or removed: editors' `.x.swp`, `x~` and
+  `#x#` aside), and `MODULE.bazel`, `WORKSPACE(.bazel)`, `.bazelrc` and `.bazelversion` at the root.
+  The asset folder is not: the editor writes its scenes, which it reads from the source tree, and
+  the rest of the assets needs a restart anyway;
+- a file is compared by size and time, and when only its time changed, by a SHA-256 of its content
+  (kept from the last look), so a file saved again without a change is no change;
+- the state is recorded at the start of each build from the editor, and becomes that of the code
+  when the build changed the jars and they are loaded (files that its new manifest adds are taken
+  then, and count as changed if modified after the build started), or when the build succeeded
+  without changing them and none of the game's own files (`game_files`) changed (then the jars were
+  already those of the sources); at any other load (the editor's start, a build from a terminal,
+  Reload Game Code) it is taken then, and files modified less than a minute before the newest jar
+  count as changed, as the build may have read them before (one build, the first Play, settles it);
+- any doubt is a build: no `sources` in the manifest, no workspace, jars on disk that are not those
+  loaded, a code that failed to load, a folder that cannot be listed.
+
+Measured on dodge (134 files, 27 folders, the engine's sources included since it is in this
+workspace): the check before Play takes about 1 ms (6 ms the first time; recording the state at a
+build's start about 6 ms, 70 ms cold at the editor's start, which hashes 1.3 MB). Before, Play ran a
+build with nothing to do first: 100 to 180 ms here through the editor's build runner, started with
+`bazel run` (an earlier measurement found 0.7 to 1.3 s), and then a frame to start the scene.
 
 The error count of a failed build is the compiler's (Bazel's own `ERROR:` lines when there is none,
 never its summary lines). The Output finds the file of an error in scalac's, Bazel's and javac's
@@ -617,6 +668,45 @@ every frame).
 
 Measured on dodge: a reload takes 100 to 200 ms. The watch costs a `stat` of two jars and a read of
 the manifest once a second.
+
+### Builds with other flags
+
+The output folder of Bazel depends on its flags (`bazel-out/k8-opt/bin` for `-c opt`), and the editor
+reads the jars of the folder it was built in. The manifest records that folder and the compilation
+mode (`ctx.var["COMPILATION_MODE"]`, `ctx.bin_dir`), and the build command's `{flags}` is
+`--compilation_mode=<mode>`, so the Build button writes where the editor reads (an explicit
+`-c fastbuild` changes no option of Bazel's, and does not drop its analysis cache). Flags that
+change the folder in other ways (`--config`, `--platforms`, `--cpu`, an `ST-` hash of a transition)
+are not in the manifest. A build that writes elsewhere is said once in the Output (until code is
+loaded again), with the command that would work:
+
+- a build from the editor that succeeds without changing the jars although one of the game's own
+  files changed (by content): when the build command lacks the flags, put `{flags}` in it, or run
+  `bazel build --compilation_mode=<mode> //pkg:editor_code`; when it has them, the editor was
+  started with other flags, which the build must be given too. The state of the sources is not
+  recorded then, so Play keeps building;
+- a build from a terminal: once a second, when one of the game's own files changed since the code in
+  use was built, the same jar under another `bazel-out/<config>/bin` that is newer than that change
+  and than the editor's, for 5 seconds (a build with the editor's flags may follow), names that
+  folder and the command. Folders of transitions (`-ST-<hash>`, `-exec`) are not looked at: a build
+  of the game for the web or Scala Native writes the same jar there (seen in this workspace). A build that failed writes no jar and is not taken for one with other
+  flags; a build in another output base or workspace is not seen at all.
+
+### Settings that run a program
+
+`.sgl-editor/settings.json` is in the project: a repository that ships it could set the build
+command or the external editor, and make the editor run a program of its choice when its user
+presses Build or opens a script. Those two are now the user's, in
+`$XDG_CONFIG_HOME/sgl-editor/settings.json`, else `~/.config/sgl-editor/settings.json`
+(`{"externalEditor": ..., "buildCommand": ..., "projects": {"<asset folder>": {"buildCommand": ...}}}`:
+the external editor for every project, the build command per project, keyed by the path of the
+asset folder, else for all, else the default); the project's file keeps Build Before Play. Found in
+a project's file, they are ignored with one warning in the Output, which says where to set them,
+and nothing is copied (the defaults that earlier editors wrote into every file are not warned
+about). Saving the settings writes the project's file with its other fields as they were (the
+ignored ones included), and the user's only when a command changed. `EditorApp.editorUserSettings`
+gives the place; a model made without one keeps them in memory, so tests never read or write the
+user's file.
 
 ### What keeps old classes, and what does not
 
@@ -632,8 +722,13 @@ thread: threads it starts later (the future pool that loads assets) would inheri
 
 - The game's `object`s start again from their initial state; threads the game started are not
   stopped (they are named in the Output and keep the old classes until they end).
-- A build with other flags than the editor's (`-c opt`, another output base) writes other files:
-  the editor does not see them.
+- A build with other flags than the editor's writes other files, which the editor does not load: the
+  Build button passes the compilation mode, and a build elsewhere is said once (see "Builds with
+  other flags"), but flags other than the compilation mode are not known, and a build in another
+  output base is not seen.
+- Play without a build trusts the sources of the manifest: a change to a `.bzl` file outside the
+  packages of the game's closure (a macro of a rule set of the workspace), or to the environment,
+  is not seen; Build does it.
 - Assets (textures, sounds, packaged scenes) are on the editor's class path: adding one needs a
   restart. Scene files are read from the source tree as before.
 - Code that registers game objects in engine-wide state (an `object` of the engine) keeps the old
@@ -647,7 +742,8 @@ thread: threads it starts later (the future pool that loads assets) would inheri
   A reload drops such an override (Save All then leaves the scene alone until a save by hand); a
   change of the instanced scene while the scene is open drops it as Godot does, and saving writes
   the scene without it. Such overrides are not code, and are not put back.
-- `.sgl-editor/settings.json` (out of version control) holds the build and external editor
-  commands, which the editor runs: as trusted as the BUILD files a build runs anyway.
+- The build runs the project's BUILD files anyway: a hostile repository can run code through them
+  with Build, as with any `bazel build`. What the editor no longer does is run a program that the
+  project's own settings name.
 - `sgl_editor` targets the JVM: everything about class loaders, processes and files is in
   `editor/`; the engine still builds for Scala.js and Scala Native.

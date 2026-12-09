@@ -76,19 +76,97 @@ editor_main = rule(
 def _runtime_jars(targets):
     return depset(transitive = [t[JavaInfo].transitive_runtime_jars for t in targets if JavaInfo in t])
 
+_SourcesInfo = provider(
+    doc = "The source files of the workspace targets of a transitive closure, for the editor's check before Play.",
+    fields = {
+        "entries": "depset of struct(package, files, jars): per target of the workspace, its package, its source files and its own runtime jars (paths).",
+    },
+)
+
+def _attr_targets(value):
+    if type(value) == "Target":
+        return [value]
+    if type(value) == "list":
+        return [v for v in value if type(v) == "Target"]
+    if type(value) == "dict":
+        return [k for k in value.keys() if type(k) == "Target"] + [v for v in value.values() if type(v) == "Target"]
+    return []
+
+def _editor_sources_aspect_impl(target, ctx):
+    transitive = []
+    for name in dir(ctx.rule.attr):
+        for t in _attr_targets(getattr(ctx.rule.attr, name)):
+            if _SourcesInfo in t:
+                transitive.append(t[_SourcesInfo].entries)
+    direct = []
+
+    # Only the workspace's own targets: an external repository changes with
+    # MODULE.bazel, which the editor looks at anyway.
+    if not target.label.workspace_name:
+        files = {}
+        for name in dir(ctx.rule.files):
+            for f in getattr(ctx.rule.files, name):
+                if f.is_source and not f.path.startswith("external/") and not f.path.startswith("../"):
+                    files[f.path] = True
+        jars = [j.path for j in target[JavaInfo].runtime_output_jars] if JavaInfo in target else []
+        direct.append(struct(package = target.label.package, files = tuple(sorted(files.keys())), jars = tuple(jars)))
+    return [_SourcesInfo(entries = depset(direct, transitive = transitive))]
+
+_editor_sources_aspect = aspect(
+    implementation = _editor_sources_aspect_impl,
+    attr_aspects = ["*"],
+    doc = "Collects the source files and packages of the workspace targets of the game's code.",
+)
+
+def _under(path, folders):
+    for d in folders:
+        if path == d or path.startswith(d + "/"):
+            return True
+    return False
+
 def _editor_code_impl(ctx):
     have = {f.path: True for f in _runtime_jars(ctx.attr.editor).to_list()}
     jars = [f for f in _runtime_jars(ctx.attr.deps).to_list() if f.path not in have]
+    game_jars = {f.path: True for f in jars}
     label = ctx.label
     target = "//%s:%s" % (label.package, label.name) if not label.workspace_name else str(label)
+    excluded = [d.rstrip("/") for d in ctx.attr.unwatched if d.rstrip("/")]
+    entries = depset(transitive = [d[_SourcesInfo].entries for d in ctx.attr.deps]).to_list()
+    sources = {}
+    game_sources = {}
+    packages = {}
+    for e in entries:
+        packages[e.package] = True
+        game = len([j for j in e.jars if j in game_jars]) > 0
+        for f in e.files:
+            if not _under(f, excluded):
+                sources[f] = True
+                if game:
+                    game_sources[f] = True
     manifest = ctx.actions.declare_file(ctx.attr.name + ".json")
     ctx.actions.write(manifest, json.encode_indent({
         "assets_bridge": ctx.attr.assets_bridge,
+        # What the jars were built with: a build with other flags writes
+        # other files, which the editor does not see.
+        "build": {
+            "bin_dir": ctx.bin_dir.path,
+            "compilation_mode": ctx.var["COMPILATION_MODE"],
+        },
         "jars": [{"path": f.path, "short": f.short_path} for f in jars],
         "labels": [target],
         "project": ctx.attr.project,
         "self": manifest.path,
         "self_short": manifest.short_path,
+        # What the jars are made from, relative to the workspace: the source
+        # files of the workspace targets of `deps` and their packages (with
+        # their BUILD files), but those under `unwatched`. Those of the
+        # targets whose own jar is one of `jars` are in `game_sources` too.
+        "sources": {
+            "files": sorted(sources.keys()),
+            "game_files": sorted(game_sources.keys()),
+            "packages": sorted(packages.keys()),
+            "unwatched": excluded,
+        },
     }) + "\n")
     return [DefaultInfo(
         files = depset([manifest] + jars),
@@ -104,6 +182,7 @@ sgl_editor_code = rule(
         ),
         "deps": attr.label_list(
             providers = [JavaInfo],
+            aspects = [_editor_sources_aspect],
             doc = "The game's code.",
         ),
         "editor": attr.label_list(
@@ -114,32 +193,64 @@ sgl_editor_code = rule(
             mandatory = True,
             doc = "The fully qualified name of the game's SceneTreeProject object.",
         ),
+        "unwatched": attr.string_list(
+            default = [],
+            doc = "Folders of the workspace whose files are not sources of the code: the asset folder, whose scenes the editor writes.",
+        ),
     },
     doc = """The game's code as the editor loads it: a JSON manifest that lists the
-    runtime jars of `deps` that `editor` does not have, the project, and this
-    target, which the editor builds to make them again. The jars are in the
-    runfiles and are built with this target.""",
+    runtime jars of `deps` that `editor` does not have, the project, this
+    target, which the editor builds to make them again, the flags it was
+    built with, and the source files of the workspace that they are made
+    from. The jars are in the runfiles and are built with this target.""",
 )
 
-def _editor_assets_bridge_impl(ctx):
+def _editor_bridge_impl(ctx):
     output = ctx.actions.declare_file(ctx.attr.name + ".scala")
-    ctx.actions.write(output, """package {package}
+    text = """package {package}
 
+/** Generated by sgl_editor: makes a wrong `project` an error of the build of
+  * the editor, not of its start. The editor finds the project by name in the
+  * game's jars, where nothing else would check it.
+  */
+object EditorProjectCheck {{
+  val project: _root_.sgl.engine.scenetree.SceneTreeProject =
+    {project} // <- sgl_editor(project = "{name}") of {editor}: must be an object of the game's code (deps) that extends sgl.engine.scenetree.SceneTreeProject
+}}
+""".format(package = ctx.attr.package, project = _absolute_scala_type(ctx.attr.project), name = ctx.attr.project, editor = ctx.attr.editor)
+    if ctx.attr.provider:
+        text += """
 /** The game's generated assets provider as an object the editor can make by
   * name from the game's code, which it does not mix in: the drawables of
   * `sgl_drawable_assets` are known by it alone. Generated by sgl_editor.
   */
 final class EditorAssetsBridge extends _root_.sgl.DesktopSystemProvider with {provider}
-""".format(package = ctx.attr.package, provider = _absolute_scala_type(ctx.attr.provider)))
+""".format(provider = _absolute_scala_type(ctx.attr.provider))
+    ctx.actions.write(output, text)
     return [DefaultInfo(files = depset([output]))]
 
-_editor_assets_bridge = rule(
-    implementation = _editor_assets_bridge_impl,
+_editor_bridge = rule(
+    implementation = _editor_bridge_impl,
     attrs = {
+        "editor": attr.string(mandatory = True),
         "package": attr.string(mandatory = True),
-        "provider": attr.string(mandatory = True),
+        "project": attr.string(mandatory = True),
+        "provider": attr.string(default = ""),
     },
 )
+
+_IDENTIFIER_START = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$"
+_IDENTIFIER_PART = _IDENTIFIER_START + "0123456789"
+
+def _check_qualified_name(what, value):
+    """Fails unless `value` is a dotted name of plain Scala identifiers."""
+    name = value[len("_root_."):] if value.startswith("_root_.") else value
+    for part in name.split("."):
+        ok = part != "" and part[0] in _IDENTIFIER_START
+        for c in part.elems():
+            ok = ok and c in _IDENTIFIER_PART
+        if not ok:
+            fail("sgl_editor: %s = \"%s\" is not the fully qualified name of a Scala object (pkg.sub.Name): \"%s\"" % (what, value, part))
 
 def sgl_editor(
         name,
@@ -177,12 +288,15 @@ def sgl_editor(
 
     Makes `name`, the binary; `name_code`, the game's code as the editor
     loads it; `name_assets`, the game's assets on the editor's class path
-    (the audio backend finds them there); and with `assets_provider`,
-    `name_assets_bridge`.
+    (the audio backend finds them there); and `name_bridge`, generated code
+    of the game's side: a check that `project` is the game's project, which
+    makes a wrong name an error of the build, and with `assets_provider`,
+    the bridge to it.
 
     Args:
       name: the name of the binary.
-      project: the game's SceneTreeProject object, fully qualified.
+      project: the game's SceneTreeProject object, fully qualified (an
+        object, not a class).
       deps: the game's code. Never on the editor's class path.
       assets: the asset folder, relative to this package.
       asset_groups: the packaged assets (sgl_*_assets), which give the editor
@@ -210,28 +324,33 @@ def sgl_editor(
         fail("sgl_editor needs `project`: the fully qualified name of the game's SceneTreeProject object")
     if not deps:
         fail("sgl_editor needs `deps`: the game's code, which holds `project`")
+    _check_qualified_name("project", project)
+    if assets_provider:
+        _check_qualified_name("assets_provider", assets_provider)
     pkg = package or ("sgl.editor.generated." + native.package_name().replace("/", "_").replace("-", "_"))
     asset_directory = native.package_name() + "/" + assets if native.package_name() else assets
 
-    code_deps = list(deps)
-    bridge = ""
-    if assets_provider:
-        _editor_assets_bridge(
-            name = name + "_assets_bridge_src",
-            package = pkg + ".bridge",
-            provider = assets_provider,
-        )
-        scala_library(
-            name = name + "_assets_bridge",
-            srcs = [":" + name + "_assets_bridge_src"],
-            scalacopts = SGL_SCALACOPTS,
-            deps = deps + [
-                Label("//backends/desktop-jvm-shared:desktop-jvm-shared"),
-                Label("//core:sgl-core"),
-            ],
-        )
-        code_deps.append(":" + name + "_assets_bridge")
-        bridge = pkg + ".bridge.EditorAssetsBridge"
+    # Code of the game's side, generated: the check of `project`, and the
+    # bridge to the assets provider. It is in the game's jars.
+    _editor_bridge(
+        name = name + "_bridge_src",
+        editor = "//%s:%s" % (native.package_name(), name),
+        package = pkg + ".bridge",
+        project = project,
+        provider = assets_provider or "",
+    )
+    scala_library(
+        name = name + "_bridge",
+        srcs = [":" + name + "_bridge_src"],
+        scalacopts = SGL_SCALACOPTS,
+        deps = deps + [
+            Label("//backends/desktop-jvm-shared:desktop-jvm-shared"),
+            Label("//core:sgl-core"),
+            Label("//engines/scenetree:sgl-scenetree"),
+        ],
+    )
+    code_deps = list(deps) + [":" + name + "_bridge"]
+    bridge = pkg + ".bridge.EditorAssetsBridge" if assets_provider else ""
 
     editor_deps = list(_EDITOR_DEPS)
     if asset_groups:
@@ -247,6 +366,8 @@ def sgl_editor(
         assets_bridge = bridge,
         editor = editor_deps,
         project = project,
+        # The editor writes the scenes there; the rest needs a restart.
+        unwatched = [asset_directory],
         deps = code_deps,
     )
     editor_main(

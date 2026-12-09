@@ -112,6 +112,10 @@ class CodeUiQaSuite extends AnyFunSuite {
     d.f.open("scenes/main.scene.json")
     d.frame()
     d.f.builds.onStart = () => d.version = "broken"
+    // A source of the game changed: Play builds first.
+    val game = d.f.code.sources.workspace.get.resolve("editor/testdata/reload/v1/Game.scala")
+    Files.createDirectories(game.getParent)
+    Files.write(game, "// changed\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
     d.key(Keys.F5)
     assert(d.f.code.isBuilding)
     d.finishBuild()

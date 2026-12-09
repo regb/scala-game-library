@@ -127,7 +127,9 @@ class CodeUiSuite extends AnyFunSuite {
     d.ui.openExternal(SourceLocation("game/Notes.scala", 12))
     assert(d.f.launcher.launched.last === Vector("myeditor", "--goto", s"${d.root.resolve("game/Notes.scala")}:12"))
     assert(d.f.log.last.exists(_.text.contains("in the external editor: myeditor --goto")))
-    assert(d.f.files.readText(EditorSettings.Path).exists(_.contains("myeditor --goto {file}:{line}")))
+    // The user's, not the project's.
+    assert(d.f.model.userSettings.store.read().exists(_.contains("myeditor --goto {file}:{line}")))
+    assert(!d.f.files.readText(EditorSettings.Path).exists(_.contains("myeditor")))
   }
 
   test("a failed build: its errors in the Output, a double click on one opens its line") {
@@ -137,7 +139,11 @@ class CodeUiSuite extends AnyFunSuite {
     d.f.builds.exit = 1
     d.key(Keys.B, Keys.LeftAlt)
     val (command, dir) = d.f.builds.started.last
-    assert(command === Vector("bazel", "build", "--color=no", "--curses=no", "//editor:reload-game-v1_code"))
+    // With the flags the editor's jars were built with: the build writes
+    // where the editor reads.
+    assert(d.f.code.buildFlags.compilationMode.nonEmpty)
+    assert(command === Vector("bazel", "build", "--color=no", "--curses=no") ++ d.f.code.buildFlags.args ++
+      Vector("//editor:reload-game-v1_code"))
     assert(dir === d.root)
     assert(d.f.code.isBuilding)
     d.finishBuild()
@@ -198,7 +204,8 @@ class CodeUiSuite extends AnyFunSuite {
     val hero = d.f.model.play.session.get.tree.currentScene.get.getNode[Node]("Hero")
     assert(hero.getClass.getMethod("version").invoke(hero) === 2)
     d.key(Keys.F8)
-    // A failed build: no run.
+    // A source changed again, and its build fails: no run.
+    Files.write(d.root.resolve("editor/testdata/reload/v2/Game.scala"), "// broken\n".getBytes(StandardCharsets.UTF_8))
     d.f.builds.exit = 1
     d.key(Keys.F5)
     d.finishBuild()
@@ -237,7 +244,7 @@ class CodeUiSuite extends AnyFunSuite {
     assert(d.f.code.current.generation === 3)
   }
 
-  test("Editor Settings: the dialog shows the settings of the project, which are kept in it") {
+  test("Editor Settings: the dialog shows the settings, kept in the project and in the user's file") {
     val d = new Driver
     d.f.model.changeSettings(_.copy(externalEditor = Some("idea --line {line} {file}"), buildBeforePlay = false))
     d.frame()
@@ -249,13 +256,14 @@ class CodeUiSuite extends AnyFunSuite {
     assert(d.ui.dialogs.settingsBuild === EditorSettings.DefaultBuildCommand)
     d.key(Keys.Escape)
     assert(!d.gui.isPopupOpen("editor settings"))
-    val saved = EditorSettings.load(d.f.files)
+    val saved = EditorSettings.load(d.f.files, d.f.model.userSettings, new OutputLog)
     assert(saved.externalEditor === Some("idea --line {line} {file}"))
     assert(!saved.buildBeforePlay)
     assert(d.f.code.externalEditor.command === Some(("idea --line {line} {file}", "the editor settings")))
-    // A file that cannot be read gives the defaults.
+    // Files that cannot be read give the defaults.
     d.f.files.writeText(EditorSettings.Path, "not json")
-    assert(EditorSettings.load(d.f.files) === EditorSettings())
+    d.f.model.userSettings.store.write("not json either")
+    assert(EditorSettings.load(d.f.files, d.f.model.userSettings, new OutputLog) === EditorSettings())
   }
 
   test("after a reload the interface holds nothing of the old code: its loader can be collected") {

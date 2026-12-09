@@ -69,6 +69,14 @@ trait EditorApp extends SceneTreeApp {
   /** How the external editor is started: a process of the system. */
   def editorLauncher: ProcessLauncher = ProcessLauncher.system
 
+  /** Where the user's settings are kept, those that run a program (the
+    * build command, the external editor), which a project's files never
+    * set: `$XDG_CONFIG_HOME/sgl-editor/settings.json`, else
+    * `~/.config/sgl-editor/settings.json`. Tests give their own.
+    */
+  def editorUserSettings: SettingsStore =
+    SettingsStore.userFile().map(SettingsStore.file).getOrElse(new SettingsStore.Memory())
+
   /** Where the copies of the game's jars go while they are loaded. */
   def editorShadowDirectory: Path = {
     // Locked while the editor runs; those of editors killed before they
@@ -170,7 +178,7 @@ trait EditorApp extends SceneTreeApp {
     }
     val project = initial.project
     val model = new EditorModel(files, project.nodeTypes, sceneAssets.sceneLoader.resources,
-      GameCode.viewportOf(project), project.mainScene, output)
+      GameCode.viewportOf(project), project.mainScene, output, new UserSettings(editorUserSettings, files.describe))
     modelValue = model
     val code = new GameCode(initial, model, source, editorSourceFiles, editorBuildRunner, editorLauncher)
     codeValue = code
