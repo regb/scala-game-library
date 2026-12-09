@@ -11,8 +11,14 @@ import sgl.util.LoggingProvider
   */
 trait EditorLoggingProvider extends LoggingProvider {
 
-  /** Where the lines go, read by the Output panel. */
-  lazy val editorOutput: OutputLog = new OutputLog
+  /** Where the lines go, read by the Output panel. What the editor and the
+    * builds say goes to the standard error too, as the game's lines do.
+    */
+  lazy val editorOutput: OutputLog = {
+    val log = new OutputLog
+    log.echo = line => if(line.source != "game") Console.err.println(s"[Output] [${line.source}] ${line.level}: ${line.text}")
+    log
+  }
 
   override val logger: Logger = EditorLogger
 

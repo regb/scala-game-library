@@ -126,6 +126,11 @@ object Inspection {
   // one that the loader reads again is a new one.
   private val freshInstances = new java.util.WeakHashMap[PackedScene, Node]()
 
+  /** Drops the fresh instances kept: the game's code was loaded again, and
+    * they are of its old classes.
+    */
+  def forget(): Unit = freshInstances.synchronized(freshInstances.clear())
+
   private def fresh(loader: SceneLoader, scene: String): Option[Node] =
     try {
       val packed = loader.loadScene(scene)

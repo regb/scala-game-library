@@ -36,6 +36,12 @@ private[scenetree] object NodeTypeMacro {
 
     val isAbstract = cls.flags.is(Flags.Abstract)
 
+    // Where a symbol is defined, for the editor to open.
+    def sourceOf(sym: Symbol): Expr[Option[SourceLocation]] = SourceLocation.of(sym) match {
+      case Some(location) => '{ Some($location) }
+      case None => '{ None }
+    }
+
     def isPublic(sym: Symbol): Boolean =
       !sym.flags.is(Flags.Private) && !sym.flags.is(Flags.Protected) && !sym.flags.is(Flags.PrivateLocal)
 
@@ -173,7 +179,7 @@ private[scenetree] object NodeTypeMacro {
           val getter: Expr[A => t] = '{ (node: A) => ${ Select('node.asTerm, field).asExprOf[t] } }
           val setter: Expr[(A, t) => Unit] =
             '{ (node: A, value: t) => ${ Assign(Select('node.asTerm, field), 'value.asTerm).asExprOf[Unit] } }
-          '{ Property[A, t](${ Expr(name) }, $getter, $setter, $hints)(using $codec) }
+          '{ Property.at[A, t](${ Expr(name) }, $getter, $setter, $hints, ${ sourceOf(field) })(using $codec) }
       }
     }
 
@@ -203,7 +209,8 @@ private[scenetree] object NodeTypeMacro {
           ${ Expr(field.name) },
           ${ Expr(argType) },
           (node: A) => ${ Select('node.asTerm, field).asExprOf[SignalBase[?]] },
-          $argClass
+          $argClass,
+          ${ sourceOf(field) }
         )
       }
     }
@@ -230,7 +237,7 @@ private[scenetree] object NodeTypeMacro {
       }
       if(params.isEmpty) {
         def call(node: Term): Term = if(clauses.isEmpty) Select(node, method) else Apply(Select(node, method), Nil)
-        '{ SlotInfo[A](${ Expr(name) }, 0, "", (node: A, _: Any) => { ${ call('node.asTerm).asExpr }; () }) }
+        '{ SlotInfo[A](${ Expr(name) }, 0, "", (node: A, _: Any) => { ${ call('node.asTerm).asExpr }; () }, None, ${ sourceOf(method) }) }
       } else {
         val paramType = tpe.memberType(method) match {
           case MethodType(_, List(p), _) => p
@@ -245,7 +252,7 @@ private[scenetree] object NodeTypeMacro {
                 val value: p = NodeType.slotArgument[p](arg, $tag, ${ Expr(typeName) }, ${ Expr(name) })
                 ${ Apply(Select('node.asTerm, method), List('value.asTerm)).asExpr }
                 ()
-              }, Some($tag.runtimeClass))
+              }, Some($tag.runtimeClass), ${ sourceOf(method) })
             }
         }
       }
@@ -264,7 +271,8 @@ private[scenetree] object NodeTypeMacro {
         Vector(${ Varargs(propertyExprs) }*),
         Vector(${ Varargs(signalExprs) }*),
         Vector(${ Varargs(slotExprs) }*),
-        ${ Literal(ClassOfConstant(tpe)).asExprOf[Class[?]] }
+        ${ Literal(ClassOfConstant(tpe)).asExprOf[Class[?]] },
+        ${ sourceOf(cls) }
       )
     }
   }

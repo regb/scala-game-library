@@ -75,7 +75,11 @@ final class Property[-A, T] private (
   val codec: PropertyCodec[T],
   getter: A => T,
   setter: (A, T) => Unit,
-  val hints: PropertyHints
+  val hints: PropertyHints,
+  /** Where it is declared: the `@exported var` of a derived type, the
+    * description of a built-in one.
+    */
+  val source: Option[SourceLocation]
 ) {
   /** The codec's kind refined by the hints. */
   val kind: PropertyKind = hints.applyTo(codec.kind)
@@ -102,9 +106,16 @@ final class Property[-A, T] private (
 }
 
 object Property {
+  /** A property described where this is called, which is its source. */
   def apply[A, T](name: String, get: A => T, set: (A, T) => Unit, hints: PropertyHints = PropertyHints())(using
+    codec: PropertyCodec[T],
+    source: SourceLocation
+  ): Property[A, T] = new Property[A, T](name, codec, get, set, hints, Some(source))
+
+  /** A property with its source given, or none. */
+  def at[A, T](name: String, get: A => T, set: (A, T) => Unit, hints: PropertyHints, source: Option[SourceLocation])(using
     codec: PropertyCodec[T]
-  ): Property[A, T] = new Property[A, T](name, codec, get, set, hints)
+  ): Property[A, T] = new Property[A, T](name, codec, get, set, hints, source)
 }
 
 /** A signal of nodes of type `A`, for connections by name.
@@ -112,12 +123,14 @@ object Property {
   * @param argType the name of the type the signal carries, for display.
   * @param argClass the class of what it carries, if known, to refuse a
   *        connection to a slot that takes something else.
+  * @param source where it is declared, if known.
   */
 final case class SignalInfo[-A](
   name: String,
   argType: String,
   signalOf: A => SignalBase[?],
-  argClass: Option[Class[?]] = None
+  argClass: Option[Class[?]] = None,
+  source: Option[SourceLocation] = None
 )
 
 /** A method of nodes of type `A` that connections can call by name.
@@ -126,13 +139,15 @@ final case class SignalInfo[-A](
   * @param invoke calls the slot on a node with the value of the signal; it
   *        throws if the value is not of the parameter's type.
   * @param paramClass the class of the parameter, if known.
+  * @param source where the method is defined, if known.
   */
 final case class SlotInfo[-A](
   name: String,
   arity: Int,
   paramType: String,
   invoke: (A, Any) => Unit,
-  paramClass: Option[Class[?]] = None
+  paramClass: Option[Class[?]] = None,
+  source: Option[SourceLocation] = None
 )
 
 /** The description of a node class: its name, how to create one, and its
@@ -171,6 +186,11 @@ trait NodeType[A <: Node] {
     * subclass adds.
     */
   def nodeClass: Option[Class[?]] = None
+
+  /** Where the class is defined, Godot's script of a node: recorded by
+    * [[NodeType.derived]] and [[NodeType.builtin]] at compile time.
+    */
+  def source: Option[SourceLocation] = None
 
   /** The properties declared by this class, not the inherited ones. */
   def ownProperties: Vector[Property[A, ?]]
@@ -232,13 +252,23 @@ object NodeType {
     */
   inline def derived[A <: Node]: NodeType[A] = ${ NodeTypeMacro.derive[A] }
 
-  /** A node type written by hand, as the built-in ones are. */
-  def builtin[A <: Node](name: String, parent: Option[NodeType[?]], create: () => A)(
+  /** A node type written by hand, as the built-in ones are. Its source is
+    * where the class is defined.
+    */
+  inline def builtin[A <: Node](name: String, parent: Option[NodeType[?]], create: () => A)(
     properties: Vector[Property[A, ?]] = Vector.empty,
     signals: Vector[SignalInfo[A]] = Vector.empty,
     slots: Vector[SlotInfo[A]] = Vector.empty
   )(using tag: ClassTag[A]): NodeType[A] =
-    new Impl[A](name, parent, false, false, create, tag.runtimeClass.isInstance(_), properties, signals, slots, tag.runtimeClass)
+    builtinAt[A](name, parent, create, properties, signals, slots, Some(SourceLocation.ofClass[A]))
+
+  /** [[builtin]] with its source given. */
+  def builtinAt[A <: Node](name: String, parent: Option[NodeType[?]], create: () => A,
+    properties: Vector[Property[A, ?]], signals: Vector[SignalInfo[A]], slots: Vector[SlotInfo[A]],
+    source: Option[SourceLocation]
+  )(using tag: ClassTag[A]): NodeType[A] =
+    new Impl[A](name, parent, false, false, create, tag.runtimeClass.isInstance(_), properties, signals, slots,
+      tag.runtimeClass, source)
 
   /** The implementation behind [[derived]] and [[builtin]]. Public because
     * the code the macro generates is in the game's package.
@@ -253,7 +283,8 @@ object NodeType {
     val ownProperties: Vector[Property[A, ?]],
     val ownSignals: Vector[SignalInfo[A]],
     val ownSlots: Vector[SlotInfo[A]],
-    runtimeClass: Class[?] | Null = null
+    runtimeClass: Class[?] | Null = null,
+    override val source: Option[SourceLocation] = None
   ) extends NodeType[A] {
     def create(): A = {
       if(isAbstract) throw new UnsupportedOperationException(s"$name is abstract and cannot be created")
@@ -323,11 +354,22 @@ final class NodeRegistry private (val types: Vector[NodeType[?]]) {
   /** The most specific registered type of a node: its class's own if
     * registered, else the closest registered ancestor.
     */
-  def typeOf(node: Node): Option[NodeType[?]] =
-    byClass.getOrElseUpdate(node.getClass, {
-      val matching = types.filter(_.isInstance(node))
-      if(matching.isEmpty) None else Some(matching.maxBy(_.ancestry.size))
-    })
+  def typeOf(node: Node): Option[NodeType[?]] = {
+    val cls = node.getClass
+    byClass.get(cls) match {
+      case Some(found) => found
+      case None =>
+        val matching = types.filter(_.isInstance(node))
+        val found = if(matching.isEmpty) None else Some(matching.maxBy(_.ancestry.size))
+        // Only the classes of this registry's own types are kept: a class it
+        // does not list (a game's node in the built-in registry) would stay
+        // loaded for as long as the registry lives, which for the built-in
+        // one is forever, and an editor that loads the game's code again
+        // would keep every version of it.
+        if(found.exists(_.nodeClass.exists(_ eq cls))) byClass(cls) = found
+        found
+    }
+  }
 
   /** The type of a node seen as a `NodeType[Node]`, to use its properties on
     * the node.

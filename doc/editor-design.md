@@ -53,9 +53,11 @@ Three decisions shape the rest. Each is argued in its section.
 1. **The engine draws on OpenGL**, through the 2D painter that GameObject has today, moved out of
    that engine so both can use it. It runs on LWJGL, WebGL and Scala Native, and a game is drawn
    into a panel of the editor through a render target.
-2. **The editor is built per project**, with the game's code linked in. Scripts are compiled Scala,
-   so the editor cannot load them the way Godot loads GDScript. A Bazel macro produces
-   `//mygame:editor` the same way `sgl_desktop_lwjgl_app` produces a game.
+2. **The editor is built per project**. Scripts are compiled Scala, so the editor cannot load them
+   the way Godot loads GDScript. A Bazel macro produces `//mygame:editor` the same way
+   `sgl_desktop_lwjgl_app` produces a game. (Since 2026-12-09 the game's code is not linked in: the
+   editor loads the game's jars on its own and loads them again after a build, as Godot does with
+   the assembly of a C# project. See [Source locations and code reload](#source-locations-and-code-reload-2026-12-09).)
 3. **Play runs in the editor's process**, as a second scene tree. The editor owns its clock, input
    and drawing, so pause, step and live inspection need no debugger protocol.
 
@@ -258,21 +260,21 @@ Scala classes, so they are linked into the editor:
 ```python
 sgl_editor(
     name = "editor",
-    core_abstract_class = "game.core.AbstractApp",
-    assets = "assets",
+    project = "game.core.MyProject",
+    asset_groups = [":scenes", ":images", ":audio"],
     deps = [":core"],
 )
 ```
 
-`bazel run //mygame:editor` starts it. The macro generates a main that mixes `EditorApp` with the
-game's app trait on the LWJGL backend, and passes the path of the asset folder in the source tree
-(from `BUILD_WORKSPACE_DIRECTORY`), since the editor writes there and not in the runfiles.
+`bazel run //mygame:editor` starts it. The macro generates a main that is `EditorApp` on the
+LWJGL backend, and passes the path of the asset folder in the source tree (from
+`BUILD_WORKSPACE_DIRECTORY`), since the editor writes there and not in the runfiles.
 
-A change to Scala code means a rebuild and a restart, as a domain reload in Unity. The editor
-makes it cheap: it keeps its session (open scenes, unsaved changes, selection, layout) in
-`.sgl-editor/session.json` and restores it on start, so running under `ibazel` gives an edit,
-save, a few seconds, and the editor is back where it was. Changes to scenes and property values
-never need it.
+*Superseded on 2026-12-09:* the first version mixed the game's app trait into the editor, and a
+change to Scala code meant a rebuild and a restart. Now the game's code is loaded from its jars
+and loaded again after a build without a restart; see
+[Source locations and code reload](#source-locations-and-code-reload-2026-12-09). The editor still
+keeps its session (open scenes, docks, views) in `.sgl-editor/session.json` for the next start.
 
 ### Model, commands, undo
 
@@ -378,8 +380,8 @@ that one game is the whole application. An engine can hide that, which is what `
   rebuild on code change) the difference is stated, not hidden.
 - **OpenGL**, through the shared renderer.
 - **One process**: `object EditorMain extends LwjglApp with AbstractApp with EditorApp`, generated
-  by `sgl_editor`. The published game is `LwjglApp with AbstractApp` and never depends on
-  `//editor`.
+  by `sgl_editor` (since 2026-12-09 `LwjglApp with EditorApp`, the game's code loaded by name).
+  The published game is `LwjglApp with AbstractApp` and never depends on `//editor`.
   - `SceneTreeApp` leaves the lifecycle overridable (`GameObjectEngineApp` makes `create` and
     `frame` final), so that `EditorApp`, last in the linearization, decides what is hosted.
   - There is one app instance for a whole editor session. Game state lives in nodes, created on
@@ -443,21 +445,157 @@ fix pass. `bazel test //editor/... //engines/...` runs 13 targets.
 - In Scala 3.3 a registry and the `given NodeType`s it reads must not sit in the same object:
   their lazy vals deadlock.
 - `sgl_editor` works as designed: it generates `EditorMain` mixing the game's abstract app with
-  `EditorApp`, and the game's own targets do not depend on `//editor`.
+  `EditorApp`, and the game's own targets do not depend on `//editor`. (Replaced on 2026-12-09 by
+  a main without the game's code; the game's targets still do not depend on `//editor`.)
 
 ### Friction inside the new engine, found by writing the editor
 
 - `SceneView` owns its tree, so the editor draws its headless document tree by calling the
   canvas drawer itself.
 - `SceneTreeApp.create` does everything at once; the editor wants the resources without the
-  hosting.
+  hosting. (Split on 2026-12-09: `createResources(registry)` is the first half.)
 - An exception does not say which node was running; the editor reads it from the stack.
 - Drawing is queued, so an exception in a node's `draw` surfaces at the end of the frame.
 
 ### Where it differs from Godot today
 
-Compiled Scala classes instead of scripts, with a rebuild on code change; JSON scene files; no
-script editor, 3D, animation or tile map editors; no file dialogs, folders, rulers or guides;
+Compiled Scala classes instead of scripts, built by Bazel and loaded again without a restart
+(2026-12-09); JSON scene files; a read-only Script screen instead of a script editor; no 3D,
+animation or tile map editors; no file dialogs, folders, rulers or guides;
 saving a scene clears the undo history of the other open scenes that instance it; no cursor
 shapes or window title (core). The window-close prompt compiles and its logic is tested, but the
 real close button was not exercised.
+
+## Source locations and code reload (2026-12-09)
+
+Godot with C# shows where a node's code is, opens it, and after a build swaps the new assembly into
+the open editor. The editor now does the same with the game's Scala classes. Nothing in `core/` or
+`backends/` changed.
+
+### Where code is
+
+`NodeType` records where its class is defined, as a `SourceLocation(file, line)`; each
+`Property`, `SignalInfo` and `SlotInfo` of a derived type records its own line. The paths are those
+the compiler was given: under Bazel, relative to the workspace (`engines/scenetree/examples/dodge/App.scala`;
+a file of another repository is under `external/`). `NodeType.derived` reads them from the symbols
+of the class; built-in types get the line of their class through `SourceLocation.ofClass`, and
+their properties the line of their description (`Property(...)` takes an implicit
+`SourceLocation`). The macro lives in a small library of its own, `:sgl-scenetree-source`, because
+the engine itself uses it and Scala 3 runs a macro only from a compiled library. The cost is a few
+strings per type, the same on the JVM, Scala.js and Scala Native; nothing is looked up at runtime.
+Slots and signals of built-in types written by hand have no line of their own: their type's is
+used.
+
+The editor opens a location two ways, both always there:
+
+- the **Script** main screen (next to 2D and Game), read only: the file with line numbers, at the
+  line, highlighted, read from the workspace (`BUILD_WORKSPACE_DIRECTORY`) and read again when it
+  changes on disk;
+- **Open in External Editor**: a command template (`{file}`, `{line}`, `{col}`) from Editor >
+  Editor Settings (`.sgl-editor/settings.json`), else `SGL_EDITOR_OPEN`, else the first installed of
+  `code -g {file}:{line}`, `idea --line {line} {file}` and `xdg-open {file}`. Processes are started
+  through a `ProcessLauncher`, faked in tests.
+
+They are reached from the script icon of a node of a game type in the Scene dock, Open Script and
+Open Script in External Editor in its context menu (any type, the engine's included), a double
+click on a connection in the Node dock (the slot's line) and a double click on a line of the Output
+that names a file (a compiler error). A file outside the workspace is refused with a message.
+
+### The game's code, loaded on its own
+
+A game describes itself with a `SceneTreeProject`, a plain object (node types, main scene,
+preloaded scenes, input actions, stretch, clear color). `SceneTreeApp` has
+`def project: Option[SceneTreeProject]`, and its methods default to it, so apps that override them
+directly still work. Dodge is `object DodgeProject extends SceneTreeProject` and
+`trait AbstractApp extends SceneTreeApp { override def project = Some(DodgeProject) }`. No
+reflection in the engine.
+
+`sgl_editor(project = "pkg.MyProject", deps = [":core"], asset_groups = [...])` makes:
+
+- `editor_code`, a rule that computes the transitive runtime jars of `deps` minus those the editor
+  binary has (the engine, core, the backends, Scala), ships them as runfiles, and writes a JSON
+  manifest: the project's class, the jars by execution-root path and by runfiles path, and its own
+  label, which is what the editor builds;
+- `editor_assets`, a jar of the game's packaged assets on the editor's class path. The LWJGL audio
+  backend reads sounds with `getClass.getClassLoader.getResource`, which a child loader cannot
+  serve, so the assets cannot come from the game's jar. They are packaged at build time anyway: a
+  new texture or sound still needs a restart;
+- with `assets_provider`, `editor_assets_bridge`, a generated
+  `class EditorAssetsBridge extends DesktopSystemProvider with game.GeneratedAssetsProvider` compiled
+  into the game's side. `GeneratedAssetsProvider` gives the editor one thing, `drawableAssetFromUri`
+  for `sgl_drawable_assets` (its `Assets` object is not used: scenes name assets by path, and raw
+  images do not need it). The editor makes the bridge by name and asks it, so no trait of the game
+  is mixed into the editor;
+- the binary, `object EditorMain extends LwjglApp with EditorApp ...`, whose class path has no jar
+  of the game (checked by a test: `Class.forName` of the project fails in the visual test).
+
+At start, and at each reload, the editor copies the jars (so that a build writing them is no harm),
+loads them in a `URLClassLoader` whose parent is the editor's own (the engine's classes are shared),
+and gets the project object by name. It reads the jars through the runfiles: those are symbolic
+links into `bazel-out`, which a later build writes, so the running editor sees the new jars
+(verified: a `bazel build //engines/scenetree/examples/dodge:core` from a terminal reloaded the
+open editor); a jar listed by a newer manifest but missing from the runfiles is found in the
+execution root, whose path the manifest gives.
+
+### Loading it again
+
+New code comes from the **Build** button (Godot's hammer, Alt+B, Project > Build), which runs
+`bazel build --color=no --curses=no //pkg:editor_code` in the workspace as a process, its output
+streamed to the Output (errors in red, double click to see the line; the progress lines go to the
+status bar), and from a **watch** on the jars, once a second, for builds from a terminal or ibazel:
+jars that changed and then stayed the same for half a second are loaded. A `bazel build` started by
+the editor under `bazel run` is not blocked by Bazel's lock (`bazel run` releases it before starting
+the program; verified with the editor's own build runner, 2.2 s for a build with nothing to do).
+
+A reload waits until no dialog is open and no mouse button is held (a drag holds nodes), then:
+
+1. stops Play (Output says so);
+2. takes the text of every open scene (`SceneDocument.text`), whether it is unsaved, its selection
+   and editable instances by node path;
+3. loads the new jars; if that fails (no project object, an exception while making the registry, a
+   missing class) the old code stays and the Output says why; the same jars are not tried again
+   until they change;
+4. makes every document again from its text with the new types (`SceneDocument.remade`); the
+   cameras follow; undo histories are cleared (their commands hold old nodes) and the Output says
+   so; the node clipboard is emptied; the toolkit's trees forget their rows; the Output lists what
+   changed (types added and removed, properties, signals and slots);
+5. closes the old loader and deletes its copies, and names any thread still running classes of the
+   old jars.
+
+What the new code does not have is never lost silently. A property or a connection to a slot that
+is gone is dropped from the nodes as Godot does, but the document is then unsaved, the Output says
+what saving would drop, and Save All (which runs before Play) leaves that scene alone: only a save
+by hand writes it. A scene with a type that is gone is not made at all: it keeps its text, unsaved
+changes included, shows why in the Scene dock and the viewport, cannot be saved, and comes back
+when code that has the type is loaded, as Godot keeps a `MissingNode`.
+
+**Play builds first** by default (Editor Settings > Build Before Play), as Godot does for C#: the
+scene runs once the build is done and the new code loaded, and not if the build fails. A build with
+nothing to do took 0.7 to 1.3 s here, which is why it is on.
+
+Measured on dodge: a reload takes 100 to 200 ms. The watch costs a `stat` of two jars and a read of
+the manifest once a second.
+
+### What keeps old classes, and what does not
+
+Tests load two versions of a small game (`editor/testdata/reload`, jars given only through
+manifests) and check that the old class loader is collected after a reload, from the model and from
+the whole interface with a selected row, a running game, the remote tree and the clipboard. Making
+them pass found two holders: `NodeTypes.builtin` cached by class every node it was asked about,
+for the life of the program (it now caches only its own classes), and the toolkit's tree states
+(`Gui.forgetTrees`). The editor does not make the game's loader the context class loader of its
+thread: threads it starts later (the future pool that loads assets) would inherit it and keep it.
+
+### Limits
+
+- The game's `object`s start again from their initial state; threads the game started are not
+  stopped (they are named in the Output and keep the old classes until they end).
+- A build with other flags than the editor's (`-c opt`, another output base) writes other files:
+  the editor does not see them.
+- Assets (textures, sounds, packaged scenes) are on the editor's class path: adding one needs a
+  restart. Scene files are read from the source tree as before.
+- Code that registers game objects in engine-wide state (an `object` of the engine) keeps the old
+  classes; none does in the engine today.
+- The Script screen is read only, without highlighting or search.
+- `sgl_editor` targets the JVM: everything about class loaders, processes and files is in
+  `editor/`; the engine still builds for Scala.js and Scala Native.

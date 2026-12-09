@@ -8,13 +8,20 @@ import sgl.geometry.Vec2
 /** "Dodge the Creeps", the first 2D game of Godot's documentation, made of
   * scene files (in `assets/scenes`) and these node classes.
   *
-  * The app says what the game is made of; the game lives in the nodes.
+  * The project says what the game is made of; the game lives in the nodes.
+  * The editor loads it by name (`sgl_editor(project = ...)` in the BUILD),
+  * which lets it load the classes again after a build.
   */
-trait AbstractApp extends SceneTreeApp {
+object DodgeProject extends SceneTreeProject {
   override def nodeTypes: NodeRegistry = DodgeTypes.registry
   override def mainScene: String = "scenes/main.scene.json"
   override def stretch: Option[Stretch] = Some(Stretch(Vec2(480, 720)))
   override def configureInput(input: InputMap): Unit = DodgeTypes.configureInput(input)
+}
+
+/** The game's app on every platform. */
+trait AbstractApp extends SceneTreeApp {
+  override def project: Option[SceneTreeProject] = Some(DodgeProject)
 }
 
 /** Kept out of the objects of the node classes: see the lazy val trap in the

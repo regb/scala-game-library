@@ -58,7 +58,8 @@ object PhysicsBody2D {
   given nodeType: NodeType[PhysicsBody2D] = new NodeType.Impl[PhysicsBody2D](
     "PhysicsBody2D", Some(CollisionObject2D.nodeType), isAbstract = true, isTool = false,
     () => throw new UnsupportedOperationException("PhysicsBody2D is abstract"),
-    _.isInstanceOf[PhysicsBody2D], Vector.empty, Vector.empty, Vector.empty
+    _.isInstanceOf[PhysicsBody2D], Vector.empty, Vector.empty, Vector.empty,
+    source = Some(SourceLocation.ofClass[PhysicsBody2D])
   )
 }
 

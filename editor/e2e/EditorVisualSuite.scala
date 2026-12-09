@@ -10,16 +10,21 @@ import sgl.{CapturedFrame, DesktopSystemProvider}
 import sgl.Input.{Keys, MouseButtons}
 import sgl.desktop.DesktopFrameIO
 import sgl.editor.{EditorApp, EditorLoggingProvider}
+import sgl.editor.code.{BuildRunner, RunningBuild, SourceFiles}
 import sgl.editor.gui.Docking
 import sgl.editor.model._
 import sgl.editor.project.{JvmProjectFiles, ProjectFiles}
 import sgl.engine.scenetree._
-import sgl.examples.scenetree.dodge.core
 import sgl.headless.opengl.HeadlessOpenGLApp
 
 /** Screenshots of the editor in the states a review looks at: the dialogs,
   * the menus, the Node dock, the tools, the remote tree, a paused game, an
-  * error. In the package of the interface, to open its dialogs directly.
+  * error, the Script screen, a failed build, the code loaded again. In the
+  * package of the interface, to open its dialogs directly.
+  *
+  * The editor is made as `sgl_editor` makes it: the game's code is not on
+  * the class path of the test, it is loaded from the jars of the dodge
+  * example's `editor_code` manifest, and the assets from its `editor_assets`.
   */
 class EditorVisualSuite extends AnyFunSuite {
 
@@ -37,15 +42,36 @@ class EditorVisualSuite extends AnyFunSuite {
     target
   }
 
+  /** A build that prints what the test gives, and ends when told. */
+  private final class ScriptedBuilds extends BuildRunner {
+    var lines: Vector[String] = Vector.empty
+    var exit = 1
+    var done = false
+    def start(command: Vector[String], directory: Path): Either[String, RunningBuild] = {
+      done = false
+      val out = lines
+      Right(new RunningBuild {
+        private var pending = out
+        def drain(): Vector[String] = { val l = pending; pending = Vector.empty; l }
+        def exitCode: Option[Int] = if(done && pending.isEmpty) Some(exit) else None
+        def cancel(): Unit = done = true
+      })
+    }
+  }
+
   private final class App(project: Path) extends HeadlessOpenGLApp
-      with core.AbstractApp
-      with core.GeneratedAssetsProvider
       with DesktopSystemProvider
       with EditorApp
       with EditorLoggingProvider {
     override val frameDimension: (Int, Int) = (1280, 800)
     override def editorAssetDirectory: String = project.toString
     override def editorProjectFiles: ProjectFiles = new JvmProjectFiles(project)
+    override def editorCodeManifest: Option[String] = Some("engines/scenetree/examples/dodge/editor_code.json")
+    override def drawableAssetFromUri(uri: String): sgl.assets.DrawableAsset = editorDrawable(uri)
+    // The runfiles are the workspace: the game's App.scala is there.
+    override def editorSourceFiles: SourceFiles = new SourceFiles(Some(Paths.get("").toAbsolutePath))
+    val builds = new ScriptedBuilds
+    override def editorBuildRunner: BuildRunner = builds
 
     def steps(n: Int): Unit = (0 until n).foreach(_ => step(Step))
 
@@ -108,6 +134,8 @@ class EditorVisualSuite extends AnyFunSuite {
         gui.dockLayout(ui.DockLabel).foreach(l => gui.setDockLayout(ui.DockLabel, Docking.select(l, name)))
 
       val main = model.current.getOrElse(fail("no scene open"))
+      // The builds of this test are scripted: Play does not build first.
+      model.changeSettings(_.copy(buildBeforePlay = false))
       shot("01-open")
 
       // An empty new scene, and Create Root Node.
@@ -328,6 +356,82 @@ class EditorVisualSuite extends AnyFunSuite {
       shot("30-zoom-max")
       camera.zoom = ViewCamera.MinZoom
       shot("31-zoom-min")
+      camera.zoom = 1f
+      ViewportPanel.frameSelection(ui, main)
+
+      // The game's code: not on the class path, loaded from its jar.
+      assert(app.editorCode.current.classLoader.isDefined)
+      assert(app.editorCode.canBuild)
+      intercept[ClassNotFoundException](Class.forName("sgl.examples.scenetree.dodge.core.DodgeProject"))
+
+      // The Script screen at a slot: the connection of the Node dock, as a
+      // double click on it opens it.
+      val gameOver = ui.slotSource(main.root.get, "gameOver").getOrElse(fail("no source for the slot gameOver"))
+      assert(gameOver.file === "engines/scenetree/examples/dodge/App.scala")
+      ui.openScript(gameOver)
+      app.steps(2)
+      assert(ui.workspace === Workspace.Script)
+      assert(ui.script.lines(ui.script.line - 1).contains("@slot def gameOver()"))
+      shot("44-script-at-slot")
+
+      // A failed build: its errors in the Output, red, and the two with a
+      // place in the source in blue-ish links.
+      model.log.clear()
+      app.builds.lines = Vector(
+        "INFO: Invocation ID: 3f1c0f9e-8d0e-4d55-9a57-7a3b7f6c1d2e",
+        "INFO: Analyzed target //engines/scenetree/examples/dodge:editor_code (0 packages loaded, 0 targets configured).",
+        "ERROR: engines/scenetree/examples/dodge/BUILD:39:17: scala @@//engines/scenetree/examples/dodge:core failed: (Exit 1): scalac failed",
+        "-- [E007] Type Mismatch Error: engines/scenetree/examples/dodge/App.scala:52:32 ------",
+        "52 |  @exported var speed: Float = \"fast\"",
+        "   |                               ^^^^^^",
+        "   |                               Found:    (\"fast\" : String)",
+        "   |                               Required: Float",
+        "-- [E006] Not Found Error: engines/scenetree/examples/dodge/App.scala:210:4 ----------",
+        "210 |    jump()",
+        "    |    ^^^^",
+        "    |    Not found: jump",
+        "2 errors found",
+        "ERROR: Build did NOT complete successfully"
+      )
+      app.builds.exit = 1
+      app.chord(Keys.LeftAlt)(Keys.B)
+      app.builds.done = true
+      app.steps(3)
+      assert(model.log.lines.exists(_.text.contains("Build failed")))
+      ui.workspace = Workspace.Editor2D
+      showPanel("Output")
+      // A taller Output, to see the whole build.
+      val tallOutput = sgl.editor.gui.DockNode.Row(0.2f,
+        sgl.editor.gui.DockNode.Column(0.52f, sgl.editor.gui.DockNode.Slot(Vector("Scene")), sgl.editor.gui.DockNode.Slot(Vector("FileSystem"))),
+        sgl.editor.gui.DockNode.Row(0.72f,
+          sgl.editor.gui.DockNode.Column(0.4f, sgl.editor.gui.DockNode.Slot(Vector("Main"), tabs = false), sgl.editor.gui.DockNode.Slot(Vector("Output"))),
+          sgl.editor.gui.DockNode.Slot(Vector("Inspector", "Node"))))
+      gui.setDockLayout(ui.DockLabel, tallOutput)
+      shot("45-build-failed-output")
+      gui.setDockLayout(ui.DockLabel, ui.defaultLayout)
+      // A double click on an error shows its line.
+      val linked = model.log.lines.find(_.location.isDefined).get
+      ui.openScript(linked.location.get)
+      app.steps(2)
+      shot("46-script-at-error")
+
+      // A build from a terminal: the jars are loaded again, the open scenes
+      // made again with their unsaved changes, and the Output says so.
+      ui.workspace = Workspace.Editor2D
+      // An unsaved change, which the reload keeps.
+      main.execute(SetProperty(main, main.nodeAt("StartPosition").get, "rotation", 0.5f))
+      main.selectOnly(main.nodeAt("StartPosition").get)
+      model.log.clear()
+      val dirty = model.documents.count(_.isDirty)
+      assert(dirty >= 1)
+      app.editorCode.requestReload("the game's jars changed on disk (a build outside the editor)")
+      app.steps(3)
+      assert(app.editorCode.current.generation === 2, model.log.lines.mkString("\n"))
+      assert(model.documents.count(_.isDirty) === dirty)
+      assert(model.current.exists(d => d.selection.map(d.pathOf) == Vector("StartPosition")))
+      gui.setDockLayout(ui.DockLabel, tallOutput)
+      shot("47-output-after-reload")
+      gui.setDockLayout(ui.DockLabel, ui.defaultLayout)
 
       info(model.log.lines.map(l => s"${l.level}: ${l.text}").mkString("\n"))
       assert(problems.isEmpty, s"toolkit diagnostics: ${problems.distinct.mkString("; ")}")

@@ -5,7 +5,8 @@ import sgl.editor.model.{LogLevel, LogLine}
 
 /** Godot's Output panel: what the editor and the game say, newest last,
   * with its filter of messages and its toggles of messages, warnings and
-  * errors (with their counts).
+  * errors (with their counts). A line about a place in the source (an error
+  * of the build) opens it in the Script screen on a double click.
   */
 object OutputPanel {
 
@@ -38,8 +39,10 @@ object OutputPanel {
     }
     val visible = shown(lines, ui.outputFilter, ui.outputLevels)
     // Read only, selectable, copied with Ctrl+C; it stays at its end.
+    // The lines of a build are shown as it prints them.
     val texts = visible.map { line =>
       line.level match {
+        case _ if line.source == "build" => line.text
         case LogLevel.Error => s"ERROR: ${line.text}"
         case LogLevel.Warning => s"WARNING: ${line.text}"
         case LogLevel.Info => line.text
@@ -48,7 +51,11 @@ object OutputPanel {
     gui.textView("output", texts, lineColor = i => visible(i).level match {
       case LogLevel.Error => c.error
       case LogLevel.Warning => c.warning
-      case LogLevel.Info => null
+      case LogLevel.Info => if(visible(i).location.isDefined) c.accent else null
     })
+    val view = gui.lastItem
+    if(view.line >= 0) visible.lift(view.line).flatMap(_.location).foreach { location =>
+      if(view.doubleClicked) ui.openScript(location)
+    }
   }
 }

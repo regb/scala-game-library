@@ -502,6 +502,12 @@ object Icon {
     s.rect(5f, 10.25f, 5f, 1.5f)
   }
 
+  /** A hammer, Godot's Build button of C# projects. */
+  val Build: Icon = make("Build") { s =>
+    s.line(2.5f, 13.5f, 10.5f, 5.5f, 2.25f)
+    s.quad(6.43f, 3.91f, 8.91f, 1.43f, 14.57f, 7.09f, 12.09f, 9.57f, 0)
+  }
+
   /** A funnel. */
   val Filter: Icon = make("Filter") { s =>
     s.fan(Seq(1.5f, 2.5f, 14.5f, 2.5f, 9.5f, 8.5f, 6.5f, 8.5f))
@@ -680,7 +686,7 @@ object Icon {
     Close, Visible, Hidden, Lock, Unlock, Add, Remove, Folder, File, Scene, Search,
     Play, Pause, Stop, Step, Undo, Redo, Settings, Signal, Link,
     Warning, Error, Check, RadioOn, RadioOff, CheckboxOn, CheckboxOff,
-    Grid, Snap, ToolSelect, ToolMove, ToolRotate, ToolScale, Menu, More, Script, Filter
+    Grid, Snap, ToolSelect, ToolMove, ToolRotate, ToolScale, Menu, More, Script, Filter, Build
   ) ++ nodeIcons
 
   private val byClass: Map[String, Icon] = nodeIcons.map(icon => icon.name -> icon).toMap

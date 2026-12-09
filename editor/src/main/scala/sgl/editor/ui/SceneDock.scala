@@ -39,6 +39,10 @@ object SceneDock {
 
     (running, ui.current) match {
       case (Some(session), _) if ui.remote => remoteTree(ui, session)
+      case (_, Some(doc)) if doc.unloadable.isDefined =>
+        gui.padded(m.padding) {
+          gui.paragraph(s"This scene cannot be made with the game's code as it is: ${doc.unloadable.get}", gui.theme.colors.warning)
+        }
       case (_, Some(doc)) if doc.root.isEmpty => createRoot(ui, doc)
       case (_, Some(doc)) => gui.withId(System.identityHashCode(doc))(sceneTree(ui, doc))
       case _ =>
@@ -76,6 +80,7 @@ object SceneDock {
     ui.sceneRows.clear()
     var visibilityToggles = Vector.empty[CanvasItem]
     var openInstance: Option[String] = None
+    var openScript: Option[NodeType[?]] = None
     // Where rows are, for tests to click: the tree starts here, unscrolled.
     val top = gui.remaining
     val rowHeight = gui.theme.metrics.treeRowHeight
@@ -106,8 +111,12 @@ object SceneDock {
           case _ => ()
         }
         if(doc.isInstance(node) && t.button("", s"Open in Editor: ${node.sceneFilePath}", icon = Icon.Scene)) openInstance = Some(node.sceneFilePath)
-        // Godot's script icon: a node of a game class.
-        if(typeName.contains('.') && t.button("", s"$typeName (Scala)", icon = Icon.Script)) ui.say(s"$typeName is compiled Scala: edit it in your IDE, then rebuild the editor")
+        // Godot's script icon: a node of a game class, which opens its
+        // source in the Script screen.
+        if(typeName.contains('.')) {
+          val where = doc.typeOf(node).flatMap(_.source).map(s => s": ${s.file.substring(s.file.lastIndexOf('/') + 1)}:${s.line}").getOrElse("")
+          if(t.button("", s"Open Script$where", icon = Icon.Script)) openScript = doc.typeOf(node)
+        }
         if(open) shown.foreach(walk(_, depth + 1))
       }
       walk(root, 0)
@@ -117,6 +126,7 @@ object SceneDock {
       Properties.find(doc.registry, item, "visible").foreach(p => doc.execute(new SetProperty(item, p, item.visible, !item.visible)))
     }
     openInstance.foreach(p => ui.report(ui.model.open(p)))
+    openScript.foreach(ui.openScriptOf)
     t.renamed.foreach((node, name) => ui.report(SceneEdits.rename(doc, node, name)))
     t.activated.foreach { node =>
       // Godot focuses the node in the viewport on a double click.
@@ -183,6 +193,11 @@ object SceneDock {
     if(menu.item("Save Branch as Scene...", enabled = one.exists(n => own(n) && !doc.isInstance(n) && !doc.root.exists(_ eq n))))
       one.foreach(ui.openSaveBranch)
     if(menu.item("Copy Node Path", "Ctrl+Shift+C", enabled = one.isDefined)) ui.copyNodePath(doc)
+    menu.separator()
+    // The source of the node's class: the game's code, or the engine's.
+    val oneType = one.flatMap(doc.typeOf).filter(_.source.isDefined)
+    if(menu.item("Open Script", enabled = oneType.isDefined)) oneType.foreach(ui.openScriptOf)
+    if(menu.item("Open Script in External Editor", enabled = oneType.isDefined)) oneType.foreach(ui.openExternalOf)
     one.filter(doc.isInstance).foreach { inst =>
       menu.separator()
       val editable = doc.editableInstances

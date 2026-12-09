@@ -87,9 +87,15 @@ object NodePanel {
       }
     }
     val selected = tree.selection.headOption
-    // Double click on a signal: Connect, as in Godot.
+    // Double click on a signal: Connect, as in Godot. On a connection: the
+    // source of its slot, as Godot opens the method in the script.
     tree.activated.foreach {
       case Row.SignalRow(name) => ui.wantConnect = Some((node, name))
+      case Row.ConnectionRow(_, sc) =>
+        ui.slotSource(sc.to, sc.slot) match {
+          case Some(location) => ui.openScript(location)
+          case None => ui.warn(s"The slot ${sc.slot} of ${sc.to.name} has no recorded source")
+        }
       case _ => ()
     }
     gui.horizontal() {

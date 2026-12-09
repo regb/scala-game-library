@@ -27,18 +27,47 @@ import sgl.geometry.Vec2
   */
 final class EditorModel(
   val files: ProjectFiles,
-  val registry: NodeRegistry,
+  initialRegistry: NodeRegistry,
   val resources: ResourceLoader,
-  val viewportSize: Vec2,
-  val mainScene: String,
+  initialViewportSize: Vec2,
+  initialMainScene: String,
   val log: OutputLog = new OutputLog
 ) {
 
+  private var registryValue = initialRegistry
+  private var viewportSizeValue = initialViewportSize
+  private var mainSceneValue = initialMainScene
+  private var loaderValue = makeLoader()
+  private var hostValue = TreeHost.headless(viewportSizeValue, loaderValue)
+
+  private def makeLoader(): SceneLoader = new SceneLoader(registryValue, path => files.readText(path), resources)
+
+  /** The node types of the game, those of the code loaded last. */
+  def registry: NodeRegistry = registryValue
+
+  /** The size the game is made for: the outline in the viewport, and what
+    * controls anchor to while edited.
+    */
+  def viewportSize: Vec2 = viewportSizeValue
+
+  /** The scene Run Project starts. */
+  def mainScene: String = mainSceneValue
+
   /** Loads the scenes of the documents, from the files of the project. */
-  val loader: SceneLoader = new SceneLoader(registry, path => files.readText(path), resources)
+  def loader: SceneLoader = loaderValue
 
   /** The host of the trees of the documents: the game's size, the loader. */
-  val host: TreeHost = TreeHost.headless(viewportSize, loader)
+  def host: TreeHost = hostValue
+
+  /** The settings of the editor, kept in `.sgl-editor/settings.json`. */
+  var settings: EditorSettings = EditorSettings.load(files)
+
+  /** Changes the settings, and keeps them. */
+  def changeSettings(update: EditorSettings => EditorSettings): Unit = {
+    settings = update(settings)
+    try EditorSettings.save(files, settings)
+    catch { case NonFatal(e) => log.warning(s"Cannot save the editor settings: ${e.getMessage}") }
+  }
 
   private val docs = mutable.ArrayBuffer.empty[SceneDocument]
   private var currentIndex = -1
@@ -169,7 +198,7 @@ final class EditorModel(
 
   private def write(doc: SceneDocument, path: String): Either[String, Unit] =
     try {
-      val text = doc.text
+      val text = doc.pack().write
       sceneChanged(Set(path), Set(doc)) {
         files.writeText(path, text)
         watcher.acknowledge()
@@ -177,6 +206,10 @@ final class EditorModel(
       doc.history.markSaved()
       conflicts -= path
       log.info(s"Saved $path")
+      if(doc.dropsOnSave.nonEmpty) {
+        log.warning(s"$path no longer has what the game's code dropped: ${doc.dropsOnSave.mkString("; ")}")
+        doc.dropsOnSave = Vector.empty
+      }
       Right(())
     } catch {
       case NonFatal(e) =>
@@ -215,9 +248,19 @@ final class EditorModel(
         log.warning(s"${doc.title} cannot follow: $why: $error")
     }
 
-  /** Saves every document that has a file and changes. */
+  /** Saves every document that has a file and changes, but those that
+    * cannot be made with the game's code as it is, and those whose saving
+    * would drop what the code no longer has ([[SceneDocument.dropsOnSave]]):
+    * those wait for a save by hand. Returns why each one not saved was not.
+    */
   def saveAll(): Vector[String] =
-    docs.toVector.filter(d => d.isDirty && d.path.nonEmpty).flatMap(d => save(d).left.toOption)
+    docs.toVector.filter(d => d.isDirty && d.path.nonEmpty).flatMap { d =>
+      if(d.unloadable.isDefined) Some(s"${d.path} is not saved: it cannot be made with the game's code as it is")
+      else if(d.dropsOnSave.nonEmpty)
+        Some(s"${d.path} is not saved: saving it would drop what the game's code no longer has " +
+          s"(${d.dropsOnSave.mkString("; ")}). Save it by hand (Ctrl+S) to drop it")
+      else save(d).left.toOption
+    }
 
   /** Closes a document, saved or not: asking first is the interface's job. */
   def close(doc: SceneDocument): Unit = {
@@ -408,7 +451,7 @@ final class EditorModel(
     * Returns the scenes written.
     */
   def writeRecovery(): Vector[String] = {
-    val dirty = docs.toVector.filter(d => d.isDirty && d.root.isDefined)
+    val dirty = docs.toVector.filter(d => d.isDirty && d.hasText)
     val written = dirty.zipWithIndex.flatMap { (d, i) =>
       try {
         val text = d.text
@@ -467,11 +510,76 @@ final class EditorModel(
     * changes included, else the file.
     */
   def sceneText(path: String): Option[String] =
-    docs.find(d => d.path == path && d.root.isDefined).flatMap(d => try Some(d.text) catch { case NonFatal(_) => None })
+    docs.find(d => d.path == path && d.hasText).flatMap(d => try Some(d.text) catch { case NonFatal(_) => None })
       .orElse(files.readText(path))
 
   /** A fresh loader for a run: scenes as [[sceneText]] gives them. */
   def runLoader(): SceneLoader = new SceneLoader(registry, sceneText, resources)
+
+  // ---------------------------------------------------------------------------
+  // The game's code, loaded again.
+
+  /** Takes the node types of other code (the game's, built again): the
+    * running game stops, and every open scene is made again from its text
+    * with the new types, its unsaved changes, selection and editable
+    * instances kept (by path). Nothing made with the old types is kept, so
+    * that the classes of the old code can be unloaded: the undo histories
+    * are cleared, their steps holding old nodes.
+    *
+    * A scene whose properties or connections the code no longer has is made
+    * without them and is then unsaved, but Save All leaves it alone (see
+    * [[SceneDocument.dropsOnSave]]); a scene with a type the code no longer
+    * has keeps its text until code that has it comes
+    * ([[SceneDocument.unloadable]]). Returns each document replaced with the
+    * one that replaces it, for the interface to follow.
+    */
+  def replaceCode(newRegistry: NodeRegistry, newViewportSize: Vec2, newMainScene: String): Vector[(SceneDocument, SceneDocument)] = {
+    if(play.isRunning) {
+      play.stop()
+      log.info("The game stopped: its code is loaded again")
+    }
+    // Everything is taken from the documents before anything changes.
+    final case class Snapshot(doc: SceneDocument, text: Either[String, String], dirty: Boolean,
+      selection: Vector[String], editable: Vector[String])
+    val snapshots = docs.toVector.map { d =>
+      val text =
+        if(!d.hasText) Left("empty")
+        else try Right(d.text) catch { case NonFatal(e) => Left(s"${e.getMessage}") }
+      Snapshot(d, text, d.isDirty, d.selection.map(d.pathOf), d.editableInstances.toVector.filter(d.contains).map(d.pathOf))
+    }
+    registryValue = newRegistry
+    viewportSizeValue = newViewportSize
+    mainSceneValue = newMainScene
+    loaderValue = makeLoader()
+    hostValue = TreeHost.headless(viewportSizeValue, loaderValue)
+    Inspection.forget()
+    val cleared = snapshots.count(s => s.doc.history.canUndo || s.doc.history.canRedo)
+    val replaced = snapshots.map { s =>
+      val fresh = s.text match {
+        case Right(text) => SceneDocument.remade(text, s.doc.path, s.dirty, loaderValue, hostValue)
+        case Left("empty") => SceneDocument.empty(loaderValue, hostValue)
+        case Left(why) =>
+          // It could not be packed with the old code: what is on disk.
+          log.error(s"${s.doc.title} could not be packed with the old code ($why): it is read again from its file, " +
+            "and its unsaved changes are lost")
+          files.readText(s.doc.path) match {
+            case Some(text) => SceneDocument.remade(text, s.doc.path, wasDirty = false, loaderValue, hostValue)
+            case None => SceneDocument.empty(loaderValue, hostValue)
+          }
+      }
+      fresh.select(s.selection.flatMap(fresh.nodeAt))
+      fresh.editableInstances ++= s.editable.flatMap(fresh.nodeAt)
+      fresh.unloadable.foreach(why => log.warning(s"${s.doc.title} cannot be made with the new code: $why. " +
+        "It keeps its text, unsaved changes included, until code that can make it is loaded; meanwhile it cannot be edited or saved"))
+      fresh.dropsOnSave.foreach(d => log.warning(s"${s.doc.title}: $d. The file keeps it until you save the scene by hand"))
+      s.doc.dispose()
+      s.doc -> fresh
+    }
+    docs.clear()
+    docs ++= replaced.map(_._2)
+    if(cleared > 0) log.info(s"Undo history cleared in $cleared scene(s): its steps held nodes of the old code")
+    replaced
+  }
 
   /** Undo in the current document. */
   def undo(): Unit = current.foreach(d => d.undo() match {

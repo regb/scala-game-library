@@ -1,0 +1,29 @@
+INFO: Invocation ID: 8912960b-db1f-4339-a42c-b20c23407754
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //editor/testdata/broken_tmp:broken (1 packages loaded, 0 targets configured)
+Analyzing: target //editor/testdata/broken_tmp:broken (1 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //editor/testdata/broken_tmp:broken (1 packages loaded, 2 targets configured).
+ERROR: /home/regb/vcs/opensource/scala-game-library/.claude/worktrees/editor-design/editor/testdata/broken_tmp/BUILD:4:14: scala @@//editor/testdata/broken_tmp:broken failed: (Exit 1): scalac failed: error executing Scalac command (from scala_library rule target //editor/testdata/broken_tmp:broken) bazel-out/k8-opt-exec/bin/external/rules_scala+/src/java/io/bazel/rulesscala/scalac/scalac @bazel-out/k8-fastbuild/bin/editor/testdata/broken_tmp/broken.jar-0.params
+-- [E007] Type Mismatch Error: editor/testdata/broken_tmp/Game.scala:7:31 ------
+7 |  @exported var speed: Float = "fast"
+  |                               ^^^^^^
+  |                               Found:    ("fast" : String)
+  |                               Required: Float
+  |
+  | longer explanation available when compiling with `-explain`
+-- [E006] Not Found Error: editor/testdata/broken_tmp/Game.scala:8:28 ----------
+8 |  @slot def onHit(): Unit = jump()
+  |                            ^^^^
+  |                            Not found: jump
+  |
+  | longer explanation available when compiling with `-explain`
+2 errors found
+Build failure with errors.
+Target //editor/testdata/broken_tmp:broken failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 0.484s, Critical Path: 0.20s
+INFO: 3 processes: 3 internal.
+ERROR: Build did NOT complete successfully

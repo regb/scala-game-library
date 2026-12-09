@@ -7,8 +7,13 @@ enum LogLevel {
   case Info, Warning, Error
 }
 
-/** One line of the Output panel. */
-final case class LogLine(level: LogLevel, text: String, source: String = "editor")
+/** One line of the Output panel.
+  *
+  * @param location a place in the game's source that the line is about (a
+  *   compiler error), which a double click opens.
+  */
+final case class LogLine(level: LogLevel, text: String, source: String = "editor",
+  location: Option[sgl.engine.scenetree.SourceLocation] = None)
 
 /** The lines of the Output panel: what the editor says, and what the game
   * logs while it runs. Only the last lines are kept.
@@ -23,10 +28,16 @@ final class OutputLog(val capacity: Int = 2000) {
   def warning(text: String, source: String = "editor"): Unit = add(LogLine(LogLevel.Warning, text, source))
   def error(text: String, source: String = "editor"): Unit = add(LogLine(LogLevel.Error, text, source))
 
-  def add(line: LogLine): Unit = synchronized {
-    buffer += line
-    total += 1
-    if(buffer.length > capacity) buffer.remove(0, buffer.length - capacity)
+  /** Called with every line added, on the thread that adds it. */
+  @volatile var echo: LogLine => Unit = _ => ()
+
+  def add(line: LogLine): Unit = {
+    synchronized {
+      buffer += line
+      total += 1
+      if(buffer.length > capacity) buffer.remove(0, buffer.length - capacity)
+    }
+    echo(line)
   }
 
   def lines: Vector[LogLine] = synchronized(buffer.toVector)

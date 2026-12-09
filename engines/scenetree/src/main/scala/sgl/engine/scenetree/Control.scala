@@ -909,7 +909,8 @@ object BaseButton {
       SignalInfo[BaseButton]("buttonUp", "Unit", _.buttonUp),
       SignalInfo[BaseButton]("toggled", "Boolean", _.toggled, Some(classOf[Boolean]))
     ),
-    Vector.empty
+    Vector.empty,
+    source = Some(SourceLocation.ofClass[BaseButton])
   )
 }
 
@@ -1046,7 +1047,8 @@ object Container {
   given nodeType: NodeType[Container] = new NodeType.Impl[Container](
     "Container", Some(Control.nodeType), isAbstract = true, isTool = false,
     () => throw new UnsupportedOperationException("Container is abstract"),
-    _.isInstanceOf[Container], Vector.empty, Vector.empty, Vector.empty
+    _.isInstanceOf[Container], Vector.empty, Vector.empty, Vector.empty,
+    source = Some(SourceLocation.ofClass[Container])
   )
 }
 
@@ -1171,7 +1173,8 @@ object BoxContainer {
   given nodeType: NodeType[BoxContainer] = new NodeType.Impl[BoxContainer](
     "BoxContainer", Some(Container.nodeType), isAbstract = true, isTool = false,
     () => throw new UnsupportedOperationException("BoxContainer is abstract"),
-    _.isInstanceOf[BoxContainer], boxProperties[BoxContainer], Vector.empty, Vector.empty
+    _.isInstanceOf[BoxContainer], boxProperties[BoxContainer], Vector.empty, Vector.empty,
+    source = Some(SourceLocation.ofClass[BoxContainer])
   )
 }
 

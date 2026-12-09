@@ -55,7 +55,8 @@ object CollisionObject2D {
       Property[CollisionObject2D, Int]("collisionLayer", _.collisionLayer, _.collisionLayer = _),
       Property[CollisionObject2D, Int]("collisionMask", _.collisionMask, _.collisionMask = _)
     ),
-    Vector.empty, Vector.empty
+    Vector.empty, Vector.empty,
+    source = Some(SourceLocation.ofClass[CollisionObject2D])
   )
 }
 

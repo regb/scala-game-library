@@ -12,6 +12,9 @@ load("//editor:defs.bzl", "sgl_editor")
 
 package(default_visibility = ["//visibility:public"])
 
+# The source of the game, which the editor's visual test shows.
+exports_files(["App.scala"])
+
 _ASSETS = "engines/scenetree/examples/dodge/assets"
 
 sgl_text_assets(
@@ -70,16 +73,19 @@ sgl_desktop_lwjgl_app(
 
 # The editor of the game, which saves the scenes in assets/ of the source tree:
 #   bazel run //engines/scenetree/examples/dodge:editor
+# The game's code is not linked in: after a change to App.scala, its Build
+# button (Alt+B), or `bazel build //engines/scenetree/examples/dodge:editor_code`
+# from a terminal, and the open editor loads the new classes.
 sgl_editor(
     name = "editor",
-    assets = "assets",
-    core_abstract_class = "sgl.examples.scenetree.dodge.core.AbstractApp",
-    data = [
-        ":audio",
-        ":images",
+    asset_groups = [
         ":scenes",
+        ":images",
+        ":audio",
     ],
-    extra_mixins = ["sgl.examples.scenetree.dodge.core.GeneratedAssetsProvider"],
+    assets = "assets",
+    assets_provider = "sgl.examples.scenetree.dodge.core.GeneratedAssetsProvider",
+    project = "sgl.examples.scenetree.dodge.core.DodgeProject",
     window_title = "Dodge the Creeps - SGL Editor",
     deps = [":core"],
 )
@@ -87,7 +93,12 @@ sgl_editor(
 # The project as the editor sees it, for the editor's end-to-end test.
 filegroup(
     name = "editor-project",
-    srcs = glob(["assets/**"]),
+    # Without the editor's own files (session, settings, recovery) that a
+    # run of the editor leaves in the source tree.
+    srcs = glob(
+        ["assets/**"],
+        exclude = ["assets/.sgl-editor/**"],
+    ),
 )
 
 sgl_html5_opengl_app(

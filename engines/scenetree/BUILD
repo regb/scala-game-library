@@ -4,6 +4,16 @@ load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel:scalajs.bzl", "scalajs_link")
 load("//bazel:scalanative.bzl", "scala_native_binary")
 
+# Where code is defined (SourceLocation), recorded at compile time by a
+# macro. A library of its own because the engine uses the macro for its
+# built-in types, and Scala 3 runs a macro only from a compiled library.
+scala_library(
+    name = "sgl-scenetree-source",
+    srcs = glob(["src/source/scala/**/*.scala"]),
+    build_ijar = False,
+    visibility = ["//visibility:public"],
+)
+
 # A Godot-like engine: a tree of nodes, scenes as data, signals. Depends on
 # core only, and is cross-built for the JVM, Scala.js and Scala Native.
 scala_library(
@@ -16,8 +26,12 @@ scala_library(
     # The renderer's handles and interfaces (Painter2D, Render2D, Color) are
     # plain values: a tree without a renderer, headless, never touches GL.
     # Only SceneTreeApp creates the OpenGL renderer.
-    exports = ["//engines/render:sgl-render"],
+    exports = [
+        ":sgl-scenetree-source",
+        "//engines/render:sgl-render",
+    ],
     deps = [
+        ":sgl-scenetree-source",
         "//core:sgl-core",
         "//engines/render:sgl-render",
     ],
@@ -47,6 +61,12 @@ scala_test(
             "src/test/scala/sgl/engine/scenetree/testnodes/*.scala",
         ],
     ),
+    # SourceLocationSuite reads the sources to find the lines it expects.
+    data = glob([
+        "src/main/scala/sgl/engine/scenetree/*.scala",
+        "src/test/scala/sgl/engine/scenetree/*.scala",
+        "src/test/scala/sgl/engine/scenetree/testnodes/*.scala",
+    ]),
     scalacopts = SGL_SCALACOPTS,
     deps = [
         ":sgl-scenetree",
@@ -71,6 +91,7 @@ scala_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":sgl-scenetree",
+        ":sgl-scenetree-testnodes",
         "//backends/desktop-jvm-shared",
         "//backends/headless-opengl:sgl-headless-opengl",
         "//backends/lwjgl-shared:sgl-lwjgl-shared",

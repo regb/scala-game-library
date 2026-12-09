@@ -1,10 +1,13 @@
 package sgl.editor.ui
 
+import java.nio.file.Path
+
 import scala.collection.mutable
 
+import sgl.editor.code.{BuildState, GameCode, ReloadReport}
 import sgl.editor.gui._
 import sgl.editor.model._
-import sgl.engine.scenetree.{Json, Node}
+import sgl.engine.scenetree.{Json, Node, NodeType, SourceLocation}
 import sgl.geometry.Vec2
 import sgl.render.Texture2D
 
@@ -27,19 +30,43 @@ trait EditorHost {
   def quit(): Unit
 }
 
-/** The two main screens: the 2D editor, and the game embedded, Godot 4.4's
-  * "Game" workspace.
+/** The main screens: the 2D editor, the source of the game's code (read
+  * only), and the game embedded, Godot 4.4's 2D, Script and Game.
   */
 enum Workspace {
-  case Editor2D, Game
+  case Editor2D, Script, Game
+}
+
+/** What the Script screen shows: a source file of the game, read only, at a
+  * line, read again when it changes on disk.
+  */
+final class ScriptView {
+  /** The file, None before one is opened. */
+  var file: Option[Path] = None
+  /** As it is shown, relative to the workspace. */
+  var shown: String = ""
+  /** The line to show, from 1. */
+  var line: Int = 1
+  var lines: Vector[String] = Vector.empty
+  var stamp: (Long, Long) = (-1L, -1L)
+  /** Why the file cannot be shown, if it cannot. */
+  var error: Option[String] = None
+  /** The line to scroll to in the next frame, from 0, -1 for none. */
+  var scrollTo: Int = -1
 }
 
 /** The editor's interface: Godot's window, made of the toolkit's widgets
   * over an [[EditorModel]]. It keeps what belongs to the interface (the
   * tool, the cameras, the dialogs open); everything else is in the model,
   * and every change goes through its commands.
+  *
+  * @param code the game's code: its sources, the Build button, loading it
+  *   again. By default, the code linked into the editor, which cannot be
+  *   built.
   */
-final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost) {
+final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost, val code: GameCode) {
+
+  def this(gui: Gui, model: EditorModel, host: EditorHost) = this(gui, model, host, GameCode.linked(model))
 
   // ---------------------------------------------------------------------------
   // Commands and their chords, as in Godot.
@@ -67,6 +94,7 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   val deleteNodes: Command = s.register("node.delete", "Delete", chord("Delete"))
   val moveUp: Command = s.register("node.move_up", "Move Up", chord("Ctrl+Up"))
   val moveDown: Command = s.register("node.move_down", "Move Down", chord("Ctrl+Down"))
+  val buildCode: Command = s.register("code.build", "Build", whileEditingText = true, repeat = false, chord("Alt+B"))
 
   // ---------------------------------------------------------------------------
   // The state of the interface.
@@ -78,6 +106,15 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   var snap: Boolean = false
   var showGrid: Boolean = true
   val gridStep: Float = 8f
+
+  /** What the Script screen shows. */
+  val script: ScriptView = new ScriptView
+
+  /** The time in seconds, for builds and the watch on the game's jars. */
+  var clock: () => Double = () => java.lang.System.nanoTime() / 1e9
+
+  /** A scene to run once the build started by Play is done. */
+  var pendingRun: Option[String] = None
 
   /** Shows the running tree in the Scene dock, Godot's "Remote". */
   var remote: Boolean = false
@@ -157,6 +194,8 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   private[ui] var wantDelete: Option[(SceneDocument, Vector[Node])] = None
   /** Asks whether to restore the unsaved changes kept when the editor ended. */
   var wantRecovery = false
+  /** Opens Editor Settings. */
+  var wantSettings = false
   private[ui] var deleteTarget: Option[(SceneDocument, Vector[Node])] = None
   private[ui] var alerts: Vector[String] = Vector.empty
   /** The filter of the Output panel, and the levels it shows. */
@@ -206,6 +245,7 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
 
   /** The whole interface, in a frame of the toolkit. */
   def ui(): Unit = {
+    codeFrame()
     trackFocus()
     shortcuts()
     TopBar.draw(this)
@@ -236,6 +276,12 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
       }
       gui.statusText(state)
       gui.separator()
+      code.buildState match {
+        case BuildState.Running(_, _) =>
+          gui.statusText(if(code.buildProgress.isEmpty) "Building..." else s"Building: ${code.buildProgress}", gui.theme.colors.warning)
+          gui.separator()
+        case _ => ()
+      }
       model.log.last.foreach { line =>
         gui.statusText(line.text, if(line.level == LogLevel.Error) gui.theme.colors.error else null)
       }
@@ -290,6 +336,7 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
     if(s.pressed(runCurrent)) current.foreach { d =>
       if(d.path.isEmpty) warn("Save the scene before running it") else run(d.path)
     }
+    if(s.pressed(buildCode)) build()
     if(s.pressed(pauseGame)) model.play.togglePause()
     if(s.pressed(stopGame)) stop()
     while(s.pressed(stepGame)) model.play.session.foreach { session =>
@@ -408,8 +455,22 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
   /** Runs a scene, saving the scenes with changes first, as Godot does. A
     * scene that cannot be saved does not stop the run (it runs as the editor
     * has it): the Output says why.
+    *
+    * With Build Before Play (the default, as Godot does for C#), the game's
+    * code is built first, and loaded again if it changed; the scene runs
+    * once that is done, and not if the build fails.
     */
-  def run(path: String): Unit = {
+  def run(path: String): Unit =
+    if(path.isEmpty) warn("The game has no main scene: its code could not be loaded")
+    else if(model.settings.buildBeforePlay && code.canBuild && !code.isBuilding) {
+      code.build(clock()) match {
+        case Right(()) => pendingRun = Some(path)
+        case Left(_) => runNow(path)
+      }
+    } else if(code.isBuilding) pendingRun = Some(path)
+    else runNow(path)
+
+  private def runNow(path: String): Unit = {
     remote = false
     remoteSelection = None
     cancelDrag()
@@ -417,6 +478,123 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost)
     host.runScene(path)
     if(model.play.isRunning) workspace = Workspace.Game
   }
+
+  // ---------------------------------------------------------------------------
+  // The game's code: builds, loading it again, its source.
+
+  /** Builds the game's code, Godot's Build button (Alt+B). */
+  def build(): Unit = report(code.build(clock()))
+
+  /** Whether new code can be swapped in now: not in the middle of a drag or
+    * of a dialog, which hold what the old code made.
+    */
+  def canReloadNow: Boolean =
+    !gui.modalOpen && viewport.drag.isEmpty &&
+      !Seq(sgl.Input.MouseButtons.Left, sgl.Input.MouseButtons.Right, sgl.Input.MouseButtons.Middle).exists(gui.isMouseDown)
+
+  private var reloadWaitTold = false
+
+  // At the start of each frame, before any widget holds a node.
+  private def codeFrame(): Unit = {
+    code.poll(clock())
+    code.reloadWanted.foreach { why =>
+      if(canReloadNow) {
+        reloadWaitTold = false
+        val _ = reloadCode(why)
+      } else if(!reloadWaitTold) {
+        reloadWaitTold = true
+        say("New code for the game: it is loaded when the dialog closes or the drag ends")
+      }
+    }
+    pendingRun.foreach { path =>
+      if(!code.isBuilding && code.reloadWanted.isEmpty) {
+        pendingRun = None
+        code.buildState match {
+          case BuildState.Failed(_, _) => warn(s"Not running $path: the build failed")
+          case _ => runNow(path)
+        }
+      }
+    }
+  }
+
+  /** Loads the game's code again now, and moves the interface to the scenes
+    * made again: their cameras follow, and what held nodes of the old code
+    * (the node clipboard, the remote tree, the toolkit's trees) lets go.
+    */
+  def reloadCode(why: String): Either[String, ReloadReport] = {
+    cancelDrag()
+    val result = code.reload(why)
+    result.foreach { report =>
+      report.replaced.foreach { (old, fresh) =>
+        cameras.remove(old).foreach(c => cameras(fresh) = c)
+        if(framed.remove(old)) framed += fresh
+      }
+      if(nodeClipboard.nonEmpty) {
+        nodeClipboard = Vector.empty
+        say("The node clipboard is emptied: it held nodes of the old code")
+      }
+      remote = false
+      remoteSelection = None
+      if(workspace == Workspace.Game && !model.play.isRunning) workspace = Workspace.Editor2D
+      wantConnect = None
+      wantDelete = None
+      deleteTarget = None
+      saveBranchTarget = None
+      createMode = CreateMode.Add
+      wantClose = None
+      closeTarget = None
+      wantSaveAs = None
+      saveAsTarget = None
+      closeAfterSave = None
+      overwriteTarget = None
+      dialogs.connectSource = None
+      dialogs.connectTarget = None
+      sceneRows.clear()
+      pickRows.clear()
+      gui.forgetTrees()
+    }
+    result
+  }
+
+  /** Shows a place of the source in the Script screen. */
+  def openScript(location: SourceLocation): Unit =
+    code.sources.resolve(location.file) match {
+      case Left(why) => warn(s"Cannot show the source: $why")
+      case Right(path) =>
+        if(!script.file.contains(path)) {
+          script.file = Some(path)
+          script.shown = code.sources.shown(path)
+          script.stamp = (-2L, -2L)
+        }
+        script.line = location.line.max(1)
+        script.scrollTo = script.line - 1
+        workspace = Workspace.Script
+    }
+
+  /** The source of a node type in the Script screen, Godot's script icon. */
+  def openScriptOf(nodeType: NodeType[?]): Unit = nodeType.source match {
+    case Some(location) => openScript(location)
+    case None => warn(s"${nodeType.name} has no recorded source")
+  }
+
+  /** The source of a node type in the external editor. */
+  def openExternalOf(nodeType: NodeType[?]): Unit = nodeType.source match {
+    case Some(location) => openExternal(location)
+    case None => warn(s"${nodeType.name} has no recorded source")
+  }
+
+  /** A place of the source in the external editor. */
+  def openExternal(location: SourceLocation): Unit =
+    code.sources.resolve(location.file) match {
+      case Left(why) => warn(s"Cannot open the source: $why")
+      case Right(path) => val _ = code.openExternal(path, location.line)
+    }
+
+  /** Where a slot of a node is defined: its own line, or its class's. */
+  def slotSource(node: Node, slot: String): Option[SourceLocation] =
+    model.registry.nodeTypeOf(node).flatMap { t =>
+      t.slot(slot).flatMap(_.source).orElse(t.ancestry.find(_.ownSlots.exists(_.name == slot)).flatMap(_.source))
+    }
 
   def stop(): Unit = {
     model.play.stop()

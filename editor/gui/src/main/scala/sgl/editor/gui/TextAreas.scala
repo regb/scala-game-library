@@ -110,11 +110,22 @@ trait TextAreas { this: Gui =>
     * gui.textView("output", log.lines, lineColor = i => if(log.isError(i)) gui.theme.colors.error else null)
     * }}}
     *
+    * The line pressed in a frame is [[ItemStatus.line]] of `lastItem`, with
+    * [[ItemStatus.doubleClicked]] for a double click: what makes the lines
+    * of a log links.
+    *
     * @param lineColor the color of a line by its index, or null for the
     *   text color.
+    * @param lineNumbers numbers the lines, from 1, in a gutter: a source file.
+    * @param highlight a line drawn on a band of the accent color, -1 for none.
+    * @param scrollTo a line to bring to the middle of the view in this
+    *   frame, -1 for none: given once, when it is asked for.
+    * @param follow whether a view at its last line stays at its end as lines
+    *   come, as a log does.
     */
   def textView(label: String, lines: collection.IndexedSeq[String], height: Float = Fill.Remaining,
-      lineColor: Int => Color = null): Unit = {
+      lineColor: Int => Color = null, lineNumbers: Boolean = false, highlight: Int = -1, scrollTo: Int = -1,
+      follow: Boolean = true): Unit = {
     val id = widgetId(label)
     val outer = nextBox(remaining.width, height)
     val st = state(id)(new ViewState)
@@ -123,8 +134,12 @@ trait TextAreas { this: Gui =>
     val pad = m.padding / 2f
     val content = lines.length * lh + 2 * pad
     // A log at its end stays at its end.
-    if(st.atEnd && lines.length != st.lastCount) st.scroll.offset = content
+    if(follow && st.atEnd && lines.length != st.lastCount) st.scroll.offset = content
     st.lastCount = lines.length
+    if(scrollTo >= 0) {
+      val viewHeight = scrollView(outer, st.scroll).height
+      st.scroll.offset = (pad + scrollTo * lh + lh / 2f - viewHeight / 2f).max(0f).min((content - viewHeight).max(0f))
+    }
     val view = scrollView(outer, st.scroll)
     focusable(id)
     drawRoundRect(outer, c.field)
@@ -132,11 +147,16 @@ trait TextAreas { this: Gui =>
     if((bits & Hovered) != 0) wantCursor(CursorShape.Text)
     val n = lines.length
     if(st.anchorLine >= n || st.caretLine >= n) { st.anchorLine = -1; st.caretLine = -1 }
-    val textX = view.x + pad + m.spacing - st.scroll.offsetX
+    val gutter =
+      if(!lineNumbers) 0f
+      else TextMetrics.width(math.max(n, 99).toString, m.fontSize) + 3 * m.padding
+    val textX = view.x + gutter + pad + m.spacing - st.scroll.offsetX
     val top = view.y + pad - st.scroll.offset
     def lineAt(y: Float): Int = (((y - top) / lh).toInt).max(0).min(n - 1)
+    var pressedLine = -1
     if(n > 0 && (bits & Pressed) != 0) {
       val line = lineAt(mouseY)
+      pressedLine = line
       val column = TextMetrics.indexAt(lines(line), mouseX - textX, m.fontSize)
       if((bits & DoubleClicked) != 0) {
         val text = lines(line)
@@ -182,6 +202,7 @@ trait TextAreas { this: Gui =>
       val text = lines(i)
       val y = top + i * lh
       val ty = y + (lh - lineH) / 2f
+      if(i == highlight) drawRect(view.x, y, view.width, lh, faded(c.accent, 0.22f))
       if(st.anchorLine >= 0 && i >= sl && i <= el && !(sl == el && sc == ec)) {
         val from = if(i == sl) TextMetrics.prefixWidth(text, sc, m.fontSize) else 0f
         val to = if(i == el) TextMetrics.prefixWidth(text, ec, m.fontSize) else TextMetrics.width(text, m.fontSize) + m.spacing
@@ -192,13 +213,28 @@ trait TextAreas { this: Gui =>
       widest = widest.max(TextMetrics.width(text, m.fontSize))
       i += 1
     }
+    // The numbers, over what scrolls sideways.
+    if(lineNumbers) {
+      drawRect(view.x, view.y, gutter, view.height, c.panelDark)
+      i = first
+      while(i < last) {
+        val number = (i + 1).toString
+        val y = top + i * lh + (lh - lineH) / 2f
+        val x = view.x + gutter - m.padding - TextMetrics.width(number, m.fontSize)
+        drawText(number, x, y, if(i == highlight) c.text else c.textDisabled)
+        i += 1
+      }
+    }
     popClip()
-    st.scroll.contentWidth = (widest + 2 * (pad + m.spacing)).max(st.scroll.contentWidth * 0.999f)
+    st.scroll.contentWidth = (widest + gutter + 2 * (pad + m.spacing)).max(st.scroll.contentWidth * 0.999f)
     scrollFinish(id, outer, st.scroll, content)
     st.atEnd = st.scroll.offset >= content - scrollView(outer, st.scroll).height - 1f
     item.reset(id, outer)
     item._hovered = (bits & Hovered) != 0
     item._active = focusedId == id
+    item._line = pressedLine
+    item._clicked = pressedLine >= 0
+    item._doubleClicked = pressedLine >= 0 && (bits & DoubleClicked) != 0
   }
 
   private def selectedLines(st: ViewState, lines: collection.IndexedSeq[String]): String = {

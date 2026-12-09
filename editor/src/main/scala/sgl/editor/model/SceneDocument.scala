@@ -37,6 +37,25 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   private var rootNode: Option[Node] = None
   private var selected: Vector[Node] = Vector.empty
 
+  // The text of a scene that the game's code, loaded again, cannot make,
+  // and why: kept as it was until code that can make it is loaded.
+  private var unloadableValue: Option[(String, String)] = None
+
+  /** Why the scene cannot be made with the game's code as it is now (a type
+    * it uses is gone), if so. The document then has no nodes, and keeps the
+    * text it had, unsaved changes included, for the next code that can make
+    * it; it cannot be edited or saved meanwhile. Godot keeps such nodes as
+    * `MissingNode`s.
+    */
+  def unloadable: Option[String] = unloadableValue.map(_._2)
+
+  /** What saving would drop that the file has: values of properties and
+    * connections to slots that the game's code no longer has, found when the
+    * code was loaded again. Until the scene is saved by hand, the file keeps
+    * them, and Save All (as before a run) leaves the scene alone.
+    */
+  var dropsOnSave: Vector[String] = Vector.empty
+
   /** Instances whose own nodes the Scene dock shows, Godot's "Editable
     * Children" (not saved in the scene: the engine has no field for it).
     * Their nodes can then be selected and their properties overridden; they
@@ -210,13 +229,23 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   // Saving.
 
   /** The scene as the engine packs it. */
-  def pack(): PackedScene = root match {
-    case Some(r) => loader.pack(r, path)
-    case None => throw new SceneError(path, None, None, "the scene is empty: create a root node first")
+  def pack(): PackedScene = (root, unloadableValue) match {
+    case (Some(r), _) => loader.pack(r, path)
+    case (None, Some((_, why))) =>
+      throw new SceneError(path, None, None, s"the scene cannot be made with the game's code as it is: $why")
+    case (None, None) => throw new SceneError(path, None, None, "the scene is empty: create a root node first")
   }
 
-  /** The text of the scene file, exactly as [[PackedScene.write]] makes it. */
-  def text: String = pack().write
+  /** The text of the scene file, exactly as [[PackedScene.write]] makes it;
+    * for a scene that cannot be made, the text it was kept with.
+    */
+  def text: String = unloadableValue match {
+    case Some((kept, _)) if root.isEmpty => kept
+    case _ => pack().write
+  }
+
+  /** Whether it has a text: a root, or a text kept while it cannot be made. */
+  def hasText: Boolean = root.isDefined || unloadableValue.isDefined
 
   /** Makes the nodes again from `data`, the scene as it was packed: what an
     * instanced scene that changed on disk needs, its instances made again
@@ -258,6 +287,35 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
 }
 
 object SceneDocument {
+  /** A document made again from its text, as it was in the editor, with
+    * other code: what loading the game's code again does to every open
+    * scene. Properties and connections that the code no longer has are
+    * dropped from the nodes ([[dropsOnSave]]) and the document is then
+    * unsaved; a scene with a type the code no longer has keeps its text
+    * ([[unloadable]]). Never throws on what the scene holds.
+    *
+    * @param wasDirty whether it had unsaved changes.
+    */
+  def remade(text: String, path: String, wasDirty: Boolean, loader: SceneLoader, host: TreeHost): SceneDocument = {
+    val doc = new SceneDocument(path, loader, host)
+    val made =
+      try instantiateLenient(loader, loader.parse(text, path).data, path)
+      catch { case e: SceneError => Left(e.getMessage) }
+    made match {
+      case Right((root, dropped)) =>
+        doc.setRoot(Some(root))
+        doc.dropsOnSave = dropped
+        doc.loadWarnings = dropped
+        doc.history.markSaved()
+        if(wasDirty || dropped.nonEmpty) doc.history.markUnsaved()
+      case Left(why) =>
+        doc.unloadableValue = Some((text, why))
+        doc.history.markSaved()
+        if(wasDirty) doc.history.markUnsaved()
+    }
+    doc
+  }
+
   /** A new scene without nodes, Godot's "New Scene". */
   def empty(loader: SceneLoader, host: TreeHost): SceneDocument = new SceneDocument("", loader, host)
 

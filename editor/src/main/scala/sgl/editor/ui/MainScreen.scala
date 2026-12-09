@@ -5,7 +5,8 @@ import sgl.editor.gui.scenetree.SceneTreeEvents
 import sgl.editor.model._
 
 /** The middle of Godot's window: the tabs of the open scenes over the 2D
-  * editor, or the running game in the Game screen.
+  * editor, the source of the game in the Script screen, or the running game
+  * in the Game screen.
   */
 object MainScreen {
 
@@ -27,6 +28,15 @@ object MainScreen {
       case Workspace.Editor2D =>
         ui.gameBox = Box.Empty
         ui.current match {
+          case Some(doc) if doc.unloadable.isDefined =>
+            ui.editBox = Box.Empty
+            gui.padded(gui.theme.metrics.padding * 4) {
+              gui.label("This scene cannot be made with the game's code as it is", bold = true)
+              gui.paragraph(doc.unloadable.get, gui.theme.colors.warning)
+              gui.paragraph("It keeps its text, with its unsaved changes, until code that can make it is loaded: " +
+                "fix the code and build (Alt+B), or close the scene without saving.")
+              if(ui.code.canBuild && gui.button("Build")) ui.build()
+            }
           case Some(doc) => ViewportPanel.draw(ui, doc)
           case None =>
             ui.editBox = Box.Empty
@@ -37,6 +47,10 @@ object MainScreen {
               if(gui.button("Open Main Scene")) ui.report(ui.model.open(ui.model.mainScene))
             }
         }
+      case Workspace.Script =>
+        ui.gameBox = Box.Empty
+        ui.editBox = Box.Empty
+        ScriptScreen.draw(ui)
       case Workspace.Game => game(ui)
     }
   }

@@ -3,7 +3,8 @@ package sgl.editor.ui
 import sgl.editor.gui._
 
 /** Godot's top bar: the menus on the left, the main screens in the middle
-  * (2D, Game), the run buttons on the right.
+  * (2D, Script, Game), the Build button of a C# project and the run buttons
+  * on the right.
   */
 object TopBar {
 
@@ -50,6 +51,11 @@ object TopBar {
           val changed = ui.model.pollFiles()
           ui.say(if(changed.isEmpty) "No file changed" else s"${changed.size} file(s) changed")
         }
+        menu.separator()
+        menu.item(ui.buildCode, enabled = ui.code.canBuild && !ui.code.isBuilding, checked = None)
+        if(menu.item("Cancel Build", enabled = ui.code.isBuilding)) ui.code.cancelBuild()
+        if(menu.item("Reload Game Code", enabled = !ui.code.isBuilding && ui.code.source.watched().nonEmpty))
+          ui.code.requestReload("asked from the Project menu")
       }
       bar.menu("Debug") { menu =>
         menu.item(ui.runProject)
@@ -58,22 +64,33 @@ object TopBar {
         menu.item(ui.stepGame, enabled = running, checked = None)
         menu.item(ui.stopGame, enabled = running, checked = None)
       }
+      bar.menu("Editor") { menu =>
+        if(menu.item("Editor Settings...")) ui.wantSettings = true
+      }
       bar.menu("Help") { menu =>
         if(menu.item("About SGL Editor")) ui.say("SGL editor: a Godot-like editor for the SGL node engine, built per project.")
       }
 
       // The main screens, in the middle.
       val iconButton = m.iconSize + m.padding * 1.5f + m.spacing
-      val runWidth = 5 * iconButton
-      val screens = Seq("2D", "Game").map(t => TextMetrics.width(t, m.fontSize) + 2 * m.padding + m.spacing).sum
+      val runWidth = 6 * iconButton
+      val screens = Seq("2D", "Script", "Game").map(t => TextMetrics.width(t, m.fontSize) + 2 * m.padding + m.spacing).sum
       val free = gui.remaining.width
       gui.space(((free - screens) / 2f - m.spacing).max(0f))
       if(gui.toolButton("2D", selected = ui.workspace == Workspace.Editor2D)) ui.workspace = Workspace.Editor2D
+      if(gui.toolButton("Script", selected = ui.workspace == Workspace.Script)) ui.workspace = Workspace.Script
+      gui.tooltip("The source of the game's code, read only")
       if(gui.toolButton("Game", selected = ui.workspace == Workspace.Game)) ui.workspace = Workspace.Game
       gui.tooltip("The running game, embedded")
 
       // The run buttons, on the right, as Godot's.
       gui.space((gui.remaining.width - runWidth - m.padding).max(0f))
+      // Godot's Build button of a C# project, left of the run buttons.
+      if(gui.toolButton(Icon.Build, "##build", ui.code.isBuilding, ui.code.canBuild && !ui.code.isBuilding)) gui.shortcuts.trigger(ui.buildCode)
+      gui.tooltip(
+        if(ui.code.isBuilding) "Building the game's code..."
+        else if(ui.code.canBuild) "Build the game's code and load it (Alt+B)"
+        else "The game's code is linked into the editor: it cannot be built from here")
       val paused = play.session.exists(_.paused)
       if(gui.toolButton(Icon.Play, "##run project", running && !paused, true)) gui.shortcuts.trigger(ui.runProject)
       gui.tooltip("Run Project (F5)")

@@ -28,6 +28,9 @@ object Dialogs {
     var connectOneShot = false
     var alert = ""
     var conflict = ""
+    var settingsEditor = ""
+    var settingsBuild = ""
+    var settingsBuildBeforePlay = true
   }
 
   def draw(ui: EditorUi): Unit = {
@@ -131,9 +134,19 @@ object Dialogs {
       gui.openModal("alert")
     }
 
+    if(ui.wantSettings) {
+      ui.wantSettings = false
+      val s = ui.model.settings
+      st.settingsEditor = s.externalEditor.getOrElse("")
+      st.settingsBuild = s.buildCommand
+      st.settingsBuildBeforePlay = s.buildBeforePlay
+      gui.openModal("editor settings")
+    }
+
     createNode(ui, st)
     pickScene(ui, st)
     connect(ui, st)
+    settings(ui, st)
 
     gui.promptDialog("save as", "Save Scene As", "The path of the scene file, in the project:", "Save") match {
       case PromptResult.Accepted(path) =>
@@ -372,6 +385,43 @@ object Dialogs {
   def slotLabel(slot: SlotInfo[?]): String = if(slot.arity == 0) s"${slot.name}()" else s"${slot.name}(${slot.paramType})"
 
   // Godot's "Connect a Signal to a Method": a node of the scene, the
+  // Godot's Editor Settings, for what the editor of a compiled game needs:
+  // the external editor, and the build.
+  private def settings(ui: EditorUi, st: State): Unit = {
+    val gui = ui.gui
+    val _ = gui.modal("editor settings", "Editor Settings", 620f) {
+      gui.propertyGrid("settings grid", 0.32f) { g =>
+        g.property("External Editor") {
+          val default = ui.code.externalEditor.command.filter(_._2 != "the editor settings")
+            .map((c, from) => s"$c ($from)").getOrElse("none found")
+          st.settingsEditor = gui.textField("external editor", st.settingsEditor, hint = default)
+          gui.tooltip("Opens a file at a line: {file}, {line} and {col} are replaced. Empty: SGL_EDITOR_OPEN, else " +
+            "the first of VS Code, IntelliJ IDEA and xdg-open that is installed")
+        }
+        g.property("Build Command") {
+          st.settingsBuild = gui.textField("build command", st.settingsBuild, hint = EditorSettings.DefaultBuildCommand)
+          gui.tooltip("Run in the workspace by the Build button; {labels} is the game's targets")
+        }
+        g.property("Build Before Play") {
+          st.settingsBuildBeforePlay = gui.checkbox("##build before play", st.settingsBuildBeforePlay)
+          gui.tooltip("Run Project builds the game's code first, and loads it if it changed, as Godot does for C#")
+        }
+      }
+      gui.dialogButtons("Save", "Cancel") match {
+        case 0 =>
+          ui.model.changeSettings(_.copy(
+            externalEditor = Some(st.settingsEditor.trim).filter(_.nonEmpty),
+            buildCommand = Some(st.settingsBuild.trim).filter(_.nonEmpty).getOrElse(EditorSettings.DefaultBuildCommand),
+            buildBeforePlay = st.settingsBuildBeforePlay
+          ))
+          ui.say(s"Editor settings saved in ${EditorSettings.Path}")
+          gui.closePopup()
+        case 1 => gui.closePopup()
+        case _ => ()
+      }
+    }
+  }
+
   // receiver method (one of its slots that can take the signal), and under
   // Advanced, Deferred and One Shot.
   private def connect(ui: EditorUi, st: State): Unit = {

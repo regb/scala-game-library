@@ -14,16 +14,23 @@ import sgl.util.{Loader, LoggingProvider}
 
 /** The application of a game made of scene files, on OpenGL.
   *
-  * A game mixes it into its app trait and says what it is made of:
+  * A game mixes it into its app trait and says what it is made of, with a
+  * [[SceneTreeProject]]:
   *
   * {{{
-  * trait AbstractApp extends SceneTreeApp {
+  * object MyProject extends SceneTreeProject {
   *   override def nodeTypes = NodeTypes.builtin ++ NodeTypes.of[(Player, Coin)]
   *   override def mainScene = "scenes/main.scene.json"
-  *   override def configureInput(input: InputMap): Unit =
-  *     input.addAction("jump", InputTrigger.Key(Keys.Space))
+  * }
+  * trait AbstractApp extends SceneTreeApp {
+  *   override def project = Some(MyProject)
   * }
   * }}}
+  *
+  * or by overriding the methods below directly (`nodeTypes`, `mainScene`,
+  * ...), which default to those of the project. The project is what the
+  * editor needs: it loads it from the game's classes by name, without the
+  * app trait.
   *
   * It loads the main scene with everything it refers to, then runs it in a
   * [[SceneView]] that is the whole window: input goes to its tree, the tree
@@ -52,28 +59,34 @@ trait SceneTreeApp extends Application
   // ---------------------------------------------------------------------------
   // What the game says.
 
+  /** What the game is made of, for the methods below; None if the app
+    * overrides them itself.
+    */
+  def project: Option[SceneTreeProject] = None
+
   /** The node types the scenes of the game use. */
-  def nodeTypes: NodeRegistry = NodeTypes.builtin
+  def nodeTypes: NodeRegistry = project.map(_.nodeTypes).getOrElse(NodeTypes.builtin)
 
   /** The asset path of the scene the game starts with. */
-  def mainScene: String
+  def mainScene: String = project.map(_.mainScene).getOrElse(
+    throw new IllegalStateException("The app has no main scene: override project or mainScene"))
 
   /** Scenes to load before starting that no loaded scene refers to: those
     * that code loads by path. Scenes that a scene refers to (instances,
     * `PackedScene` properties) are found and loaded with it.
     */
-  def preloadScenes: Seq[String] = Nil
+  def preloadScenes: Seq[String] = project.map(_.preloadScenes).getOrElse(Nil)
 
   /** Declares the input actions of a tree, for every tree made. */
-  def configureInput(input: InputMap): Unit = ()
+  def configureInput(input: InputMap): Unit = project.foreach(_.configureInput(input))
 
   /** The size the game is made for, scaled to the window, or None to see the
     * window at one unit per pixel.
     */
-  def stretch: Option[Stretch] = None
+  def stretch: Option[Stretch] = project.flatMap(_.stretch)
 
   /** What is behind the scene. */
-  def clearColor: Color = Color(0.302f, 0.302f, 0.302f)
+  def clearColor: Color = project.map(_.clearColor).getOrElse(SceneTreeProject.DefaultClearColor)
 
   /** The longest frame the game sees, in seconds: a longer pause, such as a
     * return from the background, counts as this much.
@@ -120,16 +133,25 @@ trait SceneTreeApp extends Application
   }
 
   override def create(): Unit = {
-    val renderer = new OpenGLRenderer(this, AssetReloads)
-    rendererValue = renderer
-    renderer.resize(Window.width, Window.height)
-    val assets = new SceneAssets(renderer, nodeTypes)
-    assetsValue = assets
+    val assets = createResources(nodeTypes)
     val view = createSceneView(RenderTarget.Screen, Vec2(Window.width.toFloat, Window.height.toFloat))
     viewValue = view
     sgl.Input.setInputProcessor(view.inputProcessor)
     assets.onScenesChanged(paths => reloadScenes(paths))
     assets.preload(mainScene +: preloadScenes)
+  }
+
+  /** Makes the renderer and the resources, [[sceneRenderer]] and
+    * [[sceneAssets]], without a view: the first half of `create`, and what an
+    * editor needs. The resources load the game's own scenes with `registry`.
+    */
+  protected def createResources(registry: NodeRegistry): SceneAssets = {
+    val renderer = new OpenGLRenderer(this, AssetReloads)
+    rendererValue = renderer
+    renderer.resize(Window.width, Window.height)
+    val assets = new SceneAssets(renderer, registry)
+    assetsValue = assets
+    assets
   }
 
   override def frame(dt: Double): Unit = {

@@ -395,7 +395,8 @@ object ValueRange {
       Property[ValueRange, Float]("value", _.value, _.value = _)
     ),
     Vector(SignalInfo[ValueRange]("valueChanged", "Float", _.valueChanged, Some(classOf[Float]))),
-    Vector.empty
+    Vector.empty,
+    source = Some(SourceLocation.ofClass[ValueRange])
   )
 }
 
@@ -553,7 +554,8 @@ object Slider {
       SignalInfo[Slider]("dragStarted", "Unit", _.dragStarted),
       SignalInfo[Slider]("dragEnded", "Boolean", _.dragEnded, Some(classOf[Boolean]))
     ),
-    Vector.empty
+    Vector.empty,
+    source = Some(SourceLocation.ofClass[Slider])
   )
 }
 

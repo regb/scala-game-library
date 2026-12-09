@@ -1,0 +1,275 @@
+package sgl.editor.code
+
+import java.net.{URL, URLClassLoader}
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path, Paths, StandardCopyOption}
+
+import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
+
+import sgl.assets.{AssetRuntime, DrawableAsset}
+import sgl.engine.scenetree.{Json, NodeTypes, SceneTreeProject}
+
+/** One version of the game's code, as the editor uses it: the project, and
+  * what loaded it.
+  *
+  * @param generation 1 for the code the editor started with, then one more
+  *   for each load.
+  * @param classLoader the loader of the game's classes, None for code linked
+  *   into the editor.
+  * @param assets the game's generated assets provider, for its drawables.
+  * @param stamps the jars as they were when loaded: size and time.
+  * @param classNames the classes of the jars.
+  */
+final class LoadedCode(
+  val generation: Int,
+  val project: SceneTreeProject,
+  val classLoader: Option[ClassLoader],
+  val assets: Option[AssetRuntime],
+  val stamps: Map[Path, (Long, Long)],
+  release: () => Unit,
+  val classNames: Set[String] = Set.empty
+) {
+  private var released = false
+
+  /** Lets go of the classes: the loader is closed and its copies of the
+    * jars deleted. Nothing may use the code after.
+    */
+  def close(): Unit = if(!released) {
+    released = true
+    release()
+  }
+
+  def isClosed: Boolean = released
+
+  /** A drawable of the game's generated assets, as `GeneratedAssetsProvider`
+    * names it.
+    */
+  def drawable(uri: String): Option[DrawableAsset] =
+    assets.flatMap(a => try Some(a.drawableAssetFromUri(uri)) catch { case _: NoSuchElementException => None })
+}
+
+object LoadedCode {
+  /** What the editor runs on when the game's code cannot be loaded at all:
+    * the engine's node types, and no main scene.
+    */
+  def none(generation: Int): LoadedCode = new LoadedCode(generation, NoProject, None, None, Map.empty, () => ())
+
+  object NoProject extends SceneTreeProject {
+    override def nodeTypes = NodeTypes.builtin
+    def mainScene: String = ""
+  }
+}
+
+/** Where the game's code comes from. */
+trait CodeSource {
+  /** What it is, for the Output panel. */
+  def describe: String
+
+  /** Loads the code, as a new generation. On failure nothing is kept. */
+  def load(generation: Int): Either[String, LoadedCode]
+
+  /** The files whose change means new code: the jars, and what lists them.
+    * Empty when the code cannot change while the editor runs.
+    */
+  def watched(): Vector[Path]
+
+  /** The Bazel targets that build the code. Empty when it cannot be built
+    * from the editor.
+    */
+  def buildLabels: Vector[String]
+}
+
+object CodeSource {
+  /** Code linked into the editor: the game's app trait mixed in, as tests
+    * do. It never changes.
+    */
+  def linked(project: SceneTreeProject, assets: Option[AssetRuntime] = None): CodeSource = new CodeSource {
+    def describe: String = s"the game's code linked into the editor (${project.getClass.getName.stripSuffix("$")})"
+    def load(generation: Int): Either[String, LoadedCode] =
+      Right(new LoadedCode(generation, project, None, assets, Map.empty, () => ()))
+    def watched(): Vector[Path] = Vector.empty
+    def buildLabels: Vector[String] = Vector.empty
+  }
+}
+
+/** What `sgl_editor` says about the game's code, in a JSON manifest made by
+  * the build: the class of the project, the jars of the game that the editor
+  * does not have, and the target that builds them.
+  *
+  * @param project the fully qualified name of the game's [[SceneTreeProject]]
+  *   object (or class with a constructor without parameters).
+  * @param assetsBridge a class of the game's code that is the game's
+  *   generated assets provider, if it has one.
+  * @param jars the jars, in their order on the class path.
+  * @param labels the Bazel targets to build.
+  */
+final case class CodeJars(project: String, assetsBridge: Option[String], jars: Vector[Path], labels: Vector[String],
+  manifest: Option[Path] = None)
+
+object CodeManifest {
+  /** Reads a manifest found in the runfiles of the editor.
+    *
+    * The runfiles of a program are symbolic links into the output folder of
+    * Bazel, where a later build writes new files: through them the editor
+    * sees the jars built after it started. A jar that the manifest lists but
+    * that the runfiles do not have (a dependency added since) is found in
+    * the execution root, where the manifest itself really is.
+    */
+  def read(manifest: Path): Either[String, CodeJars] =
+    try {
+      val json = Json.parse(new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8))
+      def str(key: String): Option[String] = json.field(key).collect { case Json.Str(s) => s }
+      val project = str("project").filter(_.nonEmpty).toRight(s"$manifest names no project")
+      // <runfiles>/_main/<short path of the manifest> is where it was found.
+      val runfilesMain = str("self_short").flatMap { short =>
+        val depth = short.split('/').count(_.nonEmpty)
+        Option(manifest.toAbsolutePath.normalize()).flatMap(p => (0 until depth).foldLeft(Option(p))((q, _) => q.flatMap(x => Option(x.getParent))))
+      }
+      val execroot = str("self").flatMap { self =>
+        val real = manifest.toRealPath().toString.replace('\\', '/')
+        if(real.endsWith("/" + self)) Some(Paths.get(real.substring(0, real.length - self.length - 1))) else None
+      }
+      val entries = json.field("jars") match {
+        case Some(Json.Arr(values)) => values.map(v => (v.field("path"), v.field("short")) match {
+          case (Some(Json.Str(p)), Some(Json.Str(s))) => (p, s)
+          case _ => throw new IllegalArgumentException(s"$manifest: a jar without path or short path")
+        })
+        case _ => Vector.empty
+      }
+      val jars = entries.map { (path, short) =>
+        val inExecroot = execroot.map(_.resolve(path)).filter(Files.isRegularFile(_))
+        val inRunfiles = runfilesMain.map(_.resolve(short).normalize()).filter(Files.isRegularFile(_))
+        inExecroot.orElse(inRunfiles).getOrElse(throw new IllegalArgumentException(s"$path, listed by $manifest, is not built"))
+      }
+      val labels = json.field("labels") match {
+        case Some(Json.Arr(values)) => values.collect { case Json.Str(l) => l }
+        case _ => Vector.empty
+      }
+      project.map(p => CodeJars(p, str("assets_bridge").filter(_.nonEmpty), jars, labels, Some(manifest)))
+    } catch { case NonFatal(e) => Left(s"Cannot read the code manifest $manifest: ${e.getMessage}") }
+
+  /** Where a file of the runfiles is: under `JAVA_RUNFILES`, `RUNFILES_DIR`
+    * or the current folder (`bazel run` starts a program in its runfiles).
+    */
+  def findInRunfiles(shortPath: String, env: String => Option[String] = sys.env.get): Option[Path] = {
+    val roots = Vector(env("JAVA_RUNFILES"), env("RUNFILES_DIR")).flatten.filter(_.nonEmpty).map(r => Paths.get(r, "_main")) :+
+      Paths.get("").toAbsolutePath
+    roots.map(_.resolve(shortPath).normalize()).find(Files.isRegularFile(_))
+  }
+}
+
+/** The game's code in jars, loaded in a class loader of its own whose parent
+  * is the editor's: the engine and core are the editor's own classes, shared,
+  * and the game's classes can be loaded again from new jars, in a new loader,
+  * when the old one is dropped.
+  *
+  * The jars are copied first (into `shadowRoot`), so that a build writing new
+  * ones while the editor reads them is no harm, and the copies of a dropped
+  * generation are deleted.
+  *
+  * @param jars what to load, read again at each load (the manifest).
+  */
+final class JarCodeSource(jars: () => Either[String, CodeJars], parent: ClassLoader, shadowRoot: Path) extends CodeSource {
+
+  def describe: String = jars() match {
+    case Right(j) => s"the game's code in ${j.jars.size} jar(s), project ${j.project}"
+    case Left(e) => e
+  }
+
+  def watched(): Vector[Path] = jars() match {
+    case Right(j) => j.jars ++ j.manifest.toVector
+    case Left(_) => Vector.empty
+  }
+
+  def buildLabels: Vector[String] = jars().map(_.labels).getOrElse(Vector.empty)
+
+  def load(generation: Int): Either[String, LoadedCode] = jars().flatMap { j =>
+    val stamps = j.jars.map(p => p -> JarCodeSource.stamp(p)).toMap
+    val dir = shadowRoot.resolve(s"gen-$generation-${java.lang.System.nanoTime()}")
+    var loader: URLClassLoader | Null = null
+    def release(): Unit = {
+      if(loader != null) try loader.nn.close() catch { case NonFatal(_) => () }
+      JarCodeSource.deleteTree(dir)
+    }
+    try {
+      Files.createDirectories(dir)
+      val copies = j.jars.zipWithIndex.map { (jar, i) =>
+        val copy = dir.resolve(s"$i-${jar.getFileName}")
+        Files.copy(jar, copy, StandardCopyOption.REPLACE_EXISTING)
+        copy
+      }
+      val l = new URLClassLoader(copies.map(_.toUri.toURL).toArray[URL], parent)
+      loader = l
+      val project = JarCodeSource.instance(j.project, l) match {
+        case p: SceneTreeProject => p
+        case other => throw new IllegalArgumentException(s"${j.project} is not a SceneTreeProject but a ${other.getClass.getName}")
+      }
+      // What the editor asks of a project, asked now: an error in it is an
+      // error of this load, and the old code stays.
+      val registry = project.nodeTypes
+      if(registry == null) throw new IllegalArgumentException(s"${j.project}.nodeTypes is null")
+      registry.types.foreach(_.name)
+      val _ = (project.mainScene, project.stretch, project.clearColor)
+      val assets = j.assetsBridge.map(b => JarCodeSource.instance(b, l) match {
+        case a: AssetRuntime => a
+        case other => throw new IllegalArgumentException(s"$b is not an assets provider but a ${other.getClass.getName}")
+      })
+      Right(new LoadedCode(generation, project, Some(l), assets, stamps, () => release(), copies.flatMap(JarCodeSource.classesOf).toSet))
+    } catch {
+      // An object that throws when made is an ExceptionInInitializerError, a
+      // LinkageError as a class missing from the jars is.
+      case e: LinkageError =>
+        release()
+        Left(s"Cannot load ${j.project}: ${JarCodeSource.rootCause(e)}")
+      case NonFatal(e) =>
+        release()
+        Left(s"Cannot load ${j.project}: ${JarCodeSource.rootCause(e)}")
+    }
+  }
+}
+
+object JarCodeSource {
+  /** The object named `name` (a Scala `object`), or a new instance of the
+    * class, loaded by `loader`.
+    */
+  def instance(name: String, loader: ClassLoader): Any = {
+    val module =
+      try Some(Class.forName(name + "$", true, loader))
+      catch { case _: ClassNotFoundException => None }
+    module match {
+      case Some(cls) => cls.getField("MODULE$").get(null)
+      case None =>
+        val cls =
+          try Class.forName(name, true, loader)
+          catch { case _: ClassNotFoundException => throw new ClassNotFoundException(s"no object or class named $name in the game's jars") }
+        cls.getDeclaredConstructor().newInstance()
+    }
+  }
+
+  /** The first cause of an error, as a line. */
+  def rootCause(e: Throwable): String = {
+    var c = e
+    while(c.getCause != null && (c.getCause ne c)) c = c.getCause
+    s"${c.getClass.getSimpleName}: ${c.getMessage}"
+  }
+
+  /** The names of the classes of a jar. */
+  def classesOf(jar: Path): Vector[String] =
+    try {
+      val zip = new java.util.zip.ZipFile(jar.toFile)
+      try zip.entries().asScala.map(_.getName).filter(_.endsWith(".class")).map(_.stripSuffix(".class").replace('/', '.')).toVector
+      finally zip.close()
+    } catch { case NonFatal(_) => Vector.empty }
+
+  def stamp(path: Path): (Long, Long) =
+    try (Files.size(path), Files.getLastModifiedTime(path).toMillis)
+    catch { case NonFatal(_) => (-1L, -1L) }
+
+  def deleteTree(dir: Path): Unit =
+    try if(Files.exists(dir)) {
+      val all = Files.walk(dir)
+      try all.iterator.asScala.toVector.reverse.foreach(p => Files.deleteIfExists(p))
+      finally all.close()
+    } catch { case NonFatal(_) => () }
+}

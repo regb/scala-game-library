@@ -36,6 +36,8 @@ final class ItemStatus private[gui] () {
   private[gui] var _committed = false
   private[gui] var _clicked = false
   private[gui] var _submitted = false
+  private[gui] var _doubleClicked = false
+  private[gui] var _line = -1
 
   private[gui] def reset(id: Long, box: Box): Unit = {
     _id = id
@@ -48,6 +50,8 @@ final class ItemStatus private[gui] () {
     _committed = false
     _clicked = false
     _submitted = false
+    _doubleClicked = false
+    _line = -1
   }
 
   /** Where the widget is on the screen. */
@@ -73,6 +77,10 @@ final class ItemStatus private[gui] () {
     * changed or not: what a search field or a dialog reacts to.
     */
   def submitted: Boolean = _submitted
+  /** Clicked twice in this frame. */
+  def doubleClicked: Boolean = _doubleClicked
+  /** The line of a text view pressed in this frame, -1 if none. */
+  def line: Int = _line
 }
 
 /** The machinery of [[Gui]]: input, identifiers, interaction, layers, layout
@@ -1145,6 +1153,18 @@ abstract class GuiCore(initialTheme: Theme, val clipboard: Clipboard) {
 
   /** Drops what the toolkit keeps for a widget: scrolling, open nodes, … */
   def forget(id: Long): Unit = { val _ = states.remove(id) }
+
+  /** Drops the state of every tree, which holds the keys of its rows (its
+    * selection, open rows, the row under the mouse), and the payload of a
+    * drag: what a program does when the objects it gave are gone for good,
+    * so that they are not kept.
+    */
+  def forgetTrees(): Unit = {
+    states.filterInPlace((_, s) => !s.isInstanceOf[TreeView[?]])
+    dragPayloadValue = null
+    dragLabel = null
+    droppedPayload = null
+  }
 
   // ---------------------------------------------------------------------------
   // The frame
