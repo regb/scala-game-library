@@ -802,6 +802,59 @@ For a mesh of a single color, give a material a base color and no texture:
 With a texture, the base color multiplies the image's colors, and a white base color leaves the
 image as it is.
 
+### Load and place a GLB model
+
+Models are read by an extension: add `@sgl//extensions:sgl-glb-gameobject` to the `deps` of the game.
+Declare the `.glb` in `sgl_binary_assets` and any external images in
+`sgl_raw_image_assets`, using the same `strip_prefix`. Keep the relative paths
+in the model's image URIs.
+
+```scala
+import sgl.engine.gameobject.{GameContext, Scope}
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+import sgl.glb.gameobject.GlbModel
+import sgl.util.Loader
+
+// Inside an AsyncScene[GlbModel.Loaded] in an OpenGLGameObjectApp:
+override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded] =
+  context.track(GlbModel.load(context, System, Assets.binary.tile))
+
+override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
+  val board = context.spawn3D("Board")
+  // As wide as a cell of the board, whatever size the model was made at.
+  val scale = Vec3.One * (1f / tile.bounds.get.size.x)
+  for(x <- 0 until 6; z <- 0 until 5)
+    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat), scale = scale))
+}
+```
+
+`GlbModel.load` waits for the model's textures. Load once, then call `instantiate` as often as
+needed. Each call creates a root object and one child per part, and they all share the uploaded
+meshes and materials. Move, turn or scale `instance.root` to do so to the model, and destroy it to
+remove the model. Place instances in the scope the model was loaded in; a model loaded in the
+world's global scope can be placed in any scene.
+
+`model.bounds` is the box around the model in its own space, or `None` for a model that draws
+nothing, and `model.parts(i).bounds` is the box of one part: use them to scale or center a model
+that was not made at the size of the game. `instance.parts(i)` is the object of `model.parts(i)`,
+with its `MeshRenderer`, to give one part another material.
+
+The loader reads static triangle meshes with 16-bit indices and up to 65,535 vertices per
+primitive, with base colors and relative or embedded PNG images. The transforms of the nodes are
+applied to the meshes: the model is one rigid thing. `model.warnings` says what was ignored, such
+as alpha blending or masks, other PBR inputs, and animations: log it while developing. Materials
+draw opaque, and texture coordinates are clamped to the image. Skins, morph targets, sparse
+accessors, and compressed meshes fail to load. `GlbModel.parse(bytes)` reads the same data without
+a renderer.
+
+Run the example, or its headless test:
+
+```sh
+bazel run //engines/gameobject/examples/glb-model:desktop-lwjgl
+bazel test //engines/gameobject/examples/glb-model:headless-test
+```
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

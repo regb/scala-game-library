@@ -34,8 +34,11 @@ final class OpenGLRenderer(
   private case object MeshReleased extends MeshState
   private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float])
 
-  /** One uploaded image: a standalone drawable or raw image, or a texture-atlas page. */
-  private final case class PageKey(resourceName: String, filter: TextureFilter, atlasPage: Boolean)
+  /** One uploaded image: a standalone asset, a texture-atlas page, or an image held in memory. */
+  private sealed trait PageKey
+  private final case class ResourcePage(resourceName: String, filter: TextureFilter, atlasPage: Boolean) extends PageKey
+  // Arrays compare by identity: loading the same array again shares its upload.
+  private final case class EmbeddedPage(image: Array[Byte]) extends PageKey
   private sealed trait PageState
   private final case class PageLoading(loader: Loader[GLTexture]) extends PageState
   private final case class PageReady(texture: GLTexture) extends PageState
@@ -133,7 +136,8 @@ final class OpenGLRenderer(
   private val pages = mutable.HashMap.empty[PageKey, PageState]
   private val pageUses = mutable.HashMap.empty[PageKey, Int]
   // Only the latest upload of a page is kept; older ones finishing late are deleted.
-  private val pageGenerations = mutable.HashMap.empty[PageKey, Int]
+  private val pageGenerations = mutable.HashMap.empty[PageKey, Long]
+  private var nextPageGeneration = 0L
   private val maxTextureSize: Int = GL.maxTextureSize
   private val materials = mutable.ArrayBuffer.empty[Option[GLMaterial]]
   // Sampled by materials without a texture, so that they draw their base color.
@@ -206,7 +210,10 @@ final class OpenGLRenderer(
 
   override def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D = loadView(viewOf(asset))
   override def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D =
-    loadView(ImageView(PageKey(asset.resourceName, TextureFilter.Nearest, atlasPage = false)))
+    loadView(ImageView(ResourcePage(asset.resourceName, TextureFilter.Nearest, atlasPage = false)))
+
+  override def loadTexture2D(image: Array[Byte])(using Scope): Texture2D =
+    loadView(ImageView(EmbeddedPage(image)))
 
   private def loadView(view: ImageView)(using scope: Scope): Texture2D = owned(scope) {
     val id = textures.size
@@ -262,7 +269,8 @@ final class OpenGLRenderer(
         case _ => ()
       }
       // An upload still under way is no longer the latest, and is deleted.
-      pageGenerations(view.page) = pageGenerations.getOrElse(view.page, 0) + 1
+      // Forgetting the page also frees the key of an in-memory image.
+      pageGenerations.remove(view.page)
     }
   }
 
@@ -1136,7 +1144,7 @@ final class OpenGLRenderer(
         val width = region.pageWidth.toFloat
         val height = region.pageHeight.toFloat
         ImageView(
-          PageKey(region.pagePath, region.filter, atlasPage = true),
+          ResourcePage(region.pagePath, region.filter, atlasPage = true),
           uOffset = region.x / width,
           vOffset = region.y / height,
           uScale = region.width / width,
@@ -1147,7 +1155,7 @@ final class OpenGLRenderer(
           vMax = (region.y + region.height - 0.5f) / height
         )
       case _ =>
-        ImageView(PageKey(variant.resourceName, TextureFilter.Nearest, atlasPage = false))
+        ImageView(ResourcePage(variant.resourceName, TextureFilter.Nearest, atlasPage = false))
     }
   }
 
@@ -1164,10 +1172,17 @@ final class OpenGLRenderer(
     * completes once the page state has been updated.
     */
   private def uploadPage(key: PageKey): Loader[GLTexture] = {
-    val generation = pageGenerations.getOrElse(key, 0) + 1
+    nextPageGeneration += 1
+    val generation = nextPageGeneration
     pageGenerations(key) = generation
     val loader =
-      try GL.loadTexture2DResource(key.resourceName, key.filter, generateMipmaps = !key.atlasPage).map(_.texture)
+      try {
+        val image = key match {
+          case ResourcePage(name, filter, atlas) => GL.loadTexture2DResource(name, filter, generateMipmaps = !atlas)
+          case EmbeddedPage(image) => GL.loadTexture2DImage(image, TextureFilter.Nearest, generateMipmaps = true)
+        }
+        image.map(_.texture)
+      }
       catch { case NonFatal(cause) => Loader.failed[GLTexture](cause) }
     val updated = new DefaultLoader[GLTexture]
     pages.get(key) match {
@@ -1207,8 +1222,10 @@ final class OpenGLRenderer(
   // Runs on the game thread, at the start of a frame.
   private def reloadImages(change: AssetChange): Unit = {
     if(disposed) return
-    pages.keys.toVector.foreach { key =>
-      if(change.affectsPath(key.resourceName)) change.track(key.resourceName, uploadPage(key))
+    pages.keys.toVector.foreach {
+      case key: ResourcePage if change.affectsPath(key.resourceName) =>
+        change.track(key.resourceName, uploadPage(key))
+      case _ => ()
     }
   }
 
@@ -1332,6 +1349,7 @@ final class OpenGLRenderer(
     }
     pages.clear()
     pageUses.clear()
+    pageGenerations.clear()
     whiteTexture.foreach(GL.deleteTexture)
     whiteTexture = None
     glyphCache.dispose()
@@ -1386,7 +1404,8 @@ final class OpenGLRenderer(
       uniform sampler2D u_texture;
       uniform float u_emissive;
       // Where the image is in the texture: offset and scale, then the bounds
-      // its coordinates are clamped to, then the linear RGB base color.
+      // its coordinates are clamped to, then the linear RGB base color, then
+      // the material's own offset and scale of the mesh coordinates.
       uniform mat4 u_region;
 
       out vec4 out_color;

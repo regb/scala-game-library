@@ -22,6 +22,29 @@ scala_library(
     ],
 )
 
+scala_library(
+    name = "sgl-glb-gameobject",
+    srcs = glob(["glb-gameobject/src/main/scala/**/*.scala"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core:sgl-core",
+        "//engines:sgl-gameobject",
+    ],
+)
+
+scala_test(
+    name = "sgl-glb-gameobject-tests",
+    srcs = glob(["glb-gameobject/src/test/scala/**/*.scala"]),
+    scalacopts = SGL_SCALACOPTS,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":sgl-glb-gameobject",
+        "//core:sgl-core",
+        "//engines:sgl-gameobject",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
+)
+
 scala_test(
     name = "sgl-tiled-tests",
     srcs = glob(["tiled/src/test/scala/**/*.scala"]),

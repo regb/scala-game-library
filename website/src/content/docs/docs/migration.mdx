@@ -258,6 +258,9 @@ gameObject.component[Spatial2D].foreach { spatial =>
   `Button(label)(action)` placed by a `Row`, a `Column` or an `Anchor`, `ui.scroll` a
   `Scroll(key)(content)`, and `ui.block` a layer that is `modal`. The game no longer collects taps
   for the interface: it gives `interface.input` to SGL.
+- Materials can have a base color and no texture, and a texture can be loaded from the bytes of a
+  PNG. An implementation of `Renderer` needs the `createMaterial` that takes a base color and the
+  `loadTexture2D` that takes bytes, and one of the core `OpenGL` trait `loadTexture2DImage`.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

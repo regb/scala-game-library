@@ -69,6 +69,44 @@ Follow this loop on every change rather than guessing whether rendering or gamep
    bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
    ```
 
+## GameObject 3D
+
+### Load and place GLB models
+
+Depend on `@sgl//extensions:sgl-glb-gameobject`. Package the `.glb` with `sgl_binary_assets` and external textures with
+`sgl_raw_image_assets`. Use the same `strip_prefix` so image URIs resolve
+relative to the model.
+
+```scala
+import sgl.engine.gameobject.{GameContext, Scope}
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+import sgl.glb.gameobject.GlbModel
+import sgl.util.Loader
+
+// Inside an AsyncScene[GlbModel.Loaded] in an OpenGLGameObjectApp:
+override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded] =
+  context.track(GlbModel.load(context, System, Assets.binary.tile))
+
+override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
+  val board = context.spawn3D("Board")
+  // As wide as a cell of the board, whatever size the model was made at.
+  val scale = Vec3.One * (1f / tile.bounds.get.size.x)
+  for(x <- 0 until 6; z <- 0 until 5)
+    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat), scale = scale))
+}
+```
+
+Load the model once per scope. Instances share meshes and materials; moving,
+scaling or destroying an instance's `root` does so to its parts. `tile.bounds`
+and `tile.parts(i).bounds` are boxes in model space, to scale or center a model
+by. `instance.parts(i)` has the `MeshRenderer` of a part, to give it another
+material. Node transforms are applied to the meshes, and animations, alpha
+modes and other PBR inputs are ignored: check `tile.warnings`.
+
+See `engines/gameobject/examples/glb-model/` for a model with an external and
+an embedded texture, and a headless test.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:

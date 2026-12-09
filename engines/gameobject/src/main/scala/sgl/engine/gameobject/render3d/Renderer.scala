@@ -80,6 +80,13 @@ trait Renderer {
   def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D
   def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D
 
+  /** Loads an image held in memory as the bytes of a PNG file, such as one
+    * embedded in a model file. It is drawn as a raw image asset is, and is
+    * ready and released under the same rules. Loading the same array again
+    * shares the upload. Do not modify the bytes while it loads.
+    */
+  def loadTexture2D(image: Array[Byte])(using Scope): Texture2D
+
   /** Completes with the texture once its image is loaded and usable, or fails
     * with what went wrong. A scene waits on it in `preload` to appear with its
     * images already there, and to hear about the ones that could not load.

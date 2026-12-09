@@ -213,7 +213,20 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override private[sgl] lazy val maxTextureSize: Int =
       webgl.getParameter(WebGLRenderingContext.MAX_TEXTURE_SIZE).asInstanceOf[Int]
 
-    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
+    override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] =
+      loadTextureUrl(html5AssetUrl(resourceName), html5ImageUrl(resourceName), filter, generateMipmaps)
+
+    override private[sgl] def loadTexture2DImage(encoded: Array[Byte], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
+      val bytes = js.typedarray.byteArray2Int8Array(encoded)
+      val blobParts = js.Array(bytes.asInstanceOf[dom.BlobPart]).asInstanceOf[js.Iterable[dom.BlobPart]]
+      val blobOptions = js.Dynamic.literal("type" -> "image/png").asInstanceOf[dom.BlobPropertyBag]
+      val url = dom.URL.createObjectURL(new dom.Blob(blobParts, blobOptions))
+      val loader = loadTextureUrl("image in memory", Loader.successful(url), filter, generateMipmaps)
+      loader.onLoad(_ => dom.URL.revokeObjectURL(url))
+      loader
+    }
+
+    private def loadTextureUrl(label: String, url: Loader[String], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] = {
       val promise = new DefaultLoader[TextureImage]
       val texture = genTexture()
       bindTexture(Texture2D, texture)
@@ -233,10 +246,10 @@ trait Html5OpenGLProvider extends OpenGLProvider {
         promise.success(new TextureImage(texture, img.naturalWidth, img.naturalHeight))
       }
       img.addEventListener("error", (_: dom.Event) => {
-        promise.failure(new RuntimeException("Could not load texture " + html5AssetUrl(resourceName)))
+        promise.failure(new RuntimeException("Could not load texture " + label))
       })
-      html5ImageUrl(resourceName).onLoad {
-        case scala.util.Success(url) => img.src = url
+      url.onLoad {
+        case scala.util.Success(src) => img.src = src
         case scala.util.Failure(error) => promise.failure(error)
       }
       promise.loader

@@ -212,6 +212,12 @@ trait OpenGLProvider {
       */
     private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage]
 
+    /** Decodes and uploads an image held in memory, encoded as a file of a
+      * format the backend reads, PNG among them. It is as with
+      * `loadTexture2DResource`, with the same texture coordinates.
+      */
+    private[sgl] def loadTexture2DImage(encoded: Array[Byte], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage]
+
     /** The largest texture width or height the current context accepts. */
     private[sgl] def maxTextureSize: Int
 

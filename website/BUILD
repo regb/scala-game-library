@@ -14,6 +14,7 @@ scala3_doc(
         "//core:sgl-core",
         "//engines:sgl-gameobject",
         "//engines:sgl-screen2d",
+        "//extensions:sgl-glb-gameobject",
         "//extensions:sgl-tiled",
         "//extensions:sgl-tiled-gameobject",
         "//modules:sgl-particles",

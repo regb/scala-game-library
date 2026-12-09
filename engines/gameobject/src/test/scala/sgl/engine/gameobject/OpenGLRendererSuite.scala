@@ -169,6 +169,8 @@ class OpenGLRendererSuite extends AnyFunSuite {
         uploads += Upload(resourceName, filter, generateMipmaps, loader, nextTexture)
         loader.loader.map(new TextureImage(_, 1, 1))
       }
+      override private[sgl] def loadTexture2DImage(encoded: Array[Byte], filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] =
+        loadTexture2DResource("image in memory", filter, generateMipmaps)
       override private[sgl] def maxTextureSize: Int = maxTexture
       override def drawArrays(mode: Int, first: Int, count: Int): Unit = {
         val floats = stride / 4
