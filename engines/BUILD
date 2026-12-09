@@ -15,8 +15,11 @@ scala_library(
     name = "sgl-gameobject",
     srcs = glob(["gameobject/src/main/scala/**/*.scala"]),
     visibility = ["//visibility:public"],
+    # The widgets of an interface are part of what a game of this engine uses.
+    exports = ["//modules/ui"],
     deps = [
         "//core:sgl-core",
+        "//modules/ui",
     ],
 )
 

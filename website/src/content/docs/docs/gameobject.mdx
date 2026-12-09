@@ -734,6 +734,69 @@ object MenuSystem extends GameSystem {
 }
 ```
 
+### Larger interfaces
+
+For the interface of a whole game, the widgets of `sgl.ui` are laid out, keep focus and scrolling,
+and are ordered in layers and modal screens. It has rows, columns, grids and scrolling areas, text that wraps,
+buttons, check boxes, sliders, text fields, tooltips and keyboard focus. The interface is described
+from the state of the game, and described again whenever a control was used:
+
+```scala
+import sgl.ui._
+import sgl.engine.gameobject.ui.InterfaceModule
+
+val interface = InterfaceModule() {
+  Vector(Layer("hud", Anchor(Button(s"Clicks: $clicks")(clicks += 1), horizontal = 0f, vertical = 0f, margin = 16f))) ++
+    Option.when(open)(Layer("settings", settingsScreen, modal = true, level = Level.Screen, close = Some(() => open = false)))
+}
+
+// After the modules that draw, so that the interface is on top.
+builder.install(Render2DModule).install(interface)
+
+// Once: the interface gets the input before the game does.
+Input.setInputProcessor(new CombinedInputProcessor(interface.input, gameInput))
+```
+
+The module keeps the interface up with the size of the screen and draws it every frame. The
+`Interface` itself is `interface.ui`, and a global of the game: `context.global[Interface]`.
+
+Layers are drawn by their level, whatever order they come in: `Hud`, `Notice`, `Screen`, `Popup`.
+Tooltips come last. The topmost modal layer keeps pointers and keys from everything below it, the
+game included, and Escape closes the topmost layer that has a `close`. Tab moves the focus through
+the controls once a modal layer is up or a control has the focus; otherwise it is a key of the game
+like any other. A game asks `ui.blocked`
+rather than working out what is open, and calls `ui.changed()` when what is shown changed for
+another reason than a control.
+
+A widget is a description, made anew each time. What has to last, such as how far a list was
+scrolled or where the caret of a text field is, is kept under the `key` of the widget, which
+`Scroll` and `TextField` therefore ask for. A key also names a widget for `ui.focus(key)` and
+`ui.boundsOfKey(key)`.
+
+A `Label` shows its text as it is, so a name typed by the player is safe in it. `Label.rich` reads
+the markup of `RichText`: `[coin]` is the image of that name, and `{+text}`, `{-text}`, `{*text}`
+and `{~text}` are in the good, bad, accent and dim colors of the theme. Put what does not come from
+the game through `RichText.escape` first. `Button.rich` and `.tooltipRich` read the same markup.
+Colors are `Ink.rgb(0xff8800)` or `Ink.argb(0x80ff8800)`,
+and a `Theme` has the ones of the interface, with its `Skin`s for panels and buttons.
+
+A game writes its own widgets by extending `Widget`: it says how large it would like to be, draws
+itself on the `Surface`, and overrides `catches`, `pressed`, `keyed` and the like to be used. For
+what a surface cannot draw, such as a baked minimap, a `PainterDrawing` is given the painter in its
+place among other widgets.
+
+The widgets are in `//modules/ui`, which depends only on the core: it draws on a `Surface` and knows
+nothing of an engine. The engine comes with it, and with `PainterSurface`, the surface that draws
+with a `Painter2D`. `InterfaceModule(surface = new PainterSurface(images, fonts))` gives the
+interface the images of the game by name, and a font loaded by `renderer.loadFont` for any of its
+typefaces, its fallbacks included; without them it writes with the font built into SGL.
+`interface.surface.scale` is how many pixels a unit of the interface is. The Hello UI example has all of the above:
+
+```bash
+bazel run //engines/gameobject/examples/hello-ui:desktop-lwjgl
+bazel test //engines/gameobject/examples/hello-ui:headless-test
+```
+
 ## 3D
 
 `spatial3d` has `Spatial3D` (`Transform3D` with a quaternion rotation) and `GameObject3D`, with the
