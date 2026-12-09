@@ -640,6 +640,11 @@ final class OpenGLRenderer(
     override def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit =
       box(None, x, y, width, height, 0f, 0f, 0f, 0f, color, color, color, color)
 
+    override def gradient(
+        x: Float, y: Float, width: Float, height: Float,
+        topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color
+    ): Unit = box(None, x, y, width, height, 0f, 0f, 0f, 0f, topLeft, topRight, bottomRight, bottomLeft)
+
     override def shaded(
         texture: Texture2D,
         x: Float, y: Float, width: Float, height: Float,

@@ -243,6 +243,8 @@ gameObject.component[Spatial2D].foreach { spatial =>
   `texSubImage2D`.
 - Systems read the size of the screen from the `ScreenSize` global, instead of keeping the one a
   painter had in the previous frame. An implementation of `Renderer` needs `screenSize`.
+- `Painter2D.gradient` fills a rectangle with a color for each corner, without a texture. An
+  implementation of `Painter2D` needs it.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

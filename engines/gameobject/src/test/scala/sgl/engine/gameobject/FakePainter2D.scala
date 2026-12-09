@@ -23,6 +23,10 @@ abstract class FakePainter2D extends Painter2D {
       u0: Float, v0: Float, u1: Float, v1: Float
   ): Unit = unexpected
   override def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit = unexpected
+  override def gradient(
+      x: Float, y: Float, width: Float, height: Float,
+      topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color
+  ): Unit = unexpected
   override def shaded(
       t: Texture2D, x: Float, y: Float, width: Float, height: Float,
       topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color,

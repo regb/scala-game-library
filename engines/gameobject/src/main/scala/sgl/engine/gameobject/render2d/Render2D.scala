@@ -99,6 +99,14 @@ trait Painter2D {
   /** A filled rectangle from its top left corner, allocating nothing. */
   def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit
 
+  /** A rectangle from its top left corner, filled with a color for each of its
+    * corners, between which they are blended: a gradient. It allocates nothing.
+    */
+  def gradient(
+      x: Float, y: Float, width: Float, height: Float,
+      topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color
+  ): Unit
+
   /** A textured rectangle from its top left corner, with a color for each of
     * its corners, between which they are blended: shades, gradients, and edges
     * that fade out.
