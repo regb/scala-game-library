@@ -28,7 +28,8 @@ final class LoadedCode(
   val assets: Option[AssetRuntime],
   val stamps: Map[Path, (Long, Long)],
   release: () => Unit,
-  val classNames: Set[String] = Set.empty
+  val classNames: Set[String] = Set.empty,
+  val warnings: Vector[String] = Vector.empty
 ) {
   private var released = false
 
@@ -78,6 +79,9 @@ trait CodeSource {
     * from the editor.
     */
   def buildLabels: Vector[String]
+
+  /** Forgets what it read of the build, which changed it. */
+  def refresh(): Unit = ()
 }
 
 object CodeSource {
@@ -172,19 +176,35 @@ object CodeManifest {
   */
 final class JarCodeSource(jars: () => Either[String, CodeJars], parent: ClassLoader, shadowRoot: Path) extends CodeSource {
 
-  def describe: String = jars() match {
+  // The manifest, read again at most every quarter of a second: the
+  // interface asks for the labels at every frame.
+  private var recent: Option[(Long, Either[String, CodeJars])] = None
+  private def manifest(): Either[String, CodeJars] = {
+    val now = java.lang.System.nanoTime()
+    recent match {
+      case Some((at, j)) if now - at < 250000000L => j
+      case _ =>
+        val j = jars()
+        recent = Some((now, j))
+        j
+    }
+  }
+
+  def describe: String = manifest() match {
     case Right(j) => s"the game's code in ${j.jars.size} jar(s), project ${j.project}"
     case Left(e) => e
   }
 
-  def watched(): Vector[Path] = jars() match {
+  def watched(): Vector[Path] = manifest() match {
     case Right(j) => j.jars ++ j.manifest.toVector
     case Left(_) => Vector.empty
   }
 
-  def buildLabels: Vector[String] = jars().map(_.labels).getOrElse(Vector.empty)
+  def buildLabels: Vector[String] = manifest().map(_.labels).getOrElse(Vector.empty)
 
-  def load(generation: Int): Either[String, LoadedCode] = jars().flatMap { j =>
+  override def refresh(): Unit = recent = None
+
+  def load(generation: Int): Either[String, LoadedCode] = { refresh(); jars() }.flatMap { j =>
     val stamps = j.jars.map(p => p -> JarCodeSource.stamp(p)).toMap
     val dir = shadowRoot.resolve(s"gen-$generation-${java.lang.System.nanoTime()}")
     var loader: URLClassLoader | Null = null
@@ -215,7 +235,9 @@ final class JarCodeSource(jars: () => Either[String, CodeJars], parent: ClassLoa
         case a: AssetRuntime => a
         case other => throw new IllegalArgumentException(s"$b is not an assets provider but a ${other.getClass.getName}")
       })
-      Right(new LoadedCode(generation, project, Some(l), assets, stamps, () => release(), copies.flatMap(JarCodeSource.classesOf).toSet))
+      val classes = copies.map(JarCodeSource.classesOf)
+      Right(new LoadedCode(generation, project, Some(l), assets, stamps, () => release(), classes.flatten.toSet,
+        j.jars.zip(classes).flatMap((jar, names) => JarCodeSource.shadowed(jar, names, parent))))
     } catch {
       // An object that throws when made is an ExceptionInInitializerError, a
       // LinkageError as a class missing from the jars is.
@@ -254,6 +276,20 @@ object JarCodeSource {
     s"${c.getClass.getSimpleName}: ${c.getMessage}"
   }
 
+  /** What is wrong with a jar of the game whose classes the editor has too:
+    * the editor's are the ones used (its loader is asked first), which may
+    * be another version of the same library, and the game then runs with a
+    * mix of both. None when it has none.
+    */
+  def shadowed(jar: Path, classes: Vector[String], parent: ClassLoader): Option[String] = {
+    val both = classes.filterNot(n => n.startsWith("META-INF.") || n.endsWith("module-info") || n.endsWith("package-info"))
+      .filter(n => parent.getResource(n.replace('.', '/') + ".class") != null)
+    if(both.isEmpty) None
+    else Some(s"${jar.getFileName} has ${both.size} class(es) that the editor has too (${both.take(3).mkString(", ")}" +
+      s"${if(both.size > 3) ", ..." else ""}): the editor's are used, which may be another version of that library. " +
+      "Give the game the version the editor has, or keep the library out of the editor")
+  }
+
   /** The names of the classes of a jar. */
   def classesOf(jar: Path): Vector[String] =
     try {
@@ -265,6 +301,58 @@ object JarCodeSource {
   def stamp(path: Path): (Long, Long) =
     try (Files.size(path), Files.getLastModifiedTime(path).toMillis)
     catch { case NonFatal(_) => (-1L, -1L) }
+
+  // The locks of the folders of the editors of this process, held while it
+  // runs: what tells another editor that the folder is in use.
+  private val held = java.util.concurrent.ConcurrentHashMap.newKeySet[java.nio.channels.FileChannel]()
+
+  /** A new folder for the copies of the jars, under `tmp`, locked while the
+    * process runs; the folders that editors which ended without deleting
+    * theirs (killed) left are deleted first.
+    */
+  def shadowFolder(tmp: Path, prefix: String = "sgl-editor-code"): Path = {
+    val _ = cleanStale(tmp, prefix)
+    val dir = Files.createTempDirectory(tmp, prefix)
+    val channel = java.nio.channels.FileChannel.open(dir.resolve("lock"), java.nio.file.StandardOpenOption.CREATE,
+      java.nio.file.StandardOpenOption.WRITE)
+    val _ = channel.tryLock()
+    held.add(channel)
+    dir
+  }
+
+  /** Deletes the folders named `prefix*` under `tmp` whose lock no process
+    * holds; one without a lock (of an older editor) once a day old. Returns
+    * those deleted.
+    */
+  def cleanStale(tmp: Path, prefix: String): Vector[Path] = {
+    val dirs =
+      try {
+        val s = Files.list(tmp)
+        try s.iterator.asScala.filter(p => p.getFileName.toString.startsWith(prefix) && Files.isDirectory(p)).toVector
+        finally s.close()
+      } catch { case NonFatal(_) => Vector.empty }
+    dirs.filter { dir =>
+      val lock = dir.resolve("lock")
+      val stale =
+        if(!Files.exists(lock)) {
+          try java.lang.System.currentTimeMillis() - Files.getLastModifiedTime(dir).toMillis > 24L * 3600 * 1000
+          catch { case NonFatal(_) => false }
+        } else
+          try {
+            val channel = java.nio.channels.FileChannel.open(lock, java.nio.file.StandardOpenOption.WRITE)
+            try {
+              val l = channel.tryLock()
+              if(l == null) false else { l.release(); true }
+            } finally channel.close()
+          } catch {
+            // Held by this process.
+            case _: java.nio.channels.OverlappingFileLockException => false
+            case NonFatal(_) => false
+          }
+      if(stale) deleteTree(dir)
+      stale
+    }
+  }
 
   def deleteTree(dir: Path): Unit =
     try if(Files.exists(dir)) {

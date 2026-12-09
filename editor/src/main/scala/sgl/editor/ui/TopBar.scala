@@ -90,7 +90,7 @@ object TopBar {
       gui.tooltip(
         if(ui.code.isBuilding) "Building the game's code..."
         else if(ui.code.canBuild) "Build the game's code and load it (Alt+B)"
-        else "The game's code is linked into the editor: it cannot be built from here")
+        else ui.code.whyNoBuild.getOrElse(""))
       val paused = play.session.exists(_.paused)
       if(gui.toolButton(Icon.Play, "##run project", running && !paused, true)) gui.shortcuts.trigger(ui.runProject)
       gui.tooltip("Run Project (F5)")

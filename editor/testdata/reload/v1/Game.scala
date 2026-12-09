@@ -36,13 +36,39 @@ object Gem {
   given NodeType[Gem] = NodeType.derived
 }
 
+/** How a shape feels: its cases are renamed in the second version. */
+enum Mood {
+  case Calm, Angry
+}
+
+/** A property that changes type in the second version (Float to Vec2), and
+  * an enum whose cases are renamed.
+  */
+class Shape extends Node2D {
+  @exported var size: Float = 1f
+  @exported var mood: Mood = Mood.Calm
+}
+
+object Shape {
+  given NodeType[Shape] = NodeType.derived
+}
+
+/** Made without trouble here; its constructor throws in the second version. */
+class Fragile extends Node2D {
+  @exported var weight: Int = 1
+}
+
+object Fragile {
+  given NodeType[Fragile] = NodeType.derived
+}
+
 /** An object with state: a new version starts from its initial state. */
 object Counter {
   var made = 0
 }
 
 object Types {
-  val registry: NodeRegistry = NodeTypes.builtin ++ NodeTypes.of[(Hero, Gem)]
+  val registry: NodeRegistry = NodeTypes.builtin ++ NodeTypes.of[(Hero, Gem, Shape, Fragile)]
 }
 
 object ReloadProject extends SceneTreeProject {

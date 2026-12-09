@@ -134,6 +134,25 @@ object Dialogs {
       gui.openModal("alert")
     }
 
+    // A save that drops what the game's code could not make: asked first.
+    ui.wantSaveDrops.foreach { target =>
+      ui.wantSaveDrops = None
+      ui.saveDropsTarget = Some(target)
+      gui.openModal("save drops")
+    }
+    val dropping = ui.saveDropsTarget.map((d, _) => s"Saving ${d.title} drops from its file what the game's code no longer " +
+      s"has or cannot read: ${d.dropsOnSave.mkString("; ")}. Unsaved, the scene gets them back from code that has them " +
+      "again. Save anyway?").getOrElse("")
+    gui.messageDialog("save drops", "Please Confirm...", dropping, "Save Anyway", "Cancel") match {
+      case 0 =>
+        ui.saveDropsTarget.foreach { (doc, close) =>
+          if(ui.model.save(doc).isRight && close) ui.closeNow(doc)
+        }
+        ui.saveDropsTarget = None
+      case 1 => ui.saveDropsTarget = None
+      case _ => ()
+    }
+
     if(ui.wantSettings) {
       ui.wantSettings = false
       val s = ui.model.settings
@@ -191,6 +210,7 @@ object Dialogs {
     gui.messageDialog("close scene", "Please Confirm...", s"Save changes to '$closing' before closing?", "Save & Close", "Discard", "Cancel") match {
       case 0 => ui.closeTarget.foreach { doc =>
         if(doc.path.isEmpty) { ui.closeAfterSave = Some(doc); ui.wantSaveAs = Some(doc) }
+        else if(doc.dropsOnSave.nonEmpty) ui.wantSaveDrops = Some((doc, true))
         else if(ui.model.save(doc).isRight) ui.closeNow(doc)
       }
       case 1 => ui.closeTarget.foreach(ui.closeNow)
@@ -203,7 +223,7 @@ object Dialogs {
       case 0 =>
         ui.model.saveAll().foreach(ui.warn)
         if(!ui.model.documents.exists(_.isDirty)) ui.host.quit()
-        else ui.warn("Some scenes were not saved: save them with Save Scene As")
+        else ui.warn("Some scenes were not saved (the Output says why): save them by hand, or Quit without saving")
       case 1 => ui.host.quit()
       case _ => ()
     }

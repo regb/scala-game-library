@@ -143,8 +143,9 @@ _editor_assets_bridge = rule(
 
 def sgl_editor(
         name,
-        project,
-        deps,
+        project = None,
+        deps = [],
+        core_abstract_class = None,
         assets = "assets",
         asset_groups = [],
         assets_provider = None,
@@ -196,7 +197,19 @@ def sgl_editor(
       frame_width: the width of the window at start.
       frame_height: the height of the window at start.
       window_title: the title of the window.
+      core_abstract_class: no longer taken: the editor does not mix the game's
+        app trait in any more. Give `project` instead.
     """
+    if core_abstract_class:
+        fail(("sgl_editor no longer takes core_abstract_class (%s): the editor loads the game's code on its own. " +
+              "Describe the game in an object that extends sgl.engine.scenetree.SceneTreeProject (node types, " +
+              "main scene, stretch, input), return it from the app trait's `project`, and give its fully " +
+              "qualified name as `project`. A GeneratedAssetsProvider in extra_mixins goes to " +
+              "`assets_provider`, the asset groups in data to `asset_groups`.") % core_abstract_class)
+    if not project:
+        fail("sgl_editor needs `project`: the fully qualified name of the game's SceneTreeProject object")
+    if not deps:
+        fail("sgl_editor needs `deps`: the game's code, which holds `project`")
     pkg = package or ("sgl.editor.generated." + native.package_name().replace("/", "_").replace("-", "_"))
     asset_directory = native.package_name() + "/" + assets if native.package_name() else assets
 

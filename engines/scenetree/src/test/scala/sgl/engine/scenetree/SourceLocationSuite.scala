@@ -44,6 +44,17 @@ class SourceLocationSuite extends AnyFunSuite {
     assert(player.signal("died").flatMap(_.source).map(_.line) === Some(lineOf(TestNodesFile, "val died = Signal0()")))
   }
 
+  test("members a trait of another file brings are found in the trait's file; an override in the class's") {
+    val qa = "engines/scenetree/src/test/scala/sgl/engine/scenetree/testnodes/QaNodes.scala"
+    val fix = "engines/scenetree/src/test/scala/sgl/engine/scenetree/testnodes/FixNodes.scala"
+    val strong = NodeType[StrongHealth]
+    assert(strong.source === Some(SourceLocation(fix, lineOf(fix, "class StrongHealth extends Node2D with QaHealth"))))
+    assert(strong.property("hp").flatMap(_.source) === Some(SourceLocation(qa, lineOf(qa, "@exported var hp: Int"))))
+    assert(strong.signal("hurt").flatMap(_.source) === Some(SourceLocation(qa, lineOf(qa, "val hurt = Signal[Int]()"))))
+    assert(strong.slot("heal").flatMap(_.source) === Some(SourceLocation(fix, lineOf(fix, "@slot override def heal()"))))
+    assert(NodeType[QaWithTrait].slot("heal").flatMap(_.source) === Some(SourceLocation(qa, lineOf(qa, "@slot def heal()"))))
+  }
+
   test("built-in types record the file and line of their class") {
     val file = "engines/scenetree/src/main/scala/sgl/engine/scenetree/Nodes2D.scala"
     assert(Sprite2D.nodeType.source === Some(SourceLocation(file, lineOf(file, "class Sprite2D extends Node2D"))))

@@ -40,7 +40,13 @@ final class EditorModel(
   private var loaderValue = makeLoader()
   private var hostValue = TreeHost.headless(viewportSizeValue, loaderValue)
 
-  private def makeLoader(): SceneLoader = new SceneLoader(registryValue, path => files.readText(path), resources)
+  // A value of a scene that the code cannot read any more (its property
+  // changed type) is skipped with a warning, so that the scene still opens.
+  private def makeLoader(registry: NodeRegistry = registryValue): SceneLoader = {
+    val l = new SceneLoader(registry, path => files.readText(path), resources)
+    l.lenientValues = true
+    l
+  }
 
   /** The node types of the game, those of the code loaded last. */
   def registry: NodeRegistry = registryValue
@@ -198,17 +204,19 @@ final class EditorModel(
 
   private def write(doc: SceneDocument, path: String): Either[String, Unit] =
     try {
-      val text = doc.pack().write
+      val data = doc.pack().data
+      val text = data.write
       sceneChanged(Set(path), Set(doc)) {
         files.writeText(path, text)
         watcher.acknowledge()
       }
+      doc.wrote(data)
       doc.history.markSaved()
       conflicts -= path
       log.info(s"Saved $path")
       if(doc.dropsOnSave.nonEmpty) {
         log.warning(s"$path no longer has what the game's code dropped: ${doc.dropsOnSave.mkString("; ")}")
-        doc.dropsOnSave = Vector.empty
+        doc.acceptDrops()
       }
       Right(())
     } catch {
@@ -226,7 +234,7 @@ final class EditorModel(
   private def sceneChanged(paths: Set[String], skip: Set[SceneDocument])(change: => Unit): Unit = {
     val affected = docs.toVector.filter(d => !skip.contains(d) && d.root.isDefined && paths.exists(d.dependsOn))
     val packed = affected.flatMap { d =>
-      try Some(d -> d.pack().data)
+      try Some(d -> d.keptData)
       catch {
         case NonFatal(e) =>
           log.warning(s"${d.title} instances ${paths.mkString(", ")}, which changed, but it cannot be packed to follow it: ${e.getMessage}")
@@ -351,7 +359,7 @@ final class EditorModel(
         val renamedDoc = docs.find(_.path == src)
         val referring = docs.toVector.filter(d => !renamedDoc.contains(d) && d.root.isDefined).flatMap { d =>
           try {
-            val data = d.pack().data
+            val data = d.keptData
             if(data.resources.exists(_.path == src)) Some(d -> moved(data)) else None
           } catch { case NonFatal(_) => None }
         }
@@ -454,7 +462,8 @@ final class EditorModel(
     val dirty = docs.toVector.filter(d => d.isDirty && d.hasText)
     val written = dirty.zipWithIndex.flatMap { (d, i) =>
       try {
-        val text = d.text
+        // With what the game's code dropped: the file still has it.
+        val text = d.keptText
         files.writeText(s"${EditorModel.RecoveryFolder}/$i.scene.json", text)
         Some(d.path -> i)
       } catch { case NonFatal(e) => log.warning(s"Cannot keep the changes of ${d.title}: ${e.getMessage}"); None }
@@ -530,55 +539,86 @@ final class EditorModel(
     * without them and is then unsaved, but Save All leaves it alone (see
     * [[SceneDocument.dropsOnSave]]); a scene with a type the code no longer
     * has keeps its text until code that has it comes
-    * ([[SceneDocument.unloadable]]). Returns each document replaced with the
-    * one that replaces it, for the interface to follow.
+    * ([[SceneDocument.unloadable]]), as does one whose nodes the game's code
+    * throws while it makes them.
+    *
+    * Nothing changes until every scene is made again: a scene with unsaved
+    * changes that cannot be packed (and so cannot be made again) refuses the
+    * new code, which is not taken, rather than losing them (Left). Returns
+    * each document replaced with the one that replaces it, for the interface
+    * to follow.
     */
-  def replaceCode(newRegistry: NodeRegistry, newViewportSize: Vec2, newMainScene: String): Vector[(SceneDocument, SceneDocument)] = {
-    if(play.isRunning) {
-      play.stop()
-      log.info("The game stopped: its code is loaded again")
-    }
+  def replaceCode(newRegistry: NodeRegistry, newViewportSize: Vec2, newMainScene: String)
+      : Either[String, Vector[(SceneDocument, SceneDocument)]] = {
     // Everything is taken from the documents before anything changes.
     final case class Snapshot(doc: SceneDocument, text: Either[String, String], dirty: Boolean,
-      selection: Vector[String], editable: Vector[String])
+      selection: Vector[String], editable: Vector[String]) {
+      // Opened without changes and with values skipped: it stays clean.
+      def dropsMakeDirty: Boolean = doc.isDirty || doc.dropsOnSave.isEmpty
+    }
     val snapshots = docs.toVector.map { d =>
       val text =
         if(!d.hasText) Left("empty")
-        else try Right(d.text) catch { case NonFatal(e) => Left(s"${e.getMessage}") }
-      Snapshot(d, text, d.isDirty, d.selection.map(d.pathOf), d.editableInstances.toVector.filter(d.contains).map(d.pathOf))
+        else try Right(d.keptText) catch { case NonFatal(e) => Left(s"${e.getMessage}") }
+      // A scene whose only change is what code dropped is clean again when
+      // the new code puts it back.
+      val dirty = d.isDirty && !d.dirtyOnlyByCode
+      Snapshot(d, text, dirty, d.selection.map(d.pathOf), d.editableInstances.toVector.filter(d.contains).map(d.pathOf))
     }
-    registryValue = newRegistry
-    viewportSizeValue = newViewportSize
-    mainSceneValue = newMainScene
-    loaderValue = makeLoader()
-    hostValue = TreeHost.headless(viewportSizeValue, loaderValue)
-    Inspection.forget()
-    val cleared = snapshots.count(s => s.doc.history.canUndo || s.doc.history.canRedo)
-    val replaced = snapshots.map { s =>
-      val fresh = s.text match {
-        case Right(text) => SceneDocument.remade(text, s.doc.path, s.dirty, loaderValue, hostValue)
-        case Left("empty") => SceneDocument.empty(loaderValue, hostValue)
-        case Left(why) =>
-          // It could not be packed with the old code: what is on disk.
-          log.error(s"${s.doc.title} could not be packed with the old code ($why): it is read again from its file, " +
-            "and its unsaved changes are lost")
-          files.readText(s.doc.path) match {
-            case Some(text) => SceneDocument.remade(text, s.doc.path, wasDirty = false, loaderValue, hostValue)
-            case None => SceneDocument.empty(loaderValue, hostValue)
+    snapshots.collectFirst { case s if s.dirty && s.text.left.exists(_ != "empty") => s } match {
+      case Some(s) =>
+        Left(s"${s.doc.title} has unsaved changes that cannot be packed (${s.text.left.toOption.get}): the new code is not " +
+          "loaded, as making the scene again would lose them. Undo the change that broke it, then load the code (Project > Reload Game Code)")
+      case None =>
+        if(play.isRunning) {
+          play.stop()
+          log.info("The game stopped: its code is loaded again")
+        }
+        val loader = makeLoader(newRegistry)
+        val host = TreeHost.headless(newViewportSize, loader)
+        val made = mutable.ArrayBuffer.empty[SceneDocument]
+        val replaced =
+          try snapshots.map { s =>
+            val fresh = s.text match {
+              case Right(text) => SceneDocument.remade(text, s.doc.path, s.dirty, loader, host, s.dropsMakeDirty)
+              case Left("empty") => SceneDocument.empty(loader, host)
+              case Left(why) =>
+                // It could not be packed with the old code, and has no
+                // unsaved change: what is on disk.
+                log.warning(s"${s.doc.title} could not be packed with the old code ($why): it is read again from its file")
+                files.readText(s.doc.path) match {
+                  case Some(text) => SceneDocument.remade(text, s.doc.path, wasDirty = false, loader, host)
+                  case None => SceneDocument.empty(loader, host)
+                }
+            }
+            made += fresh
+            fresh.select(s.selection.flatMap(fresh.nodeAt))
+            fresh.editableInstances ++= s.editable.flatMap(fresh.nodeAt)
+            s -> fresh
+          } catch {
+            case NonFatal(e) =>
+              // Nothing was changed: the documents made so far go.
+              made.foreach(_.dispose())
+              throw e
           }
-      }
-      fresh.select(s.selection.flatMap(fresh.nodeAt))
-      fresh.editableInstances ++= s.editable.flatMap(fresh.nodeAt)
-      fresh.unloadable.foreach(why => log.warning(s"${s.doc.title} cannot be made with the new code: $why. " +
-        "It keeps its text, unsaved changes included, until code that can make it is loaded; meanwhile it cannot be edited or saved"))
-      fresh.dropsOnSave.foreach(d => log.warning(s"${s.doc.title}: $d. The file keeps it until you save the scene by hand"))
-      s.doc.dispose()
-      s.doc -> fresh
+        registryValue = newRegistry
+        viewportSizeValue = newViewportSize
+        mainSceneValue = newMainScene
+        loaderValue = loader
+        hostValue = host
+        Inspection.forget()
+        val cleared = snapshots.count(s => s.doc.history.canUndo || s.doc.history.canRedo)
+        replaced.foreach { (s, fresh) =>
+          fresh.unloadable.foreach(why => log.warning(s"${s.doc.title} cannot be made with the new code: $why. " +
+            "It keeps its text, unsaved changes included, until code that can make it is loaded; meanwhile it cannot be edited or saved"))
+          fresh.dropsOnSave.foreach(d => log.warning(s"${s.doc.title}: $d. The file keeps it until you save the scene by hand"))
+          s.doc.dispose()
+        }
+        docs.clear()
+        docs ++= replaced.map(_._2)
+        if(cleared > 0) log.info(s"Undo history cleared in $cleared scene(s): its steps held nodes of the old code")
+        Right(replaced.map((s, fresh) => s.doc -> fresh))
     }
-    docs.clear()
-    docs ++= replaced.map(_._2)
-    if(cleared > 0) log.info(s"Undo history cleared in $cleared scene(s): its steps held nodes of the old code")
-    replaced
   }
 
   /** Undo in the current document. */

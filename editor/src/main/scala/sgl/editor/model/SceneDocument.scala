@@ -1,6 +1,7 @@
 package sgl.editor.model
 
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 import sgl.engine.scenetree._
 
@@ -49,12 +50,36 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
     */
   def unloadable: Option[String] = unloadableValue.map(_._2)
 
-  /** What saving would drop that the file has: values of properties and
-    * connections to slots that the game's code no longer has, found when the
-    * code was loaded again. Until the scene is saved by hand, the file keeps
-    * them, and Save All (as before a run) leaves the scene alone.
+  // What the game's code, loaded again, could not make of the scene: values
+  // of properties and connections, with the nodes they were on, put back
+  // when code that has them is loaded. See keptData.
+  private var residue: SceneDocument.Residue[Node] = SceneDocument.Residue.empty
+  private var dropsValue: Vector[String] = Vector.empty
+  // Whether the scene's only unsaved change was what the code dropped.
+  private var dirtyByCodeOnly = false
+
+  /** What saving would drop that the file has: values of properties (gone,
+    * or of another type now) and connections to slots that the game's code
+    * no longer has, found when the code was loaded again. Until the scene is
+    * saved by hand, the file keeps them, Save All (as before a run) leaves
+    * the scene alone, and code that has them again puts them back
+    * ([[keptData]]).
     */
-  var dropsOnSave: Vector[String] = Vector.empty
+  def dropsOnSave: Vector[String] = dropsValue
+
+  /** Saved by hand: the file no longer has what the code dropped, which is
+    * not put back any more.
+    */
+  private[model] def acceptDrops(): Unit = {
+    dropsValue = Vector.empty
+    residue = SceneDocument.Residue.empty
+    dirtyByCodeOnly = false
+  }
+
+  /** Whether the scene's only unsaved change is what the code dropped, with
+    * no edit since: it is clean again once code that has it puts it back.
+    */
+  def dirtyOnlyByCode: Boolean = dirtyByCodeOnly && isDirty && !history.canUndo && !history.canRedo
 
   /** Instances whose own nodes the Scene dock shows, Godot's "Editable
     * Children" (not saved in the scene: the engine has no field for it).
@@ -228,9 +253,18 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   // ---------------------------------------------------------------------------
   // Saving.
 
-  /** The scene as the engine packs it. */
+  // The resources of the file as it was read or last written: they keep
+  // their ids when it is saved, as Godot keeps them.
+  private var fileResources: Vector[SceneResource] = Vector.empty
+
+  /** The file was written with `data`: its resources keep these ids. */
+  private[model] def wrote(data: SceneData): Unit = fileResources = data.resources
+
+  /** The scene as the engine packs it, its resources with the ids that the
+    * file gives them.
+    */
   def pack(): PackedScene = (root, unloadableValue) match {
-    case (Some(r), _) => loader.pack(r, path)
+    case (Some(r), _) => loader.pack(r, path, fileResources)
     case (None, Some((_, why))) =>
       throw new SceneError(path, None, None, s"the scene cannot be made with the game's code as it is: $why")
     case (None, None) => throw new SceneError(path, None, None, "the scene is empty: create a root node first")
@@ -242,6 +276,45 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
   def text: String = unloadableValue match {
     case Some((kept, _)) if root.isEmpty => kept
     case _ => pack().write
+  }
+
+  /** The scene as it is packed, with what the game's code dropped put
+    * back ([[dropsOnSave]]): what a reload of the code makes it again from,
+    * and what is kept aside for recovery. A value goes back on the node it
+    * was on, wherever that node is now, unless it has another value for it
+    * or is gone.
+    */
+  def keptData: SceneData = {
+    val data = pack().data
+    if(residue.isEmpty) data
+    else SceneDocument.merge(data, residue.values.filter((n, _, _) => contains(n)).map((n, k, j) => (pathOf(n), k, j)),
+      residue.links.filter(l => contains(l._1) && contains(l._3)).map { (from, signal, to, slot, oneShot, deferred) =>
+        SceneConnection(pathOf(from), signal, pathOf(to), slot, oneShot, deferred)
+      }, residue.resources)
+  }
+
+  /** The text of [[keptData]]; for a scene that cannot be made, the text it
+    * was kept with.
+    */
+  def keptText: String = unloadableValue match {
+    case Some((kept, _)) if root.isEmpty => kept
+    case _ => keptData.write
+  }
+
+  // The residue found by paths, on the nodes of the scene now.
+  private def bind(r: SceneDocument.Residue[String]): Unit =
+    residue = SceneDocument.Residue(
+      r.values.flatMap((p, k, j) => nodeAt(p).map(n => (n, k, j))),
+      r.links.flatMap((f, s, t, sl, o, d) => for(a <- nodeAt(f); b <- nodeAt(t)) yield (a, s, b, sl, o, d)),
+      r.resources
+    )
+
+  // What opening the file skipped, kept as a reload's drops are.
+  private def keepSkipped(data: SceneData, warnings: Vector[SceneError]): Unit = {
+    val found = SceneDocument.skipped(data, warnings, path)
+    fileResources = data.resources
+    bind(SceneDocument.Residue(found.map(_._2), Vector.empty, data.resources))
+    dropsValue = found.map(_._1.getMessage)
   }
 
   /** Whether it has a text: a root, or a text kept while it cannot be made. */
@@ -263,14 +336,19 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
     val selectedPaths = selection.map(pathOf)
     val editablePaths = editableInstances.toVector.filter(contains).map(pathOf)
     val wasDirty = isDirty
-    SceneDocument.instantiateLenient(loader, data, path).map { (fresh, dropped) =>
-      setRoot(Some(fresh))
+    val byCodeOnly = dirtyOnlyByCode
+    SceneDocument.instantiateKeeping(loader, data, path).map { made =>
+      setRoot(Some(made.root))
+      fileResources = data.resources
       history.clear()
       if(wasDirty) history.markUnsaved()
+      dirtyByCodeOnly = byCodeOnly
+      bind(made.residue)
+      dropsValue = made.residueMessages
       selected = selectedPaths.flatMap(nodeAt)
       editableInstances.clear()
       editableInstances ++= editablePaths.flatMap(nodeAt)
-      dropped
+      made.dropped
     }
   }
 
@@ -280,6 +358,7 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
     rootNode = None
     selected = Vector.empty
     editableInstances.clear()
+    residue = SceneDocument.Residue.empty
     history.clear()
   }
 
@@ -287,33 +366,110 @@ final class SceneDocument private (initialPath: String, val loader: SceneLoader,
 }
 
 object SceneDocument {
+  /** What the game's code could not make of a scene: values of properties
+    * (on a node `N`, its path or the node itself), connections, and the
+    * resources the values refer to by id.
+    */
+  final case class Residue[N](
+    values: Vector[(N, String, Json)],
+    links: Vector[(N, String, N, String, Boolean, Boolean)],
+    resources: Vector[SceneResource]
+  ) {
+    def isEmpty: Boolean = values.isEmpty && links.isEmpty
+  }
+
+  object Residue {
+    def empty[N]: Residue[N] = Residue(Vector.empty, Vector.empty, Vector.empty)
+  }
+
+  /** A scene made by [[instantiateKeeping]].
+    *
+    * @param residue what this scene's own file has that the code could not
+    *   make, put back by [[SceneDocument.keptData]].
+    * @param residueMessages what the residue is, for the Output and
+    *   [[SceneDocument.dropsOnSave]].
+    * @param dropped what else was dropped: overrides of nodes an instanced
+    *   scene no longer makes, and their connections.
+    * @param warnings everything said, of the instanced scenes too.
+    */
+  final case class Made(root: Node, residue: Residue[String], residueMessages: Vector[String], dropped: Vector[String],
+    warnings: Vector[String])
+
   /** A document made again from its text, as it was in the editor, with
     * other code: what loading the game's code again does to every open
-    * scene. Properties and connections that the code no longer has are
-    * dropped from the nodes ([[dropsOnSave]]) and the document is then
-    * unsaved; a scene with a type the code no longer has keeps its text
-    * ([[unloadable]]). Never throws on what the scene holds.
+    * scene. Properties and connections that the code no longer has, and
+    * values it cannot read any more, are dropped from the nodes but kept
+    * aside ([[dropsOnSave]], [[keptData]]), and the document is then
+    * unsaved; a scene with a type the code no longer has, or whose nodes the
+    * game's code fails to make, keeps its text ([[unloadable]]). Never
+    * throws on what the scene holds.
     *
-    * @param wasDirty whether it had unsaved changes.
+    * @param wasDirty whether it had unsaved changes, besides what code
+    *   dropped before ([[dirtyOnlyByCode]]).
+    * @param dropsMakeDirty whether what is dropped is an unsaved change: not
+    *   for a scene that was opened, without changes, with values skipped.
     */
-  def remade(text: String, path: String, wasDirty: Boolean, loader: SceneLoader, host: TreeHost): SceneDocument = {
+  def remade(text: String, path: String, wasDirty: Boolean, loader: SceneLoader, host: TreeHost,
+      dropsMakeDirty: Boolean = true): SceneDocument = {
     val doc = new SceneDocument(path, loader, host)
     val made =
-      try instantiateLenient(loader, loader.parse(text, path).data, path)
+      try instantiateKeeping(loader, loader.parse(text, path).data, path)
       catch { case e: SceneError => Left(e.getMessage) }
     made match {
-      case Right((root, dropped)) =>
-        doc.setRoot(Some(root))
-        doc.dropsOnSave = dropped
-        doc.loadWarnings = dropped
+      case Right(m) =>
+        doc.setRoot(Some(m.root))
+        doc.fileResources = m.residue.resources
+        doc.bind(m.residue)
+        doc.dropsValue = m.residueMessages ++ m.dropped
+        doc.loadWarnings = m.warnings
         doc.history.markSaved()
-        if(wasDirty || dropped.nonEmpty) doc.history.markUnsaved()
+        val dropsDirty = dropsMakeDirty && doc.dropsValue.nonEmpty
+        if(wasDirty || dropsDirty) doc.history.markUnsaved()
+        doc.dirtyByCodeOnly = !wasDirty && dropsDirty
       case Left(why) =>
         doc.unloadableValue = Some((text, why))
         doc.history.markSaved()
         if(wasDirty) doc.history.markUnsaved()
     }
     doc
+  }
+
+  /** `data` with values and connections put back, the resources that the
+    * values refer to (by the ids of `resources`) listed after its own.
+    */
+  def merge(data: SceneData, values: Vector[(String, String, Json)], links: Vector[SceneConnection],
+      resources: Vector[SceneResource]): SceneData = {
+    val listed = mutable.ArrayBuffer.from(data.resources)
+    def idOf(r: SceneResource): Int = listed.find(l => l.kind == r.kind && l.path == r.path) match {
+      case Some(l) => l.id
+      case None =>
+        val id = (listed.map(_.id) :+ 0).max + 1
+        listed += SceneResource(id, r.kind, r.path)
+        id
+    }
+    // A resource is referred to as {"res": id}, as the codecs write it.
+    def remap(json: Json): Json = json match {
+      case Json.Obj(Vector(("res", Json.Num(id)))) =>
+        resources.find(_.id == id.toInt).map(r => Json.obj("res" -> Json.Num(idOf(r)))).getOrElse(json)
+      case Json.Obj(fields) => Json.Obj(fields.map((k, v) => k -> remap(v)))
+      case Json.Arr(items) => Json.Arr(items.map(remap))
+      case other => other
+    }
+    val nodes = mutable.ArrayBuffer.from(data.nodes)
+    values.foreach { (path, key, json) =>
+      nodes.indexWhere(_.path == path) match {
+        case i if i >= 0 =>
+          if(!nodes(i).props.exists(_._1 == key)) nodes(i) = nodes(i).copy(props = nodes(i).props :+ (key -> remap(json)))
+        case _ =>
+          // A node made by an instance, without an override yet: after its
+          // parent, as any node.
+          val slash = path.lastIndexOf('/')
+          val (parent, name) = if(slash < 0) (".", path) else (path.substring(0, slash), path.substring(slash + 1))
+          nodes += SceneNode(name, Some(parent), props = Vector(key -> remap(json)))
+      }
+    }
+    val connections = data.connections ++ links.distinct.filterNot(data.connections.contains)
+    SceneData(listed.toVector, nodes.toVector, connections)
   }
 
   /** A new scene without nodes, Godot's "New Scene". */
@@ -326,31 +482,73 @@ object SceneDocument {
   def open(path: String, loader: SceneLoader, host: TreeHost): SceneDocument = {
     // Read again: the file may have changed since the loader kept it.
     loader.forget(path)
-    val (root, warnings) = loader.loadScene(path).instantiateWithWarnings()
+    val scene = loader.loadScene(path)
+    val (root, warnings) = scene.instantiateWithWarnings()
     val doc = new SceneDocument(path, loader, host)
     doc.loadWarnings = warnings.map(_.getMessage)
     doc.setRoot(Some(root))
+    doc.keepSkipped(scene.data, warnings)
     doc.history.markSaved()
     doc
   }
+
+  // The values of this scene's own file that were skipped (a property the
+  // type no longer has, a value it cannot read): saving drops them, so Save
+  // All leaves the scene alone, and code that has them again puts them back.
+  private def skipped(data: SceneData, warnings: Vector[SceneError], path: String): Vector[(SceneError, (String, String, Json))] =
+    warnings.flatMap { w =>
+      (w.nodePath, w.property) match {
+        case (Some(p), Some(k)) if w.file == path =>
+          data.nodes.find(_.path == p).flatMap(_.props.collectFirst { case (key, v) if key == k => v }).map(v => w -> (p, k, v))
+        case _ => None
+      }
+    }
 
   /** Instantiates a scene, dropping what cannot be made any more: the
     * overrides of a node that an instanced scene no longer has, and the
     * connections of the nodes dropped. Returns the root and what was dropped,
     * or the error that left nothing to make.
     */
-  def instantiateLenient(loader: SceneLoader, data: SceneData, path: String): Either[String, (Node, Vector[String])] = {
+  def instantiateLenient(loader: SceneLoader, data: SceneData, path: String): Either[String, (Node, Vector[String])] =
+    instantiateKeeping(loader, data, path).map(m => (m.root, m.warnings))
+
+  /** Instantiates a scene with the game's code as it is, dropping what it
+    * cannot make, as Godot does: values of properties that the types no
+    * longer have or cannot read (a property of another type now, an enum
+    * case renamed), and connections whose signal or slot is gone or does not
+    * fit, kept in the [[Made.residue]]; and the overrides of nodes that an
+    * instanced scene no longer makes. A type that is gone, or game code that
+    * throws while a node is made, leaves nothing to make: the error.
+    */
+  def instantiateKeeping(loader: SceneLoader, data: SceneData, path: String): Either[String, Made] = {
     var current = data
+    val values = Vector.newBuilder[(String, String, Json)]
+    val links = Vector.newBuilder[SceneConnection]
+    val messages = Vector.newBuilder[String]
     var dropped = Vector.empty[String]
-    var result: Option[Either[String, (Node, Vector[String])]] = None
+    var result: Option[Either[String, Made]] = None
     var attempts = 0
+    def valueOf(nodePath: String, key: String): Option[Json] =
+      current.nodes.find(_.path == nodePath).flatMap(_.props.collectFirst { case (k, v) if k == key => v })
     while(result.isEmpty) {
       attempts += 1
       try {
         val (root, warnings) = loader.scene(current, path).instantiateWithWarnings()
-        result = Some(Right((root, dropped ++ warnings.map(_.getMessage))))
+        // A property that the type no longer has, a value it cannot read,
+        // in this scene's own file.
+        val found = skipped(current, warnings, path)
+        val own = found.map(_._1)
+        found.foreach { (w, value) =>
+          values += value
+          messages += w.getMessage
+        }
+        val residueMessages = messages.result()
+        val residue = Residue[String](values.result(),
+          links.result().map(c => (c.from, c.signal, c.to, c.slot, c.oneShot, c.deferred)), data.resources)
+        val said = residueMessages ++ dropped ++ warnings.filterNot(own.contains).map(_.getMessage)
+        result = Some(Right(Made(root, residue, residueMessages, dropped, said)))
       } catch {
-        case e: SceneError if attempts < 100 =>
+        case e: SceneError if attempts < 1000 =>
           val connection = current.connections.find(c => e.getMessage.contains(s"${c.from}.${c.signal} -> ${c.to}.${c.slot}"))
           // Only what this scene adds to or changes in an instanced one is
           // dropped: an override, a node whose parent is gone. A node that
@@ -358,20 +556,34 @@ object SceneDocument {
           def droppable(p: String): Boolean = current.nodes.find(_.path == p).exists { n =>
             (n.nodeType.isEmpty && n.instance.isEmpty) || e.detail.startsWith("the parent '")
           }
-          (e.nodePath, connection) match {
-            case (Some(p), _) if p != "." && droppable(p) =>
+          (e.nodePath, e.property, connection) match {
+            // A value that the code cannot read any more: of another type.
+            case (Some(p), Some(k), _) if e.file == path && valueOf(p, k).isDefined =>
+              values += ((p, k, valueOf(p, k).get))
+              messages += e.getMessage
+              current = current.copy(nodes = current.nodes.map(n =>
+                if(n.path == p) n.copy(props = n.props.filterNot(_._1 == k)) else n))
+            case (Some(p), _, _) if p != "." && droppable(p) =>
               def under(q: String): Boolean = q == p || q.startsWith(p + "/")
               current = current.copy(
                 nodes = current.nodes.filterNot(n => under(n.path)),
                 connections = current.connections.filterNot(c => under(c.from) || under(c.to))
               )
               dropped :+= e.getMessage
-            case (None, Some(c)) =>
+            case (None, _, Some(c)) =>
               current = current.copy(connections = current.connections.filterNot(_ == c))
-              dropped :+= e.getMessage
+              // Its two ends are there: what does not fit is of the code.
+              if(e.detail.endsWith(s"no node '${c.from}'") || e.detail.endsWith(s"no node '${c.to}'")) dropped :+= e.getMessage
+              else {
+                links += c
+                messages += e.getMessage
+              }
             case _ => result = Some(Left(e.getMessage))
           }
         case e: SceneError => result = Some(Left(e.getMessage))
+        // The game's code failed while a node was made or set.
+        case NonFatal(e) => result = Some(Left(s"the game's code failed while making it: $e"))
+        case e: LinkageError => result = Some(Left(s"the game's code failed while making it: $e"))
       }
     }
     result.get
@@ -379,9 +591,12 @@ object SceneDocument {
 
   /** A document of a scene given as text, not saved anywhere yet. */
   def fromText(text: String, path: String, loader: SceneLoader, host: TreeHost): SceneDocument = {
-    val root = loader.parse(text, path).instantiate()
+    val scene = loader.parse(text, path)
+    val (root, warnings) = scene.instantiateWithWarnings()
     val doc = new SceneDocument(path, loader, host)
+    doc.loadWarnings = warnings.map(_.getMessage)
     doc.setRoot(Some(root))
+    doc.keepSkipped(scene.data, warnings)
     doc.history.markSaved()
     doc
   }

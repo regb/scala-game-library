@@ -99,5 +99,12 @@ object ExternalEditor {
     * argument, spaces and all.
     */
   def expand(template: String, file: String, line: Int, column: Int): Vector[String] =
-    split(template).map(_.replace("{file}", file).replace("{line}", line.toString).replace("{col}", column.toString))
+    // In one pass: a file named a{line}.scala stays so.
+    split(template).map(arg => Placeholder.replaceAllIn(arg, m => java.util.regex.Matcher.quoteReplacement(m.group(1) match {
+      case "file" => file
+      case "line" => line.toString
+      case _ => column.toString
+    })))
+
+  private val Placeholder = """\{(file|line|col)\}""".r
 }

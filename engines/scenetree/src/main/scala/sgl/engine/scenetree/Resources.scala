@@ -83,6 +83,14 @@ final class SceneLoader(
     */
   var onWarning: SceneError => Unit = _ => ()
 
+  /** Whether a value that its property cannot read (the property changed
+    * type since the scene was saved, an enum case was renamed) is skipped
+    * with a warning, as a property the type does not have is, rather than
+    * failing the scene: what an editor needs to open a scene after such a
+    * change. A game keeps the default, and fails.
+    */
+  var lenientValues: Boolean = false
+
   /** A scene by kind `Scene`, anything else through `resources`. */
   def load(kind: String, path: String): Either[String, Any] =
     if(kind == ResourceKinds.Scene) {
@@ -120,6 +128,13 @@ final class SceneLoader(
     * [[PackedScene.pack]].
     */
   def pack(root: Node, path: String = ""): PackedScene = scene(ScenePacker.pack(root, path, this), path)
+
+  /** [[pack]], the resources of `keep` (those of the file the scene was
+    * read from) keeping their ids, as Godot keeps them: saving a scene
+    * changes only what changed.
+    */
+  def pack(root: Node, path: String, keep: Vector[SceneResource]): PackedScene =
+    scene(ScenePacker.pack(root, path, this, keep), path)
 }
 
 object SceneLoader {

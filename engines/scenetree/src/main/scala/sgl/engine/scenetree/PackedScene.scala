@@ -427,7 +427,9 @@ final class PackedScene private[scenetree] (val data: SceneData, val path: Strin
           // Godot drops what it does not know, so that a scene still opens
           // after a property of its classes was renamed or removed.
           case None => warn(new SceneError(path, Some(nodePath), Some(key), s"${nodeType.name} has no property '$key'"))
-          case Some(property) => property.decodeInto(node, value, decode).left.foreach(message => fail(message, Some(key)))
+          case Some(property) => property.decodeInto(node, value, decode).left.foreach { message =>
+            if(loader.lenientValues) warn(new SceneError(path, Some(nodePath), Some(key), message)) else fail(message, Some(key))
+          }
         }
       }
       entry.groups.foreach(node.addToGroup(_, persistent = true))
@@ -493,15 +495,26 @@ object PackedScene {
   *  - persistent groups and unique names are saved, and persistent
   *    connections whose two ends are saved, once each, except those an
   *    instanced or inherited scene made itself;
-  *  - resources are numbered in the order they are first met.
+  *  - resources are numbered in the order they are first met, but those of
+  *    `keep` (the resources of the file the scene was read from), which keep
+  *    their ids, as Godot keeps them: a new resource takes an id after them.
+  *    They are listed by id.
   */
 private[scenetree] object ScenePacker {
 
-  def pack(root: Node, path: String, loader: SceneLoader): SceneData = {
+  def pack(root: Node, path: String, loader: SceneLoader, keep: Vector[SceneResource] = Vector.empty): SceneData = {
     val registry = loader.registry
     val resourceIds = mutable.LinkedHashMap.empty[(String, String), Int]
+    val kept = keep.iterator.map(r => (r.kind, r.path) -> r.id).toMap
+    var nextId = (keep.iterator.map(_.id) ++ Iterator(0)).max + 1
     def resourceId(kind: String, resourcePath: String): Int =
-      resourceIds.getOrElseUpdate((kind, resourcePath), resourceIds.size + 1)
+      resourceIds.getOrElseUpdate((kind, resourcePath), kept.get((kind, resourcePath)) match {
+        case Some(id) => id
+        case None if keep.isEmpty => resourceIds.size + 1
+        case None =>
+          nextId += 1
+          nextId - 1
+      })
     val encode = new EncodeContext {
       def resourceRef(kind: String, resourcePath: String): Json =
         Json.obj("res" -> Json.Num(resourceId(kind, resourcePath)))
@@ -690,7 +703,7 @@ private[scenetree] object ScenePacker {
 
     val nodes = entries.result()
     val resources = resourceIds.iterator.map { case ((kind, resourcePath), id) => SceneResource(id, kind, resourcePath) }.toVector
-    SceneData(resources, nodes, connections.toVector)
+    SceneData(resources.sortBy(_.id), nodes, connections.toVector)
   }
 }
 

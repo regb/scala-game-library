@@ -1,7 +1,7 @@
 package sgl.editor.code
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, InvalidPathException, Path, Paths}
 
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
@@ -20,24 +20,33 @@ final class SourceFiles(val workspace: Option[Path]) {
     * under `external/`), or gone.
     */
   def resolve(file: String): Either[String, Path] = {
-    val named = Paths.get(file)
-    val candidate =
-      if(named.isAbsolute) Right(named)
-      else if(file.startsWith("external/") || file.startsWith("../"))
+    val named =
+      try Right(Paths.get(file))
+      catch { case _: InvalidPathException => Left(s"'$file' is not a path") }
+    val candidate = named.flatMap { n =>
+      if(file.startsWith("external/") || file.startsWith("../"))
         Left(s"$file is in another repository, not in the workspace")
       else workspace match {
-        case Some(root) => Right(root.resolve(file).normalize())
+        // Only a file of the workspace: a line of a build, which anything
+        // can print, must not open another one (`game/../../x`, `/etc/x`).
+        case Some(ws) =>
+          val root = ws.toAbsolutePath.normalize()
+          val p = (if(n.isAbsolute) n else root.resolve(n)).normalize()
+          if(p.startsWith(root)) Right(p) else Left(s"$file is not in the workspace")
         case None => Left(s"the workspace is unknown (BUILD_WORKSPACE_DIRECTORY is not set): $file cannot be found")
       }
+    }
     candidate.flatMap(p => if(Files.isRegularFile(p)) Right(p) else Left(s"$file is not in the workspace"))
   }
 
-  /** The lines of a file. */
+  /** The lines of a file, its tabs as spaces (to the next multiple of
+    * [[TabSize]]), which the editor's font does not draw.
+    */
   def read(path: Path): Either[String, Vector[String]] =
-    try Right(new String(Files.readAllBytes(path), StandardCharsets.UTF_8).split("\r?\n", -1).toVector match {
+    try Right(new String(Files.readAllBytes(path), StandardCharsets.UTF_8).split("\r\n|\r|\n", -1).toVector match {
       // A last line break does not make a line.
-      case lines if lines.size > 1 && lines.last.isEmpty => lines.init
-      case lines => lines
+      case lines if lines.size > 1 && lines.last.isEmpty => lines.init.map(SourceFiles.expandTabs)
+      case lines => lines.map(SourceFiles.expandTabs)
     })
     catch { case NonFatal(e) => Left(s"Cannot read $path: ${e.getMessage}") }
 
@@ -55,6 +64,19 @@ final class SourceFiles(val workspace: Option[Path]) {
 }
 
 object SourceFiles {
+  /** The columns between two tab stops. */
+  val TabSize = 4
+
+  def expandTabs(line: String): String =
+    if(line.indexOf('\t') < 0) line
+    else {
+      val out = new StringBuilder
+      line.foreach { c =>
+        if(c == '\t') out.append(" " * (TabSize - out.length % TabSize)) else out.append(c)
+      }
+      out.toString
+    }
+
   /** The workspace that `bazel run` gives in `BUILD_WORKSPACE_DIRECTORY`. */
   def fromEnvironment(env: String => Option[String] = sys.env.get): SourceFiles =
     new SourceFiles(env("BUILD_WORKSPACE_DIRECTORY").filter(_.nonEmpty).map(Paths.get(_).toAbsolutePath.normalize()))

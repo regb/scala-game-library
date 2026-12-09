@@ -141,7 +141,7 @@ class CodeUiSuite extends AnyFunSuite {
     assert(dir === d.root)
     assert(d.f.code.isBuilding)
     d.finishBuild()
-    assert(d.f.code.buildState === BuildState.Failed(1, 4))
+    assert(d.f.code.buildState === BuildState.Failed(1, 2))
     val linked = d.f.log.lines.filter(_.location.isDefined)
     assert(linked.map(_.location.get) ===
       Vector(SourceLocation("editor/testdata/broken_tmp/Game.scala", 7), SourceLocation("editor/testdata/broken_tmp/Game.scala", 8)))
@@ -286,7 +286,8 @@ class CodeUiSuite extends AnyFunSuite {
     d.frame(2)
     val ref = new WeakReference(d.f.code.current.classLoader.get)
     d.f.version = "v2"
-    d.f.code.requestReload("test")
+    // Loaded at once (a reload asked for while the game runs waits for its end).
+    val _ = d.ui.reloadCode("test")
     d.frame(3)
     ref
   }

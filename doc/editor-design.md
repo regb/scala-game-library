@@ -499,7 +499,12 @@ The editor opens a location two ways, both always there:
 They are reached from the script icon of a node of a game type in the Scene dock, Open Script and
 Open Script in External Editor in its context menu (any type, the engine's included), a double
 click on a connection in the Node dock (the slot's line) and a double click on a line of the Output
-that names a file (a compiler error). A file outside the workspace is refused with a message.
+that names a file (a compiler error). A file outside the workspace is refused with a message, and
+"outside" is checked after `..` is resolved and for absolute paths too: a line of a build, which
+anything can print, opens nothing but a file of the workspace. The external editor's command is run
+without a shell, the file one argument; `{file}`, `{line}` and `{col}` are replaced in one pass, so a
+file name holding `{line}` stays as it is. The Script screen shows tabs as spaces (stops of 4) and
+takes `\r\n`, `\r` and `\n` as line ends.
 
 ### The game's code, loaded on its own
 
@@ -531,7 +536,11 @@ reflection in the engine.
 
 At start, and at each reload, the editor copies the jars (so that a build writing them is no harm),
 loads them in a `URLClassLoader` whose parent is the editor's own (the engine's classes are shared),
-and gets the project object by name. It reads the jars through the runfiles: those are symbolic
+and gets the project object by name. The parent is asked first, so a class that both have is the
+editor's: a game jar with such classes (a library the editor has too, maybe at another version) is
+named in the Output. The copies go to a temporary folder locked while the editor runs; the folders
+of editors that were killed are deleted at the next start. The old `sgl_editor(core_abstract_class
+= ...)` fails at loading time with what to write instead. It reads the jars through the runfiles: those are symbolic
 links into `bazel-out`, which a later build writes, so the running editor sees the new jars
 (verified: a `bazel build //engines/scenetree/examples/dodge:core` from a terminal reloaded the
 open editor); a jar listed by a newer manifest but missing from the runfiles is found in the
@@ -547,31 +556,64 @@ jars that changed and then stayed the same for half a second are loaded. A `baze
 the editor under `bazel run` is not blocked by Bazel's lock (`bazel run` releases it before starting
 the program; verified with the editor's own build runner, 2.2 s for a build with nothing to do).
 
-A reload waits until no dialog is open and no mouse button is held (a drag holds nodes), then:
+A reload waits until no dialog is open and no mouse button is held (a drag holds nodes), and while
+the game runs, until it stops: a build from a terminal or the Build button does not end a play
+session (the Output says the new code waits). Play, which restarts the game anyway, takes the new
+code first. Then the reload:
 
-1. stops Play (Output says so);
-2. takes the text of every open scene (`SceneDocument.text`), whether it is unsaved, its selection
-   and editable instances by node path;
-3. loads the new jars; if that fails (no project object, an exception while making the registry, a
-   missing class) the old code stays and the Output says why; the same jars are not tried again
-   until they change;
-4. makes every document again from its text with the new types (`SceneDocument.remade`); the
-   cameras follow; undo histories are cleared (their commands hold old nodes) and the Output says
-   so; the node clipboard is emptied; the toolkit's trees forget their rows; the Output lists what
-   changed (types added and removed, properties, signals and slots);
+1. takes the text of every open scene with what earlier code dropped put back
+   (`SceneDocument.keptText`), whether it is unsaved, its selection and editable instances by node
+   path. A scene with unsaved changes that cannot be packed (a node an instance makes, renamed by a
+   tool script) stops the reload there, before anything changed: making it again would lose them;
+2. loads the new jars; if that fails (no project object, an exception while making the registry, a
+   missing class, a jar half written) the old code stays and the Output says why; the same jars are
+   not tried again until they change;
+3. makes every document again from its text with the new types (`SceneDocument.remade`), all of
+   them before any is replaced: if anything throws, the model is as it was. Game code that throws
+   while a node is made (its constructor, a setter) makes that one scene keep its text, as a missing
+   type does;
+4. stops Play (Output says so), swaps the documents in; the cameras follow; undo histories are
+   cleared (their commands hold old nodes) and the Output says so; the node clipboard is emptied;
+   the toolkit's trees forget their rows; the Output lists what changed (types added and removed,
+   properties, signals and slots);
 5. closes the old loader and deletes its copies, and names any thread still running classes of the
    old jars.
 
-What the new code does not have is never lost silently. A property or a connection to a slot that
-is gone is dropped from the nodes as Godot does, but the document is then unsaved, the Output says
-what saving would drop, and Save All (which runs before Play) leaves that scene alone: only a save
-by hand writes it. A scene with a type that is gone is not made at all: it keeps its text, unsaved
-changes included, shows why in the Scene dock and the viewport, cannot be saved, and comes back
-when code that has the type is loaded, as Godot keeps a `MissingNode`.
+What the new code does not have is never lost, silently or not. A value of a property that is gone,
+or that the property cannot read any more (it changed type, an enum case was renamed), and a
+connection whose slot or signal is gone or no longer fits, are dropped from the nodes as Godot does
+but kept aside by the document, on the node they were on (a rename or a move since is followed; a
+node deleted since takes them with it). The document is then unsaved, the Output says what saving
+would drop, and Save All (which runs before Play, and by Save & Quit) leaves that scene alone. When
+code that has them again is loaded, they are put back, and a scene whose only change was what the
+code dropped is clean again. A save by hand drops them for good, after a dialog that lists them.
+Opening a scene with such values (the editor's scene loader skips a value it cannot read with a
+warning, `SceneLoader.lenientValues`, where a game fails) keeps them the same way, without making the
+scene unsaved. The scenes kept aside for recovery have them too. A scene with a type that is gone is
+not made at all: it keeps its text, unsaved changes included, shows why in the Scene dock and the
+viewport, cannot be saved, and comes back when code that has the type is loaded, as Godot keeps a
+`MissingNode`; so does a scene that instances it. A reload with the same code leaves every scene's
+text byte for byte as it was, and whether it is unsaved.
+
+Saving keeps the ids of the resources the file gives them, as Godot does, and lists them by id; a
+new resource takes the next free id. A scene opened and saved without a change is the same file.
+(Before, resources were numbered again in the order first met, which reordered them in a file
+written by hand: what the dodge `main.scene.json` showed.)
 
 **Play builds first** by default (Editor Settings > Build Before Play), as Godot does for C#: the
-scene runs once the build is done and the new code loaded, and not if the build fails. A build with
-nothing to do took 0.7 to 1.3 s here, which is why it is on.
+scene runs once the build is done and the new code loaded, and not if the build fails or the new
+code cannot be loaded (it would run the old code as if it were the new). A build with nothing to do
+took 0.7 to 1.3 s here, which is why it is on.
+
+The error count of a failed build is the compiler's (Bazel's own `ERROR:` lines when there is none,
+never its summary lines). The Output finds the file of an error in scalac's, Bazel's and javac's
+forms even when the path has spaces (a workspace under `My Games/`). Cancel Build asks the build to
+stop; a second Cancel kills it. A build whose program ended is over within a second and a half even
+if a process it started still holds its output. A build program that is not installed says so
+(the editor started from a desktop launcher may not have `bazel` on its `PATH`); without
+`BUILD_WORKSPACE_DIRECTORY` the Build button says that the workspace is unknown, not that the code
+is linked in. The manifest is read again at most four times a second (the interface asked for it at
+every frame).
 
 Measured on dodge: a reload takes 100 to 200 ms. The watch costs a `stat` of two jars and a read of
 the manifest once a second.
@@ -597,5 +639,15 @@ thread: threads it starts later (the future pool that loads assets) would inheri
 - Code that registers game objects in engine-wide state (an `object` of the engine) keeps the old
   classes; none does in the engine today.
 - The Script screen is read only, without highlighting or search.
+- The watch loads jars that stayed the same for half a second: a build from a terminal that writes
+  the jars of two targets further apart than that is loaded twice, the first time with a mix of old
+  and new jars. Nothing is lost (what the mix cannot make is kept aside, see above), but the Output
+  shows the intermediate reload.
+- Opening a scene with an override of a node that an instanced scene no longer makes still fails.
+  A reload drops such an override (Save All then leaves the scene alone until a save by hand); a
+  change of the instanced scene while the scene is open drops it as Godot does, and saving writes
+  the scene without it. Such overrides are not code, and are not put back.
+- `.sgl-editor/settings.json` (out of version control) holds the build and external editor
+  commands, which the editor runs: as trusted as the BUILD files a build runs anyway.
 - `sgl_editor` targets the JVM: everything about class loaders, processes and files is in
   `editor/`; the engine still builds for Scala.js and Scala Native.

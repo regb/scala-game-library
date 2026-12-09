@@ -42,7 +42,9 @@ class CommandsSuite extends AnyFunSuite {
 
   test("an opened scene packs as the engine writes it, and is clean") {
     val (m, doc) = openMain()
-    val engineText = m.loader.pack(m.loader.loadScene("scenes/main.scene.json").instantiate(), "scenes/main.scene.json").write
+    // As the engine packs it, the resources with the ids of the file.
+    val file = m.loader.loadScene("scenes/main.scene.json")
+    val engineText = m.loader.pack(file.instantiate(), "scenes/main.scene.json", file.data.resources).write
     assert(doc.text === engineText)
     assert(!doc.isDirty)
     assert(doc.isInstance(node(doc, "Coin1")))
@@ -184,7 +186,8 @@ class CommandsSuite extends AnyFunSuite {
     val coin = node(doc, "Coin")
     assert(coin.asInstanceOf[Node2D].position === Vec2(7, 8))
     assert(doc.isInstance(coin))
-    assert(doc.text.contains("\"name\": \"Coin\", \"instance\": {\"res\": 2}, \"parent\": \".\""))
+    // The id the file gives the coin scene.
+    assert(doc.text.contains("\"name\": \"Coin\", \"instance\": {\"res\": 1}, \"parent\": \".\""))
     assert(SceneEdits.instanceScene(doc, "scenes/main.scene.json").isLeft)
     assert(SceneEdits.instanceScene(doc, "scenes/missing.scene.json").isLeft)
   }

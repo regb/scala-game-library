@@ -6,7 +6,7 @@ import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 
 import sgl.editor.model.{EditorModel, LogLevel, LogLine, SceneDocument}
-import sgl.engine.scenetree.{NodeRegistry, NodeType, SourceLocation}
+import sgl.engine.scenetree.{NodeRegistry, NodeType, PropertyKind, SourceLocation}
 import sgl.geometry.Vec2
 
 /** What a load of new code changed, for the Output panel and the interface.
@@ -56,6 +56,7 @@ final class GameCode(
   private var running: Option[RunningBuild] = None
   private var state: BuildState = BuildState.Idle
   private var buildErrors = 0
+  private var bazelErrors = 0
   // The jars as last seen by the watch, and since when they are so.
   private var observed: Map[Path, (Long, Long)] = initial.stamps
   private var quietSince = 0.0
@@ -103,29 +104,36 @@ final class GameCode(
         failedStamps = None
         val changes = GameCode.compare(old.project.nodeTypes, fresh.project.nodeTypes)
         val project = fresh.project
+        // The model is made again before anything is dropped, so an error
+        // there leaves the old code in place.
         val replaced =
           try model.replaceCode(project.nodeTypes, GameCode.viewportOf(project), project.mainScene)
-          catch {
-            case NonFatal(e) =>
-              // The model is made again before anything is dropped, so an
-              // error there leaves the old code in place.
-              fresh.close()
-              val message = s"The new code cannot make the open scenes: ${JarCodeSource.rootCause(e)}"
-              model.log.error(message)
-              return Left(message)
-          }
-        currentValue = fresh
-        observed = fresh.stamps
-        warnIfLinked(fresh)
-        old.close()
-        val threads = GameCode.threadsOf(old)
-        val millis = (java.lang.System.nanoTime() - started) / 1000000L
-        val summary = if(changes.isEmpty) "no node type, property, signal or slot changed" else changes.mkString("; ")
-        model.log.info(s"Reloaded the game's code (generation ${fresh.generation}) in $millis ms: $summary")
-        threads.foreach(t => model.log.warning(s"The thread '$t', started by the old code, still runs: it keeps the old " +
-          "classes in memory and runs the old code until it ends"))
-        Right(ReloadReport(fresh.generation, millis, changes, replaced, threads))
+          catch { case NonFatal(e) => Left(s"The new code cannot make the open scenes: ${JarCodeSource.rootCause(e)}") }
+        replaced match {
+          case Left(message) =>
+            fresh.close()
+            failedStamps = Some(stampsNow())
+            model.log.error(message)
+            Left(message)
+          case Right(replaced) => loaded(old, fresh, changes, replaced, started)
+        }
     }
+  }
+
+  private def loaded(old: LoadedCode, fresh: LoadedCode, changes: Vector[String],
+      replaced: Vector[(SceneDocument, SceneDocument)], started: Long): Either[String, ReloadReport] = {
+    currentValue = fresh
+    observed = fresh.stamps
+    warnIfLinked(fresh)
+    fresh.warnings.foreach(w => model.log.warning(w))
+    old.close()
+    val threads = GameCode.threadsOf(old)
+    val millis = (java.lang.System.nanoTime() - started) / 1000000L
+    val summary = if(changes.isEmpty) "no node type, property, signal or slot changed" else changes.mkString("; ")
+    model.log.info(s"Reloaded the game's code (generation ${fresh.generation}) in $millis ms: $summary")
+    threads.foreach(t => model.log.warning(s"The thread '$t', started by the old code, still runs: it keeps the old " +
+      "classes in memory and runs the old code until it ends"))
+    Right(ReloadReport(fresh.generation, millis, changes, replaced, threads))
   }
 
   private def warnIfLinked(code: LoadedCode): Unit = code.classLoader.foreach { l =>
@@ -141,9 +149,21 @@ final class GameCode(
   /** Whether the code can be built from the editor: it comes from a build,
     * and the workspace is known.
     */
-  def canBuild: Boolean = source.buildLabels.nonEmpty && sources.workspace.isDefined
+  def canBuild: Boolean = whyNoBuild.isEmpty
 
   def buildState: BuildState = state
+
+  /** Why the code cannot be built from the editor, if it cannot: for the
+    * tooltip of the Build button.
+    */
+  def whyNoBuild: Option[String] =
+    if(source.buildLabels.isEmpty) {
+      if(source.watched().isEmpty) Some("The game's code is linked into the editor: it cannot be built from here")
+      else Some("The game's code names no target to build")
+    } else if(sources.workspace.isEmpty) {
+      Some("The workspace is unknown (BUILD_WORKSPACE_DIRECTORY is not set: the editor was not started with bazel run): " +
+        "build the game's code from a terminal, the editor loads it when its jars change")
+    } else None
 
   def isBuilding: Boolean = running.isDefined
 
@@ -153,10 +173,7 @@ final class GameCode(
     */
   def build(now: Double): Either[String, Unit] =
     if(running.isDefined) Left("A build is running")
-    else if(!canBuild) Left(sources.workspace match {
-      case None => "Cannot build: the workspace is unknown (start the editor with bazel run)"
-      case Some(_) => "Cannot build: the game's code is linked into the editor"
-    })
+    else if(whyNoBuild.isDefined) Left(s"Cannot build: ${whyNoBuild.get}")
     else {
       val labels = source.buildLabels
       val template = ExternalEditor.split(model.settings.buildCommand)
@@ -169,6 +186,8 @@ final class GameCode(
         case Right(b) =>
           running = Some(b)
           buildErrors = 0
+          bazelErrors = 0
+          cancels = 0
           state = BuildState.Running(now, command.mkString(" "))
           model.log.info(s"Building the game's code: ${command.mkString(" ")}", "build")
           Right(())
@@ -178,8 +197,11 @@ final class GameCode(
   /** Stops the build that runs. */
   def cancelBuild(): Unit = running.foreach { b =>
     b.cancel()
-    model.log.warning("Build cancelled", "build")
+    cancels += 1
+    model.log.warning(if(cancels == 1) "Build cancelled" else "Build stopped by force", "build")
   }
+
+  private var cancels = 0
 
   /** The last line of progress of the running build, for the status bar. */
   var buildProgress: String = ""
@@ -192,6 +214,7 @@ final class GameCode(
       b.drain().foreach(line => outputLine(line))
       b.exitCode.foreach { code =>
         running = None
+        source.refresh()
         val seconds = state match {
           case BuildState.Running(at, _) => now - at
           case _ => 0.0
@@ -204,8 +227,10 @@ final class GameCode(
           observed = stampsNow()
           quietSince = now
         } else {
-          state = BuildState.Failed(code, buildErrors)
-          model.log.error(s"Build failed (exit code $code, $buildErrors error(s)): the editor keeps the code it has. " +
+          // The compiler's errors; Bazel's when there are none (a BUILD file).
+          val errors = if(buildErrors > 0) buildErrors else bazelErrors
+          state = BuildState.Failed(code, errors)
+          model.log.error(s"Build failed (exit code $code, $errors error(s)): the editor keeps the code it has. " +
             "Double click an error to see its line", "build")
         }
         buildProgress = ""
@@ -236,7 +261,9 @@ final class GameCode(
     if(BuildOutput.isProgress(line)) { if(line.trim.nonEmpty) buildProgress = line.trim }
     else {
       val level = BuildOutput.level(line)
-      if(level == LogLevel.Error) buildErrors += 1
+      if(BuildOutput.isCompilerError(line)) buildErrors += 1
+      else if(level == LogLevel.Error && !BuildOutput.isSummary(line)) bazelErrors += 1
+      // Only a place of the workspace can be opened from the Output.
       model.log.add(LogLine(level, line, "build", BuildOutput.location(line).filter(l => sources.resolve(l.file).isRight)))
     }
 
@@ -304,11 +331,30 @@ object GameCode {
       def diff(kind: String, xs: Vector[String], ys: Vector[String]): Vector[String] =
         ys.filterNot(xs.contains).map(m => s"${short(name)}: new $kind $m") ++
           xs.filterNot(ys.contains).map(m => s"${short(name)}: $kind $m removed")
-      diff("property", a.ownProperties.map(_.name), b.ownProperties.map(_.name)) ++
+      // A property of another type: its values in the scenes may not read.
+      val retyped = b.ownProperties.flatMap { p =>
+        a.ownProperties.find(_.name == p.name).filter(o => shape(o.kind) != shape(p.kind)).map { o =>
+          (o.kind, p.kind) match {
+            case (PropertyKind.Enum(_), PropertyKind.Enum(_)) => s"${short(name)}: property ${p.name} has other cases"
+            case _ => s"${short(name)}: property ${p.name} changed type"
+          }
+        }
+      }
+      diff("property", a.ownProperties.map(_.name), b.ownProperties.map(_.name)) ++ retyped ++
         diff("signal", a.ownSignals.map(_.name), b.ownSignals.map(_.name)) ++
         diff("slot", a.ownSlots.map(_.name), b.ownSlots.map(_.name))
     }
     typeChanges ++ memberChanges
+  }
+
+  // What a value of the kind is, without its bounds and hints.
+  private def shape(kind: PropertyKind): PropertyKind = kind match {
+    case PropertyKind.Integer(_, _, _) => PropertyKind.Integer(None, None, None)
+    case PropertyKind.Number(_, _, _) => PropertyKind.Number(None, None, None)
+    case PropertyKind.Text(_) => PropertyKind.Text(false)
+    case PropertyKind.List(of) => PropertyKind.List(shape(of))
+    case PropertyKind.Optional(of) => PropertyKind.Optional(shape(of))
+    case other => other
   }
 
   /** The names of the threads that run code of `code`: a class of its jars

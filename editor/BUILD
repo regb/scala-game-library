@@ -100,6 +100,8 @@ scala_test(
         ":reload-game-broken_code",
         ":reload-game-v1_code",
         ":reload-game-v2_code",
+        "//engines/scenetree/examples/dodge:editor-project",
+        "//engines/scenetree/examples/dodge:editor_code",
     ],
     scalacopts = SGL_SCALACOPTS,
     deps = [

@@ -382,6 +382,34 @@ class PackedSceneSuite extends AnyFunSuite {
     assert(gameLoader.loadScene("level.scene.json").write === levelScene)
   }
 
+  test("packing with the resources of the file keeps their ids; a new one takes the next free id") {
+    val loader = gameLoader
+    val level = loader.loadScene("level.scene.json")
+    val root = level.instantiate()
+    // The file numbers the coin 7: packed again, it stays 7, listed by id.
+    val keep = Vector(SceneResource(3, "Texture", "unused.png"), SceneResource(7, "Scene", "coin.scene.json"))
+    val packed = loader.pack(root, "level.scene.json", keep).data
+    assert(packed.resources === Vector(SceneResource(7, "Scene", "coin.scene.json")))
+    assert(packed.nodes.find(_.name == "Coin1").get.instance === Some(7))
+    assert(packed.nodes.find(_.name == "Player").get.props.toMap.apply("bullet") === Json.obj("res" -> Json.Num(7)))
+    // Without them, numbered in the order met, as before.
+    assert(loader.pack(root, "level.scene.json").data.resources === Vector(SceneResource(1, "Scene", "coin.scene.json")))
+    // A resource that the file does not list comes after the ids it has.
+    val other = loader.pack(root, "level.scene.json", Vector(SceneResource(4, "Texture", "a.png"))).data
+    assert(other.resources === Vector(SceneResource(5, "Scene", "coin.scene.json")))
+  }
+
+  test("a value its property cannot read fails the scene, or is a warning for a lenient loader") {
+    val text = scene(s"""{"name": "R", "type": "Node2D"},
+      {"name": "P", "type": "$PlayerType", "parent": ".", "props": {"speed": [1, 2], "team": "Purple", "position": [3, 4]}}""")
+    assert(errorOf("a.json" -> text)("a.json").getMessage.contains("property 'speed'"))
+    val lenient = loaderWith("a.json" -> text)
+    lenient.lenientValues = true
+    val (loaded, warnings) = lenient.loadScene("a.json").instantiateWithWarnings()
+    assert(warnings.flatMap(_.property).toSet === Set("speed", "team"))
+    assert(loaded.getNode[Player]("P").position === Vec2(3, 4), "the other values are read")
+  }
+
   test("an index that is not a whole number, negative, or on the root is refused") {
     def nodes(extra: String) = s"""{"format": 1, "nodes": [{"name": "R", "type": "Node"}, $extra]}"""
     def error(text: String): String = intercept[SceneError](SceneData.parse(text)).getMessage

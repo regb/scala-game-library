@@ -424,7 +424,14 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
 
   def save(doc: SceneDocument): Unit =
     if(doc.path.isEmpty) wantSaveAs = Some(doc)
+    else if(doc.dropsOnSave.nonEmpty) wantSaveDrops = Some((doc, false))
     else report(model.save(doc))
+
+  /** Asks before a save that drops what the game's code could not make
+    * (then closes the scene, if asked).
+    */
+  private[ui] var wantSaveDrops: Option[(SceneDocument, Boolean)] = None
+  private[ui] var saveDropsTarget: Option[(SceneDocument, Boolean)] = None
 
   def saveEverything(): Unit = {
     model.saveAll().foreach(warn)
@@ -464,10 +471,16 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
     if(path.isEmpty) warn("The game has no main scene: its code could not be loaded")
     else if(model.settings.buildBeforePlay && code.canBuild && !code.isBuilding) {
       code.build(clock()) match {
-        case Right(()) => pendingRun = Some(path)
+        case Right(()) =>
+          pendingRun = Some(path)
+          reloadFailed = false
         case Left(_) => runNow(path)
       }
-    } else if(code.isBuilding) pendingRun = Some(path)
+    } else if(code.isBuilding || code.reloadWanted.isDefined) {
+      // New code waits (for the game to stop): it is loaded first.
+      if(pendingRun.isEmpty) reloadFailed = false
+      pendingRun = Some(path)
+    }
     else runNow(path)
 
   private def runNow(path: String): Unit = {
@@ -493,17 +506,24 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
       !Seq(sgl.Input.MouseButtons.Left, sgl.Input.MouseButtons.Right, sgl.Input.MouseButtons.Middle).exists(gui.isMouseDown)
 
   private var reloadWaitTold = false
+  // Whether new code failed to load since Play asked for a build.
+  private var reloadFailed = false
 
   // At the start of each frame, before any widget holds a node.
   private def codeFrame(): Unit = {
     code.poll(clock())
     code.reloadWanted.foreach { why =>
-      if(canReloadNow) {
+      // The running game is not stopped by a build it did not ask for (one
+      // from a terminal, the Build button): the code waits for its end.
+      // Play, which restarts it, takes the new code at once.
+      val playing = model.play.isRunning && pendingRun.isEmpty
+      if(canReloadNow && !playing) {
         reloadWaitTold = false
-        val _ = reloadCode(why)
+        if(reloadCode(why).isLeft) reloadFailed = true
       } else if(!reloadWaitTold) {
         reloadWaitTold = true
-        say("New code for the game: it is loaded when the dialog closes or the drag ends")
+        say(if(playing) "New code for the game: it is loaded when the game stops"
+          else "New code for the game: it is loaded when the dialog closes or the drag ends")
       }
     }
     pendingRun.foreach { path =>
@@ -511,6 +531,8 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
         pendingRun = None
         code.buildState match {
           case BuildState.Failed(_, _) => warn(s"Not running $path: the build failed")
+          // Not the old code as if it were the new.
+          case _ if reloadFailed => warn(s"Not running $path: the code just built cannot be loaded (see the Output)")
           case _ => runNow(path)
         }
       }
@@ -547,6 +569,8 @@ final class EditorUi(val gui: Gui, val model: EditorModel, val host: EditorHost,
       saveAsTarget = None
       closeAfterSave = None
       overwriteTarget = None
+      wantSaveDrops = None
+      saveDropsTarget = None
       dialogs.connectSource = None
       dialogs.connectTarget = None
       sceneRows.clear()

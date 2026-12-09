@@ -1,6 +1,6 @@
 package sgl.editor
 
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Path, Paths}
 
 import scala.util.control.NonFatal
 
@@ -71,8 +71,10 @@ trait EditorApp extends SceneTreeApp {
 
   /** Where the copies of the game's jars go while they are loaded. */
   def editorShadowDirectory: Path = {
-    val dir = Files.createTempDirectory("sgl-editor-code")
-    // Gone with the editor, however it ends (a window closed, a kill).
+    // Locked while the editor runs; those of editors killed before they
+    // could delete theirs are deleted now.
+    val dir = JarCodeSource.shadowFolder(Paths.get(java.lang.System.getProperty("java.io.tmpdir")))
+    // Gone with the editor when it ends (a window closed, Ctrl+C, a TERM).
     Runtime.getRuntime.addShutdownHook(new Thread(() => JarCodeSource.deleteTree(dir), "sgl-editor-code-cleanup"))
     dir
   }
@@ -176,6 +178,7 @@ trait EditorApp extends SceneTreeApp {
     uiValue = ui
     model.log.info(s"SGL editor on ${files.describe}")
     model.log.info(s"Game code: ${source.describe}")
+    initial.warnings.foreach(w => model.log.warning(w))
     Session.load(files) match {
       case Some(saved) if saved.openScenes.nonEmpty => ui.restore(saved)
       case _ => if(model.mainScene.nonEmpty && files.exists(model.mainScene)) ui.report(model.open(model.mainScene))
