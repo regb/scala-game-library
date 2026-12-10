@@ -56,6 +56,9 @@ maven.install(
         "org.scala-js:scalajs-linker-interface_2.13:1.20.1",
         "org.scala-js:scalajs-ir_2.13:1.20.1",
         "org.scala-js:scalajs-dom_sjs1_3:2.8.1",
+        # The Scala 3 library for Scala.js, of the version of the compiler. Without it, the one
+        # scalajs-dom was built with is linked, which lacks what newer compilers refer to.
+        "org.scala-lang:scala3-library_sjs1_3:3.3.8",
         "org.scala-native:nscplugin_3.3.8:0.5.12",
         "org.scala-native:scalalib_native0.5_3:3.3.8+0.5.12",
         "org.scala-native:scala3lib_native0.5_3:3.3.8+0.5.12",
