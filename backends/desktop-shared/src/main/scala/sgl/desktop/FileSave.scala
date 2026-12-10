@@ -3,7 +3,7 @@ package desktop
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{AtomicMoveNotSupportedException, FileAlreadyExistsException, Files, Path, Paths, StandardCopyOption}
+import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 
 /** Implement Save with a standard file
   *
@@ -98,8 +98,11 @@ private object FileSave {
       write(temporary)
       try move(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
       catch {
-        // ATOMIC_MOVE may ignore REPLACE_EXISTING on some providers.
-        case _: AtomicMoveNotSupportedException | _: FileAlreadyExistsException =>
+        // The file system cannot do it in one step, or ATOMIC_MOVE ignored
+        // REPLACE_EXISTING, as some providers do. Any failure is tried again
+        // the plain way, which fails for good if the cause was something else.
+        // Scala Native has no AtomicMoveNotSupportedException to name here.
+        case _: java.io.IOException =>
           move(StandardCopyOption.REPLACE_EXISTING)
       }
     } finally {
