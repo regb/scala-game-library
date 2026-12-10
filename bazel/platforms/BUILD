@@ -47,3 +47,23 @@ platform(
     ],
     visibility = ["//visibility:public"],
 )
+
+toolchain(
+    name = "ios_java_runtime_toolchain",
+    target_compatible_with = [
+        "@platforms//cpu:arm64",
+        "@platforms//os:ios",
+    ],
+    toolchain = "@remotejdk17_macos_aarch64//:jdk",
+    toolchain_type = "@bazel_tools//tools/jdk:runtime_toolchain_type",
+)
+
+platform(
+    name = "scala_native_ios_arm64",
+    constraint_values = [
+        ":compiler_native",
+        "@platforms//cpu:arm64",
+        "@platforms//os:ios",
+    ],
+    visibility = ["//visibility:public"],
+)

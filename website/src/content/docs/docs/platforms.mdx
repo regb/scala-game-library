@@ -58,7 +58,9 @@ Useful options:
 - `pack_assets = True` bundles every asset into one binary pack.
 
 <Aside type="note" title="iOS">
-There is no native iOS backend yet. A web build can be packaged as an iOS app with
+There is no native iOS backend yet. The low-level `scala_native_static_library` rule can produce
+an iPhone device or Simulator archive for backend and Swift-integration development; it does not
+provide an application shell. A web build can be packaged as an iOS app with
 [Cordova](https://cordova.apache.org/). `backends/html5/cordova` has the integration, and
 [Fish Escape](https://apps.apple.com/us/app/fish-escape-lite/id1515164224) shipped this way.
 </Aside>
