@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
   * setup, image/audio initialization, timing, scheduler, and shutdown.
   */
 trait NativeAppBase extends NativeSystemProvider with NativeFontProvider with NativeRenderThreadDispatcher with SingleThreadSchedulerProvider with FrameCaptureProvider {
-  this: LoggingProvider =>
+  this: _root_.sgl.Application with LoggingProvider =>
 
   private implicit val LogTag: NativeAppBase.this.Logger.Tag = Logger.Tag("native.main")
 
@@ -110,7 +110,7 @@ trait NativeAppBase extends NativeSystemProvider with NativeFontProvider with Na
       lastTime = newTime
 
       while(SDL_PollEvent(event) != 0) {
-        if(event.type_ == SDL_QUIT) running = false
+        if(event.type_ == SDL_QUIT) { if(closeRequested()) running = false }
         else handlePlatformEvent(event)
       }
 

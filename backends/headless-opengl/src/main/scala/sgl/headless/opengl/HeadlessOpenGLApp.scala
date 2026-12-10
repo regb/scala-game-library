@@ -156,6 +156,11 @@ trait HeadlessOpenGLApp extends LwjglWindowProvider
     }
   }
 
+  /** Asks the game to close, as the close button of a window does, and
+    * returns whether it accepts. The application keeps running either way.
+    */
+  final def requestClose(): Boolean = closeRequested()
+
   final def step(dt: Double): Unit = {
     requireStarted()
     requireOwnerThread()

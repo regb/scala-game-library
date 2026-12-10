@@ -86,6 +86,15 @@ final class HeadlessDriver(val app: HeadlessOpenGLApp, val dt: Double = 1.0 / 60
     settle()
   }
 
+  /** Asks the game to close, as the close button of a window does, and
+    * returns whether it accepts. The application keeps running either way.
+    */
+  def requestClose(): Boolean = {
+    val accepted = app.requestClose()
+    settle()
+    accepted
+  }
+
   /** Moves the mouse there, then presses a button and lets it go. */
   def click(x: Int, y: Int, button: Input.MouseButtons.MouseButton = Input.MouseButtons.Left): Unit =
     hold(x, y, framesPerEvent, button)

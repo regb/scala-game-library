@@ -71,7 +71,8 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
     this.gameCanvas = new awt.Canvas(AWTGraphicsConfig)
     this.applicationFrame = new ApplicationFrame(this.gameCanvas)
     this.applicationFrame.addWindowListener(new java.awt.event.WindowAdapter() {
-      override def windowClosing(windowEvent: java.awt.event.WindowEvent): Unit = pauseThread()
+      // The game is asked by its own thread: see the game loop.
+      override def windowClosing(windowEvent: java.awt.event.WindowEvent): Unit = closeAsked = true
     })
     
     if(HideCursor) {
@@ -107,6 +108,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
   }
 
   private var gameLoop: GameLoop = null
+  @volatile private var closeAsked = false
 
   private def resumeThread(): Unit = {
     gameLoop = new GameLoop
@@ -153,6 +155,11 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
 
           // Dispatch all input events.
           processInputEvents()
+
+          if(closeAsked) {
+            closeAsked = false
+            if(closeRequested()) pauseThread()
+          }
 
           val frameBeginTime: Long = java.lang.System.nanoTime
 

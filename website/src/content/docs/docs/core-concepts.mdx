@@ -37,12 +37,17 @@ trait Application {
   def resize(width: Int, height: Int): Unit = {}
   def pause(): Unit = {}
   def resume(): Unit = {}
+  def closeRequested(): Boolean = true
   def dispose(): Unit = {}
 }
 ```
 
 `create` runs once the providers are initialized. `frame` both updates and renders. `pause` and
 `resume` follow the platform's lifecycle, for example when an Android app goes to the background.
+
+`closeRequested` is called on desktop when the player closes the window. A game that has something
+to ask first, such as whether to save, returns `false` to stay open, and closes by itself later
+with `System.exit()`. A browser and a phone close a game without asking.
 
 ## Providers and self-types
 

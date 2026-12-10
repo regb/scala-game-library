@@ -24,5 +24,16 @@ trait Application {
   def resize(width: Int, height: Int): Unit = {}
   def pause(): Unit = {}
   def resume(): Unit = {}
+
+  /** The player asked to close the window of the game, by its close button or
+    * a shortcut of the system. The game closes if this returns true. It can
+    * return false to stay open, to ask whether to save first for example, and
+    * close by itself later with `System.exit()`.
+    *
+    * It is called on the thread of the game, between two frames, and only on
+    * desktop: a browser closes a page, and a phone an app, without asking.
+    */
+  def closeRequested(): Boolean = true
+
   def dispose(): Unit = {}
 }

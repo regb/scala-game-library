@@ -39,6 +39,9 @@ class HeadlessDriverSuite extends AnyFunSuite {
       OpenGL.clear(OpenGL.ColorBufferBit)
     }
 
+    var unsaved = false
+    override def closeRequested(): Boolean = { val _ = saw("close"); !unsaved }
+
     override def dispose(): Unit = Input.clearInputProcessor()
   }
 
@@ -120,6 +123,15 @@ class HeadlessDriverSuite extends AnyFunSuite {
       driver.waitUntil("loaded", timeoutSeconds = 10.0)(app.ready)
       loader.join()
       intercept[IllegalStateException](driver.waitUntil("never", timeoutSeconds = 0.05)(false))
+    }
+  }
+
+  test("the game is asked whether it closes, and can refuse") {
+    withDriver { (driver, app) =>
+      assert(driver.requestClose())
+      app.unsaved = true
+      assert(!driver.requestClose())
+      assert(app.seen == Vector("0 close", "2 close") && app.frames == 4)
     }
   }
 

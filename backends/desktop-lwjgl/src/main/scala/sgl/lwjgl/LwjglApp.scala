@@ -234,7 +234,13 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
 
       val targetFramePeriod = TargetFps.map(Application.framePeriodMillis)
       var last = java.lang.System.nanoTime()
-      while(!glfwWindowShouldClose(window)) {
+      // The game may refuse to close, and is then asked again the next time.
+      def closing: Boolean = glfwWindowShouldClose(window) && {
+        val accepted = closeRequested()
+        if(!accepted) glfwSetWindowShouldClose(window, false)
+        accepted
+      }
+      while(!closing) {
         val begin = java.lang.System.nanoTime()
         val now = java.lang.System.nanoTime()
         val dt = (now - last).toDouble / 1000000000.0
