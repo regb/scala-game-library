@@ -736,7 +736,8 @@ Layers are drawn by their level, whatever order they come in: `Hud`, `Notice`, `
 Tooltips come last. The topmost modal layer keeps pointers and keys from everything below it, the
 game included, and Escape closes the topmost layer that has a `close`. Tab moves the focus through
 the controls once a modal layer is up or a control has the focus; otherwise it is a key of the game
-like any other. A game asks `ui.blocked`
+like any other. In a browser, Tab is left to the browser unless the web app rule has
+`browser_keys` without it. A game asks `ui.blocked`
 rather than working out what is open, and calls `ui.changed()` when what is shown changed for
 another reason than a control.
 

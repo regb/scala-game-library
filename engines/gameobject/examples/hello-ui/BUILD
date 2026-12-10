@@ -24,6 +24,12 @@ sgl_desktop_lwjgl_app(
 
 sgl_html5_opengl_app(
     name = "html5",
+    # Tab moves the focus in the interface, not out of the game.
+    browser_keys = [
+        "F5",
+        "F11",
+        "F12",
+    ],
     canvas_height = 600,
     canvas_width = 800,
     core_abstract_class = "sgl.examples.gameobject.helloui.core.AbstractApp",

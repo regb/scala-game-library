@@ -50,6 +50,22 @@ class KeyboardTest extends BrowserSuite {
 
   private def typed(page: Page): String = page.evaluate("document.getElementById('field').value").string
 
+  for(site <- Vector("canvas-tab", "webgl-tab")) {
+    test(s"$site: a game that takes Tab from the keys of the browser gets it, and keeps the focus") {
+      withGame(site) { page =>
+        val _ = focus(page, "#game")
+        page.keyboard.down(Key.Tab)
+        page.keyboard.up(Key.Tab)
+        assert(keys(page) == Vector("key down Tab", "key up Tab"))
+        assert(page.evaluate("document.activeElement.id").string == "game")
+        // The others are still the browser's.
+        page.keyboard.down(Key.function(12))
+        page.keyboard.up(Key.function(12))
+        assert(keys(page).isEmpty)
+      }
+    }
+  }
+
   for(site <- Vector("canvas-focused", "webgl-focused")) {
     test(s"$site: a form around a game works, and the game has its keys once it is clicked") {
       withGame(site) { page =>

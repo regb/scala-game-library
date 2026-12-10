@@ -113,6 +113,16 @@ def _html5_keyboard_capture_expression(mode):
         return "_root_.sgl.html5.Html5KeyboardCaptureMode.CanvasFocused"
     fail("keyboard_capture must be one of: global, canvas_focused")
 
+# Tab moves the focus out of the game, F5 reloads the page, F11 shows it on the
+# full screen and F12 opens the developer tools.
+HTML5_BROWSER_KEYS = ["Tab", "F5", "F11", "F12"]
+
+def _html5_browser_keys_expression(keys):
+    for key in keys:
+        if not key.isalnum() or key[0].isdigit():
+            fail("browser_keys takes the names of keys in Input.Keys, such as \"Tab\" or \"F5\", not \"%s\"" % key)
+    return "_root_.scala.Predef.Set(%s)" % ", ".join(["_root_.sgl.Input.Keys.%s" % key for key in keys])
+
 def _scala_bool(value):
     return "true" if value else "false"
 
@@ -127,6 +137,7 @@ def _html5_main_template_impl(ctx):
         "{{KEYBOARD_CAPTURE}}": _html5_keyboard_capture_expression(ctx.attr.keyboard_capture),
         "{{KEYBOARD_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.keyboard_prevent_default),
         "{{KEYBOARD_PREVENT_SHORTCUTS}}": _scala_bool(ctx.attr.keyboard_prevent_shortcuts),
+        "{{BROWSER_KEYS}}": _html5_browser_keys_expression(ctx.attr.browser_keys),
         "{{MOUSE_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.mouse_prevent_default),
         "{{WHEEL_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.wheel_prevent_default),
         "{{TOUCH_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.touch_prevent_default),
@@ -164,6 +175,7 @@ html5_main = rule(
         "keyboard_capture": attr.string(mandatory = False, doc = "Keyboard capture mode: global or canvas_focused.", default = "global", values = ["global", "canvas_focused"]),
         "keyboard_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on keyboard events captured by the game.", default = True),
         "keyboard_prevent_shortcuts": attr.bool(mandatory = False, doc = "Also call it when Ctrl, Alt or Meta is held, which keeps the shortcuts of the browser from working.", default = False),
+        "browser_keys": attr.string_list(mandatory = False, doc = "Keys left to the browser, which the game is not told of, by their names in Input.Keys.", default = HTML5_BROWSER_KEYS),
         "mouse_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on mouse events captured by the game.", default = True),
         "wheel_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on wheel events captured by the game.", default = True),
         "touch_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on touch events captured by the game.", default = True),
@@ -187,6 +199,7 @@ def _html5_opengl_main_template_impl(ctx):
         "{{KEYBOARD_CAPTURE}}": _html5_keyboard_capture_expression(ctx.attr.keyboard_capture),
         "{{KEYBOARD_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.keyboard_prevent_default),
         "{{KEYBOARD_PREVENT_SHORTCUTS}}": _scala_bool(ctx.attr.keyboard_prevent_shortcuts),
+        "{{BROWSER_KEYS}}": _html5_browser_keys_expression(ctx.attr.browser_keys),
         "{{MOUSE_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.mouse_prevent_default),
         "{{WHEEL_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.wheel_prevent_default),
         "{{TOUCH_PREVENT_DEFAULT}}": _scala_bool(ctx.attr.touch_prevent_default),
@@ -214,6 +227,7 @@ html5_opengl_main = rule(
         "keyboard_capture": attr.string(mandatory = False, doc = "Keyboard capture mode: global or canvas_focused.", default = "global", values = ["global", "canvas_focused"]),
         "keyboard_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on keyboard events captured by the game.", default = True),
         "keyboard_prevent_shortcuts": attr.bool(mandatory = False, doc = "Also call it when Ctrl, Alt or Meta is held, which keeps the shortcuts of the browser from working.", default = False),
+        "browser_keys": attr.string_list(mandatory = False, doc = "Keys left to the browser, which the game is not told of, by their names in Input.Keys.", default = HTML5_BROWSER_KEYS),
         "mouse_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on mouse events captured by the game.", default = True),
         "wheel_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on wheel events captured by the game.", default = True),
         "touch_prevent_default": attr.bool(mandatory = False, doc = "Call preventDefault on touch events captured by the game.", default = True),
@@ -265,6 +279,7 @@ def sgl_html5_app(
         keyboard_capture = "global",
         keyboard_prevent_default = True,
         keyboard_prevent_shortcuts = False,
+        browser_keys = HTML5_BROWSER_KEYS,
         mouse_prevent_default = True,
         wheel_prevent_default = True,
         touch_prevent_default = True,
@@ -331,6 +346,7 @@ def sgl_html5_app(
         keyboard_capture = keyboard_capture,
         keyboard_prevent_default = keyboard_prevent_default,
         keyboard_prevent_shortcuts = keyboard_prevent_shortcuts,
+        browser_keys = browser_keys,
         mouse_prevent_default = mouse_prevent_default,
         wheel_prevent_default = wheel_prevent_default,
         touch_prevent_default = touch_prevent_default,
@@ -384,6 +400,7 @@ def sgl_html5_opengl_app(
         keyboard_capture = "global",
         keyboard_prevent_default = True,
         keyboard_prevent_shortcuts = False,
+        browser_keys = HTML5_BROWSER_KEYS,
         mouse_prevent_default = True,
         wheel_prevent_default = True,
         touch_prevent_default = True,
@@ -442,6 +459,7 @@ def sgl_html5_opengl_app(
         keyboard_capture = keyboard_capture,
         keyboard_prevent_default = keyboard_prevent_default,
         keyboard_prevent_shortcuts = keyboard_prevent_shortcuts,
+        browser_keys = browser_keys,
         mouse_prevent_default = mouse_prevent_default,
         wheel_prevent_default = wheel_prevent_default,
         touch_prevent_default = touch_prevent_default,

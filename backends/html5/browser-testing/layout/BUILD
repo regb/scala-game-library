@@ -83,6 +83,47 @@ sgl_html5_opengl_app(
     deps = [":core"],
 )
 
+# A game that keeps Tab for itself.
+GAME_TAB_KEYS = [
+    "F5",
+    "F11",
+    "F12",
+]
+
+sgl_html5_app(
+    name = "canvas-tab",
+    browser_keys = GAME_TAB_KEYS,
+    canvas_height = 200,
+    canvas_width = 300,
+    center_canvas = False,
+    core_abstract_class = "sgl.html5.testing.layout.core.InputProbe",
+    html_output_name = "index.html",
+    html_template = "page.html",
+    keyboard_capture = "canvas_focused",
+    main_class = "Probe",
+    output_name = "canvas-tab.js",
+    package = "sgl.html5.testing.layout.canvastab",
+    use_screen2d = False,
+    deps = [":core"],
+)
+
+sgl_html5_opengl_app(
+    name = "webgl-tab",
+    browser_keys = GAME_TAB_KEYS,
+    canvas_height = 200,
+    canvas_width = 300,
+    center_canvas = False,
+    core_abstract_class = "sgl.html5.testing.layout.core.InputProbe",
+    export_name = "Probe",
+    html_output_name = "index.html",
+    html_template = "page.html",
+    keyboard_capture = "canvas_focused",
+    main_class = "Main",
+    output_name = "webgl-tab.js",
+    package = "sgl.html5.testing.layout.webgltab",
+    deps = [":core"],
+)
+
 html5_browser_test(
     name = "keyboard-test",
     size = "medium",
@@ -91,8 +132,10 @@ html5_browser_test(
     sites = [
         ":canvas-fixed_site",
         ":canvas-focused_site",
+        ":canvas-tab_site",
         ":webgl-fixed_site",
         ":webgl-focused_site",
+        ":webgl-tab_site",
     ],
     target_compatible_with = [
         "@platforms//cpu:x86_64",

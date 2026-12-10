@@ -101,6 +101,7 @@ the page, `index.js`, the assets under `static/` (or the asset pack), and `site_
 | `keyboard_capture` | `"global"` | `"global"` or `"canvas_focused"` |
 | `*_prevent_default`, `touch_stop_propagation` | `True` | Browser default handling for keyboard, mouse, wheel, and touch events |
 | `keyboard_prevent_shortcuts` | `False` | Also prevent the browser's shortcuts, keys pressed with Ctrl, Alt, or Meta, which the game gets either way |
+| `browser_keys` | `["Tab", "F5", "F11", "F12"]` | Keys left to the browser, which the game is not told of, by their names in `Input.Keys`. A game that uses Tab, to move the focus in its interface for example, leaves it out. |
 | `hot_reload` | `False` | Development only: mixes in `Html5HotReload`, so the host page can make the game reload assets. See [Hot reload](/docs/hot-reload/). |
 | `static_folder`, `output_name`, `html_output_name` | `"static"`, `"index.js"`, `"index.html"` | Output layout |
 
