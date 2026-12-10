@@ -245,6 +245,12 @@ gameObject.component[Spatial2D].foreach { spatial =>
   painter had in the previous frame. An implementation of `Renderer` needs `screenSize`.
 - `Painter2D.gradient` fills a rectangle with a color for each corner, without a texture. An
   implementation of `Painter2D` needs it.
+- `extras.Ui`, with `UiBox`, `UiInput`, `UiTheme` and `UiScroll`, is removed. Interfaces are made
+  with the widgets of `sgl.ui` and the `InterfaceModule` of the engine: see
+  [Interfaces](/docs/gameobject/#interfaces). A panel is a `Box`, `ui.button(box, label)` a
+  `Button(label)(action)` placed by a `Row`, a `Column` or an `Anchor`, `ui.scroll` a
+  `Scroll(key)(content)`, and `ui.block` a layer that is `modal`. The game no longer collects taps
+  for the interface: it gives `interface.input` to SGL.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

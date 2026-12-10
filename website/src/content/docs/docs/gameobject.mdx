@@ -628,8 +628,7 @@ object Title extends AsyncScene[FontFace] {
 The font is released with the scope it was loaded in. Its measures are read from the file, so they
 are the same on every platform and need no window: layouts can be tested headless. Its glyphs are
 drawn by the font renderer of the platform (Java2D, the browser, FreeType on Scala Native) at the
-size they are shown, so text stays sharp when large or zoomed. `UiTheme` has a `font` and a
-`boldFont` for `extras.Ui`. The `hello-fonts` example shows all of this.
+size they are shown, so text stays sharp when large or zoomed. The `hello-fonts` example shows all of this.
 
 A character that a font lacks is written as `�`, or as `?` if the font lacks that too.
 `font.has(codePoint)` tells whether a font has a character. To write text in alphabets that no
@@ -709,37 +708,10 @@ pages, and consecutive draws are batched, even across a few textures.
 
 ### Interfaces
 
-`Ui` in the `extras` package is a layer of an interface, made anew every frame from a system of the
-`Render` stage. Widgets are calls: a button returns whether it was tapped. They take what they use
-from the input, so layers on top are made first, and what is left is for the game.
-
-```scala
-object MenuSystem extends GameSystem {
-  override val id: SystemId = SystemId("game.menu")
-  private val items = new UiScroll
-
-  override def run(context: GameContext)(using Scope): Unit = {
-    // The game fills these from its InputProcessor.
-    val ui = new Ui(new UiInput(taps, hover, scrolls))
-    val panel = UiBox(20f, 20f, 300f, 240f)
-    ui.panel(panel)
-    if(ui.button(UiBox(30f, 30f, 120f, 40f), "Play")) start()
-    ui.scroll(UiBox(30f, 80f, 280f, 160f), items) { top =>
-      names.zipWithIndex.foreach { case (name, i) => ui.text(name, 30f, top + i * 24f) }
-      names.size * 24f
-    }
-    ui.block(panel)
-    ui.submit(context.global[Render2D], order = 10)
-  }
-}
-```
-
-### Larger interfaces
-
-For the interface of a whole game, the widgets of `sgl.ui` are laid out, keep focus and scrolling,
-and are ordered in layers and modal screens. It has rows, columns, grids and scrolling areas, text that wraps,
-buttons, check boxes, sliders, text fields, tooltips and keyboard focus. The interface is described
-from the state of the game, and described again whenever a control was used:
+The interface of a game is made of the widgets of `sgl.ui`: rows, columns, grids and scrolling
+areas, text that wraps, buttons, check boxes, sliders, text fields and tooltips, with keyboard
+focus, in layers and modal screens. The interface is described from the state of the game, and
+described again whenever a control was used. The toolkit is new, and its API may still change.
 
 ```scala
 import sgl.ui._
