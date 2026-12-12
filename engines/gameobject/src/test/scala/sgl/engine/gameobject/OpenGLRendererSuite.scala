@@ -358,6 +358,25 @@ class OpenGLRendererSuite extends AnyFunSuite {
     ))
   }
 
+  test("meshes are drawn with the projection of the camera's view of the screen") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = renderWorld()
+    import world.given
+    world.globals.set[Render3DModule.type](Render3DModule)
+    val camera = world.spawn3D("camera", Transform3D.lookAt(Vec3(3f, 4f, 5f), Vec3.Zero))
+      .attach(new Camera3D(_, 1f, 0.1f, 100f)).get[Camera3D]
+    val mesh = renderer.createMesh(MeshData(Array.empty, Array.empty))
+    val material = renderer.createMaterial(None, emissive = 0f, baseColor = Color.White)
+    val model = Mat4.translation(1f, 2f, 3f)
+    renderer.beginFrame(world)
+    renderer.render3D.mesh(mesh, material, model)
+    renderer.endFrame(world)
+
+    val expected = camera.view(Vec2(200f, 100f)).viewProjection * model
+    assert(app.meshDraws.map(_._2.head) == Seq(expected.values.toVector))
+  }
+
   test("painted 3D drawings go from the farthest to the closest, after meshes and without writing depth") {
     val app = new FakeGLApp
     val renderer = new OpenGLRenderer(app)

@@ -842,17 +842,16 @@ final class OpenGLRenderer(
     shownFrame += 1
     try {
       if(!disposed) {
-        if(queueMeshes.nonEmpty || queue3D.nonEmpty) draw3D(world)
+        if((queueMeshes.nonEmpty || queue3D.nonEmpty) && app.Window.width > 0 && app.Window.height > 0) draw3D(world)
         if(queue2D.nonEmpty) draw2D(world)
       }
     } finally clearQueues()
   }
 
   private def draw3D(world: World): Unit = findCamera(world).foreach { camera =>
-    val aspect = app.Window.width.toFloat / scala.math.max(1, app.Window.height).toFloat
-    val projection = Mat4.perspective(camera.fovRadians, aspect, camera.near, camera.far)
+    // The projection games use to go between the world and the screen.
+    val viewProjection = camera.view(screenSize).viewProjection
     val placed = camera.spatial.globalMatrix.values
-    val viewProjection = projection * camera.viewMatrix
 
     if(queueMeshes.nonEmpty) {
       GL.useProgram(program)

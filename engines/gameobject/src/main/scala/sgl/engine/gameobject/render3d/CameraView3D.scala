@@ -1,0 +1,81 @@
+package sgl.engine.gameobject.render3d
+
+import sgl.geometry.{Mat4, Ray3, Vec2, Vec3}
+
+/** A point of the screen, and how far in front of the camera the point of the
+  * world shown there is: its distance along the direction the camera looks,
+  * from `near` to `far`.
+  */
+final case class ScreenPoint(position: Vec2, depth: Float)
+
+/** What a [[Camera3D]] shows on a screen of a given size, made by
+  * `camera.view(screenSize)`. It goes between points of the world and points
+  * of the screen, with the same projection the renderer draws with.
+  *
+  * It keeps the camera as it was when it was made: make one after the camera
+  * moved, usually once a frame, and project with it as many points as needed.
+  *
+  * Points of the screen are in the pixels of
+  * [[sgl.engine.gameobject.ScreenSize]], those of the framebuffer, from (0, 0)
+  * at the top left corner of the screen to (width, height) at its bottom right
+  * corner, with Y down. The middle of the pixel in column `i` and row `j` is
+  * at (i + 0.5, j + 0.5).
+  *
+  * A screen without area, as a minimized window has, shows nothing:
+  * `worldToScreen` is None, and every `screenRay` is the one the camera looks
+  * along.
+  */
+final class CameraView3D private[render3d] (camera: Camera3D, val screenSize: Vec2) {
+  private val near = camera.near
+  private val far = camera.far
+  // The camera's transform takes its own space, where it looks down -Z, to the world.
+  private val placed = camera.spatial.globalMatrix.values
+  // Half the height and half the width of what is seen at a distance of 1.
+  private val halfHeight = scala.math.tan(camera.fovRadians / 2.0).toFloat
+  // Whether the screen has an area. One that has none is as wide as high in
+  // what follows, which nothing is asked of.
+  private val shown = screenSize.x > 0f && screenSize.y > 0f && screenSize.x.isFinite && screenSize.y.isFinite
+  private val aspect = if(shown) screenSize.x / screenSize.y else 1f
+  private val halfWidth = halfHeight * aspect
+
+  private[gameobject] val viewProjection: Mat4 =
+    Mat4.perspective(camera.fovRadians, aspect, near, far) * camera.viewMatrix
+
+  /** Where a point of the world is shown on the screen, or None if it is not
+    * between the near and far planes, behind the camera included. The
+    * position is off the screen for a point beside what the camera shows.
+    * Whether something hides the point is not taken into account.
+    */
+  def worldToScreen(point: Vec3): Option[ScreenPoint] = {
+    val m = viewProjection.values
+    val w = CameraView3D.row(m, 3, point)
+    if(!shown || !(w >= near && w <= far)) None
+    else {
+      val x = CameraView3D.row(m, 0, point) / w
+      val y = CameraView3D.row(m, 1, point) / w
+      Some(ScreenPoint(Vec2((1f + x) * 0.5f * screenSize.x, (1f - y) * 0.5f * screenSize.y), w))
+    }
+  }
+
+  /** The ray through a point of the screen, which may be off the screen. It
+    * starts on the near plane, where nothing is hidden, and goes on past the
+    * far plane. Its direction has unit length, so the hits of `Ray3` are
+    * distances in the world from that start, not from the camera.
+    */
+  def screenRay(point: Vec2): Ray3 = {
+    require(point.x.isFinite && point.y.isFinite, s"A point of the screen cannot be at $point")
+    // Under the point, in the space of the camera, at a distance of 1.
+    val x = if(shown) (2f * point.x / screenSize.x - 1f) * halfWidth else 0f
+    val y = if(shown) (1f - 2f * point.y / screenSize.y) * halfHeight else 0f
+    // Turned to the world, without the camera's position.
+    def turned(row: Int): Float = placed(row) * x + placed(4 + row) * y - placed(8 + row)
+    val direction = Vec3(turned(0), turned(1), turned(2))
+    val eye = Vec3(placed(12), placed(13), placed(14))
+    Ray3(eye + direction * near, direction.normalized)
+  }
+}
+
+private object CameraView3D {
+  def row(m: Array[Float], row: Int, p: Vec3): Float =
+    m(row) * p.x + m(4 + row) * p.y + m(8 + row) * p.z + m(12 + row)
+}

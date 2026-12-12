@@ -107,6 +107,30 @@ modes and other PBR inputs are ignored: check `tile.warnings`.
 See `engines/gameobject/examples/glb-model/` for a model with an external and
 an embedded texture, and a headless test.
 
+### Go between the world and the screen
+
+Make a `CameraView3D` from the camera once a frame, after moving the camera,
+and project every point of the frame with it.
+
+```scala
+import sgl.engine.gameobject.ScreenSize
+import sgl.geometry.{Box3, Vec2, Vec3}
+
+val view = camera.view(context.global[ScreenSize].size)
+val shown = view.worldToScreen(worldPoint)         // Option[ScreenPoint]: position, depth
+val ray = view.screenRay(Vec2(x + 0.5f, y + 0.5f)) // through the middle of pixel (x, y)
+val onGround = ray.intersectPlane(Vec3.Zero, Vec3.UnitY).map(ray.at)
+val onBox = ray.intersectAabb(Box3(boxMin, boxMax)) // Option[Float]
+```
+
+Screen points are in `ScreenSize` (framebuffer) pixels, origin at the top
+left, Y down. Pointers match on HTML5; LWJGL reports window coordinates, which
+differ on a scaled (Retina) display. `worldToScreen` is `None` outside the
+near and far planes; a point beside the view gets a position off the screen.
+`depth` is the distance in front of the camera. The ray starts on the near plane with a unit direction, so
+hits are distances from the near plane; a box cut by the near plane is hit at 0.
+Neither tests occlusion. `view` requires a screen with an area.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:

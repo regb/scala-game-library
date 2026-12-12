@@ -855,6 +855,42 @@ bazel run //engines/gameobject/examples/glb-model:desktop-lwjgl
 bazel test //engines/gameobject/examples/glb-model:headless-test
 ```
 
+### From the world to the screen and back
+
+`camera.view(screenSize)` is what a `Camera3D` shows on a screen of that size, with the projection
+the renderer draws with. It keeps the camera as it was: make one after the camera moved, usually
+once a frame, and use it for all the points of that frame.
+
+```scala
+val view = camera.view(context.global[ScreenSize].size)
+
+// Where a point of the world is shown, if it is between the near and far planes.
+view.worldToScreen(beacon).foreach(shown => marker = shown.position)
+
+// What is under the pointer, through the middle of the pixel it is on.
+val ray = view.screenRay(Vec2(x + 0.5f, y + 0.5f))
+val onGround = ray.intersectPlane(Vec3.Zero, Vec3.UnitY).map(ray.at)
+val onCrate = ray.intersectAabb(Box3(crateMin, crateMax))
+```
+
+Points of the screen are in the pixels of `ScreenSize`, which are those of the framebuffer, as in
+`Render2D.screen`: from (0, 0) at the top left corner of the screen to its size at the bottom right
+corner. A pointer event gives the column and the row of a pixel, whose middle is half a pixel
+further. In a browser, pointer positions are in these pixels. The LWJGL backend gives them in
+window coordinates, which are fewer than the pixels on a display that the system scales, such as a
+Retina screen on a Mac.
+
+`worldToScreen` returns a `ScreenPoint` with the `position` on the screen and the `depth`, how far
+in front of the camera the point is along the direction it looks. It is `None` for a point that is
+not between the near and far planes, behind the camera included. A point beside what the camera
+shows is off the screen. Whether something hides the point is not taken into account.
+
+`screenRay` gives a `Ray3` of `sgl.geometry`, which starts on the near plane and has a direction of
+unit length. `intersectPlane` and `intersectAabb` give where the ray meets a plane or a `Box3`, as
+the distance along the ray from that start, not from the camera. A box that the near plane cuts is
+hit at 0. The ray goes on past the far plane, so a hit may be too far to be shown: `worldToScreen`
+tells. The screen must have an area: `view` is an error for a window with none.
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to

@@ -26,7 +26,10 @@ final case class MeshData(vertices: Array[Float], indices: Array[Short])
   *
   * The camera looks along its local -Z axis, with +Y up and +X to the right.
   * `Transform3D.lookAt` builds a transform from an eye position and a target.
-  * The active camera with the highest priority is the one rendered from.
+  * `fovRadians` is the vertical field of view, between 0 and pi, and `near`
+  * and `far` are the distances in front of the camera it shows things
+  * between, with `0 < near < far`. The active camera with the highest
+  * priority is the one rendered from.
   */
 final class Camera3D(
     obj: GameObject3D,
@@ -43,6 +46,14 @@ final class Camera3D(
     * here and distort the view.
     */
   def viewMatrix: Mat4 = spatial.globalMatrix.inverse
+
+  /** What the camera shows now on a screen of that size, in pixels, to go
+    * between points of the world and of the screen. The renderer draws the
+    * whole screen: pass `context.global[ScreenSize].size`. A screen without
+    * area, as a minimized window has, shows nothing: no point of the world is
+    * on it.
+    */
+  def view(screenSize: Vec2): CameraView3D = new CameraView3D(this, screenSize)
 }
 
 
