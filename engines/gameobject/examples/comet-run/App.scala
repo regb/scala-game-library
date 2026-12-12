@@ -89,7 +89,7 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
     */
   private object LoadingScene extends Scene {
     override def load(context: GameContext)(using Scope): Unit = {
-      context.spawn("Title").attach(new TextOverlay(_, Vector("COMET RUN"), x = 40f, y = 40f, scale = 5f))
+      context.spawn("Title").attach(new TextOverlay(_, Vector("Comet Run"), x = 40f, y = 40f, size = 36f))
       context.addSystem(Stage.Render, GameSystem("comet.loading-bar") {
         val context = summon[GameContext]
         val progress = context.world.globals.getOption[SceneLoading].fold(1f)(_.progress)

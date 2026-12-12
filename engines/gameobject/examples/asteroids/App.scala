@@ -143,7 +143,7 @@ object ScoreStartupSystem extends GameSystem {
   override def run(context: GameContext)(using Scope): Unit = {
     context.spawn("Score").attachPlain(new ScoreState(_))
     context.spawn("ScoreHud")
-      .attach(new TextOverlay(_, Vector.empty, x = 18f, y = 18f, scale = 3f))
+      .attach(new TextOverlay(_, Vector.empty, x = 18f, y = 18f, size = 22f))
       .attach(new ScoreHud(_))
   }
 }

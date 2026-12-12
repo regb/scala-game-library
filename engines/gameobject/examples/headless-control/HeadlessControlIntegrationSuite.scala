@@ -128,10 +128,9 @@ class HeadlessControlIntegrationSuite extends AnyFunSuite {
       assertPixel(frame, 32, 60, red = 0, green = 0, blue = 255, alpha = 255)
       // The overlay is drawn over the mask: its background, then its glyphs.
       assertPixel(frame, 4, 4, red = 255, green = 0, blue = 0, alpha = 255)
-      assertPixel(frame, 14, 15, red = 255, green = 0, blue = 0, alpha = 255)
-      assertPixel(frame, 8, 6, red = 255, green = 255, blue = 255, alpha = 255)
-      assertPixel(frame, 6, 6, red = 255, green = 0, blue = 0, alpha = 255)
-      assertPixel(frame, 17, 4, red = 0, green = 0, blue = 255, alpha = 255)
+      assertPixel(frame, 26, 36, red = 255, green = 0, blue = 0, alpha = 255)
+      assertRegionContainsWhite(frame, 10, 10, 20, 32)
+      assertPixel(frame, 32, 4, red = 0, green = 0, blue = 255, alpha = 255)
     } finally app.stop()
   }
 
@@ -340,7 +339,7 @@ object TranslucentScene extends Scene {
   override def load(context: GameContext)(using Scope): Unit = {
     context.spawn2D("Camera").attach(new Camera2D(_, Vec2(64f, 64f)))
     context.spawn("Overlay")
-      .attach(new TextOverlay(_, Vector(" "), x = 2f, y = 2f, scale = 1f, background = Color(1f, 1f, 1f, 128f / 255f)))
+      .attach(new TextOverlay(_, Vector(" "), x = 2f, y = 2f, size = 8f, background = Color(1f, 1f, 1f, 128f / 255f)))
   }
 }
 
@@ -436,7 +435,7 @@ object LayeredDrawingScene extends Scene {
     context.spawn("Mask")
       .attach(new CircleMaskTransition(_, Vec2(0f, 0f), radius = 16f, color = Color(0f, 0f, 1f, 1f)))
     context.spawn("Overlay")
-      .attach(new TextOverlay(_, Vector("A"), x = 2f, y = 2f, scale = 1f,
+      .attach(new TextOverlay(_, Vector("A"), x = 2f, y = 2f, size = 16f,
         background = Color(1f, 0f, 0f, 1f), color = Color(1f, 1f, 1f, 1f)))
   }
 }

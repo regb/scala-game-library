@@ -547,10 +547,15 @@ The `extras` package has more, each with its own module to install:
 
 | Component | Module | Draws |
 | --- | --- | --- |
-| `TextOverlay` | `TextOverlayModule` | Screen-space lines of text with a background |
+| `TextOverlay` | `TextOverlayModule` | Screen-space lines of text in a box, for a score or a debug readout |
 | `CircleMaskTransition` | `CircleMaskModule` | A circular wipe for scene transitions |
 | `SpriteAnimation` | `SpriteAnimationModule` | An `Animation` on the object's `SpriteRenderer` |
 | `ParticleEmitter` | `ParticlesModule` | Particles sent from where the object is |
+
+A `TextOverlay` draws each of its lines as it is, on one line, at a font `size` in pixels. It uses
+the font built into SGL unless it is given a `font`, and its `width` and `height` are those of the
+box for the lines it has. For text that wraps or is aligned, a menu, or a HUD that follows the size
+of the screen, use the [interface toolkit](#interfaces).
 
 ```scala
 val walk = Animation(frames.map(f => SpriteVisual.Texture(sheet, f.u0, f.v0, f.u1, f.v1)), secondsPerFrame = 0.1)

@@ -83,7 +83,7 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
       context.spawn2D("Hero")
         .attach(new SpriteRenderer(_, SpriteVisual.Texture(loaded.hero), size, size, z = 1f))
         .attachPlain(new Hero(_))
-      val overlay = context.spawn("Overlay").attach(new TextOverlay(_, Vector.empty, x = 16f, y = 16f, scale = 3f))
+      val overlay = context.spawn("Overlay").attach(new TextOverlay(_, Vector.empty, x = 16f, y = 16f, size = 22f))
       val play = new Play(loaded.settings, loaded.level, overlay.get[TextOverlay])
       context.setGlobal(play)
       // Textures need no code; this only counts reloads for the overlay.

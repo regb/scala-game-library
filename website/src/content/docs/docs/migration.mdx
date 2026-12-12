@@ -76,6 +76,17 @@ it before:
 - An application that mixes `AWTCanvasProvider` or `Html5CanvasProvider` itself, without `AWTApp`
   or `Html5CanvasApp`, needs a `FontProvider`: `Java2DFontProvider` or `Html5FontProvider`.
 
+## TextOverlay uses the built-in font
+
+`TextOverlay` draws its lines with the font built into SGL, in place of a 5x7 font of capital
+letters. Lowercase letters stay lowercase, and punctuation and accented letters are drawn, where
+they were question marks.
+
+Its `scale` parameter, the size of a pixel of the old font, is replaced by `size`, the font size in
+pixels. A `size` of seven times the old `scale` keeps lines about as far apart. The box is narrower
+than before, since letters are no longer all as wide: read `overlay.width` and `overlay.height` to
+place something next to it. A `font` parameter takes a loaded font.
+
 ## Scrolling
 
 `mouseScrolled(amount: Int)` is now `mouseScrolled(amountX: Float, amountY: Float, unit)`, and comes

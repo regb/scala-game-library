@@ -289,7 +289,7 @@ final class RoundHud(obj: TypedObject[TextOverlay]) extends ComponentOf(obj) wit
 
   override def update(context: GameContext)(using Scope): Unit = {
     val round = context.global[Round]
-    overlay.lines = Vector(s"SCORE ${round.points}  TIME ${round.secondsLeft.max(0f).ceil.toInt}")
+    overlay.lines = Vector(s"Score: ${round.points}  Time: ${round.secondsLeft.max(0f).ceil.toInt}")
   }
 }
 
@@ -328,14 +328,15 @@ object PlayScene extends Scene {
     }
 
     context.spawn("Hud")
-      .attach(new TextOverlay(_, Vector("SCORE 0"), x = 16f, y = 16f, scale = 4f))
+      .attach(new TextOverlay(_, Vector("Score: 0"), x = 16f, y = 16f, size = 28f))
       .attach(new RoundHud(_))
   }
 }
 ```
 
-`TextOverlay` has a small built-in font of capital letters, digits, and some punctuation. It comes
-with its own module, installed in the next step.
+`TextOverlay` shows lines of text in a box, in the font built into SGL. It suits a score or a debug
+readout; a menu or a HUD with a layout is made with the [interface toolkit](/docs/gameobject/#interfaces).
+It comes with its own module, installed in the next step.
 
 ## Step 5: game over
 
@@ -363,7 +364,7 @@ final class PlayAgain(obj: TypedObject[Any]) extends ComponentOf(obj) with Updat
 final class GameOverScene(points: Int) extends Scene {
   override def load(context: GameContext)(using Scope): Unit = {
     context.spawn("GameOver")
-      .attach(new TextOverlay(_, Vector("TIME IS UP", s"SCORE $points", "SPACE: PLAY AGAIN"), x = 120f, y = 220f, scale = 5f))
+      .attach(new TextOverlay(_, Vector("Time is up!", s"Score: $points", "Space: play again"), x = 120f, y = 220f, size = 36f))
       .attach(new PlayAgain(_))
   }
 }

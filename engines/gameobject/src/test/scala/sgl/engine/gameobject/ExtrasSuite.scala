@@ -86,6 +86,43 @@ class ExtrasSuite extends AnyFunSuite {
     assertThrows[CompositionError](sprite.attach(new SpriteAnimation(_, Animation(Vector(color(0)), 1.0))))
   }
 
+  test("a text overlay draws its lines as they are, in a box that fits them") {
+    val w = new World
+    w.globals.set[TextOverlayModule.type](TextOverlayModule)
+    val lines = Vector("Score: 12 (+3)", "", "Don't stop!")
+    val overlay = w.spawn("hud")(using w.globalScope)
+      .attach(new TextOverlay(_, lines, x = 10f, y = 20f, size = 20f, order = 4)).get[TextOverlay]
+    val font = sgl.FontFace.default()
+    assert(overlay.width == font.width("Score: 12 (+3)", 20f) + 20f)
+    assert(overlay.height == 3 * font.lineHeight(20f) + 20f)
+
+    val rects = scala.collection.mutable.ArrayBuffer.empty[(Float, Float, Float, Float)]
+    val texts = scala.collection.mutable.ArrayBuffer.empty[(String, Vec2, Float)]
+    val orders = scala.collection.mutable.ArrayBuffer.empty[Int]
+    object painter extends FakePainter2D {
+      override def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit = rects += ((x, y, width, height))
+      override def text(value: String, position: Vec2, size: Float, color: Color, font: sgl.FontFace): Unit =
+        texts += ((value, position, size))
+    }
+    object draw extends Render2D {
+      override def world(z: Float)(draw: Painter2D => Unit): Unit = fail("An overlay is on the screen")
+      override def screen(order: Int)(draw: Painter2D => Unit): Unit = { orders += order; draw(painter) }
+    }
+    TextOverlaySystem.submit(w, draw)
+    assert(orders.toVector == Vector(4))
+    assert(rects.toVector == Vector((10f, 20f, overlay.width, overlay.height)))
+    // Lowercase and punctuation are kept, and an empty line takes its place.
+    assert(texts.toVector == Vector(
+      ("Score: 12 (+3)", Vec2(20f, 30f), 20f),
+      ("Don't stop!", Vec2(20f, 30f + 2 * font.lineHeight(20f)), 20f)
+    ))
+
+    overlay.visible = false
+    orders.clear()
+    TextOverlaySystem.submit(w, draw)
+    assert(orders.isEmpty)
+  }
+
   private final class Quads extends FakePainter2D {
     val quads = scala.collection.mutable.ArrayBuffer.empty[(Vec2, Float, Color)]
     override def quad(a: Vec2, b: Vec2, c: Vec2, d: Vec2, color: Color): Unit =
