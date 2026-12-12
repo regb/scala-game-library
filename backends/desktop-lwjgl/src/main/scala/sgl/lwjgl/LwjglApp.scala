@@ -185,8 +185,8 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
     })
 
     glfwSetCursorPosCallback(window, (_, x, y) => {
-      mouseX = x.toInt
-      mouseY = y.toInt
+      mouseX = pointerPixelX(x)
+      mouseY = pointerPixelY(y)
       Input.inputProcessor.mouseMoved(mouseX, mouseY)
     })
 
@@ -225,6 +225,10 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
       refreshFramebufferSize()
       resize(width, height)
     })
+
+    // The window can change size and keep its pixels, when it goes to a
+    // display that is scaled otherwise.
+    glfwSetWindowSizeCallback(window, (_, _, _) => refreshFramebufferSize())
 
     var applicationCreated = false
     try {

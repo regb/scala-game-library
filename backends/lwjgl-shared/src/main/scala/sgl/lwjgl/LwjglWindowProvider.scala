@@ -46,3 +46,13 @@ trait LwjglWindowProvider extends WindowProvider {
   type Window = LwjglWindow
   override val Window: Window = new LwjglWindow
 }
+
+object LwjglWindowProvider {
+  /** The pixel of a framebuffer at a position along a window: the position is
+    * in the coordinates of the window, which is `windowSize` of them long,
+    * and the framebuffer `framebufferSize` pixels.
+    */
+  private[lwjgl] def pointerPixel(position: Double, windowSize: Int, framebufferSize: Int): Int =
+    if(windowSize <= 0 || framebufferSize == windowSize) scala.math.floor(position).toInt
+    else scala.math.floor(position * framebufferSize / windowSize).toInt
+}

@@ -87,6 +87,13 @@ from every desktop backend too. What was `amount`, in browsers, is `amountY` in 
 true while any button was down, and false as soon as any came up. `isMousePressed(button)` is
 whether a given one is down.
 
+## Pointer positions on scaled displays
+
+The LWJGL backend gives pointer positions in the pixels of the window's framebuffer, as `Window.width`
+and `Window.height` count them. On a display that the system scales, such as a Retina screen, it
+gave them in window coordinates before, of which there are fewer: remove a scale that a game
+applied to them itself.
+
 ## Resource paths to typed assets
 
 Old application code often loaded resources by path:
