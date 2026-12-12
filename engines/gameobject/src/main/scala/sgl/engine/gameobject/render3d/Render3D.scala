@@ -2,7 +2,7 @@ package sgl.engine.gameobject.render3d
 
 import sgl.engine.gameobject.Color
 import sgl.engine.gameobject.render2d.Texture2D
-import sgl.geometry.{Mat4, Vec3}
+import sgl.geometry.{Mat4, Vec2, Vec3}
 
 /** Where systems draw in 3D, the counterpart of `Render2D`.
   *
@@ -22,10 +22,18 @@ trait Render3D {
 
   /** Submits a drawing made of points in world units, such as particles, a
     * trail or a marker. Drawings can be translucent: they are drawn from the
-    * farthest `at` to the closest, and equal distances keep the order they were
-    * submitted in. Give `at` the middle of what is drawn.
+    * farthest `at` to the closest, by how far in front of the camera it is
+    * along the direction the camera looks, and equal depths keep the order
+    * they were submitted in. Give `at` the middle of what is drawn.
     */
   def painted(at: Vec3)(draw: Painter3D => Unit): Unit
+
+  /** Submits an image that faces the screen, as a [[Billboard]] draws one:
+    * `frame` is anchored at `at`, and `size` is in world units.
+    */
+  def billboard(at: Vec3, texture: Texture2D, size: Vec2, color: Color = Color.White,
+      frame: Billboard.Frame = Billboard.Frame.Full): Unit =
+    painted(at)(Billboard.paint(at, texture, size, color, frame))
 }
 
 object Render3D {

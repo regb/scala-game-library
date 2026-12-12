@@ -876,20 +876,81 @@ val onCrate = ray.intersectAabb(Box3(crateMin, crateMax))
 Points of the screen are in the pixels of `ScreenSize`, which are those of the framebuffer, as in
 `Render2D.screen`: from (0, 0) at the top left corner of the screen to its size at the bottom right
 corner. A pointer event gives the column and the row of a pixel, whose middle is half a pixel
-further. In a browser, pointer positions are in these pixels. The LWJGL backend gives them in
-window coordinates, which are fewer than the pixels on a display that the system scales, such as a
-Retina screen on a Mac.
+further. Pointer positions are in these pixels, also on a display that the system scales, such as
+a Retina screen on a Mac.
 
 `worldToScreen` returns a `ScreenPoint` with the `position` on the screen and the `depth`, how far
-in front of the camera the point is along the direction it looks. It is `None` for a point that is
+in front of the camera the point is along the direction it looks, in world units unless the camera
+is scaled. It is `None` for a point that is
 not between the near and far planes, behind the camera included. A point beside what the camera
 shows is off the screen. Whether something hides the point is not taken into account.
 
 `screenRay` gives a `Ray3` of `sgl.geometry`, which starts on the near plane and has a direction of
 unit length. `intersectPlane` and `intersectAabb` give where the ray meets a plane or a `Box3`, as
-the distance along the ray from that start, not from the camera. A box that the near plane cuts is
+the distance along the ray from that start, not from the camera. A box that the ray starts inside is
 hit at 0. The ray goes on past the far plane, so a hit may be too far to be shown: `worldToScreen`
-tells. The screen must have an area: `view` is an error for a window with none.
+tells. A screen without area, as a minimized window has, shows nothing: `worldToScreen` is `None`
+and every ray is the one the camera looks along.
+
+### Billboards
+
+A `Billboard` is an image that faces the screen, anchored at the position of its object in the
+world: a standee on a board, a tree far away, a marker. Its size is in world units, and the object
+and its parents move it without turning or scaling it.
+
+```scala
+val scout = context.spawn3D("Scout", Transform3D(position = Vec3(1f, 0f, 2f)))
+  .attach(new Billboard(_, scoutTexture, Vec2(1.1f, 1.4f)))
+```
+
+`frame = Billboard.Frame(u0, v0, u1, v1, pivot)` shows part of the texture, in its coordinates from
+(0, 0) at the top left to (1, 1) at the bottom right, also when it is in an atlas. With `u0`
+greater than `u1` the image is mirrored. The pivot is the point of the shown rectangle at the
+anchor, from (0, 0) at its top left to (1, 1) at its bottom right; the default, (0.5, 1), is the
+middle of its bottom side, the feet of a standee. `color` multiplies the image.
+
+Billboards are among the painted drawings: meshes in front of them hide them, what is translucent
+in them blends, and they are not lit. They lie in a plane parallel to the screen, so they lean back
+with a camera that looks down instead of standing upright on the ground. To draw one from a system
+without a component, call `context.global[Render3D].billboard(at, texture, size, color, frame)`.
+
+`billboard.screenBounds(view)` is the rectangle of the screen it is drawn in, a `Rect`, with the
+transparent parts of the image. A game picks the billboard under the pointer with it, the nearest
+first:
+
+```scala
+val view = camera.view(context.global[ScreenSize].size)
+val pointer = Vec2(x + 0.5f, y + 0.5f)
+val picked = standees
+  .filter(_.screenBounds(view).exists(_.intersect(pointer)))
+  .minByOption(standee => view.worldToScreen(standee.anchor).fold(Float.PositiveInfinity)(_.depth))
+```
+
+### A label over a point of the world
+
+An interface is drawn over the 3D scene, and a widget of it can follow a point of the world: place
+it where `worldToScreen` shows the point, and describe the interface again when that changes.
+Positions in the interface are in units of `interface.surface.scale` pixels.
+
+```scala
+// In a system of the Update stage, after the camera moved:
+val shown = view.worldToScreen(scout.anchor + Vec3(0f, 1.6f, 0f)).map(_.position)
+if(shown != tag) { tag = shown; context.global[Interface].changed() }
+
+// In the layers of the InterfaceModule:
+tag.toVector.map { at =>
+  val scale = interface.surface.scale
+  val label = Box(Label("Scout").justify(0.5f), Theme().panel, pad = 4f).size(96f, 30f)
+  Layer("tag", Absolute(screenWidth / scale, screenHeight / scale, Vector((at.x / scale - 48f, at.y / scale - 36f, label))))
+}
+```
+
+The label is not hidden by what is in front of the point. The Standees example has the two:
+
+```bash
+bazel run //engines/gameobject/examples/standees:desktop-lwjgl
+bazel test //engines/gameobject/examples/standees:headless-test
+```
 
 ### Drawing your own 3D components
 
@@ -916,7 +977,8 @@ override def run(context: GameContext)(using Scope): Unit = {
 ```
 
 Meshes are drawn first and hide one another by depth. `draw.painted(at)` drawings follow, from the
-farthest `at` to the closest, so they can be translucent; meshes in front of them hide them, and
-they are not lit. All 2D drawings come last.
+farthest `at` to the closest, so they can be translucent: by how far in front of the camera `at` is
+along the direction it looks, and in the order they were submitted at the same depth. Meshes in
+front of them hide them, and they are not lit. All 2D drawings come last.
 
 `//engines/gameobject/examples/solar-system` is a complete example.

@@ -261,6 +261,10 @@ gameObject.component[Spatial2D].foreach { spatial =>
 - Materials can have a base color and no texture, and a texture can be loaded from the bytes of a
   PNG. An implementation of `Renderer` needs the `createMaterial` that takes a base color and the
   `loadTexture2D` that takes bytes, and one of the core `OpenGL` trait `loadTexture2DImage`.
+- `Render3D.painted` drawings are sorted by how far in front of the camera their `at` is, along the
+  direction it looks, instead of by their distance to the camera. Drawings that are beside one
+  another, away from the middle of the screen, can now be drawn in the other order: give `at` the
+  middle of what is drawn.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

@@ -850,7 +850,8 @@ final class OpenGLRenderer(
 
   private def draw3D(world: World): Unit = findCamera(world).foreach { camera =>
     // The projection games use to go between the world and the screen.
-    val viewProjection = camera.view(screenSize).viewProjection
+    val view = camera.view(screenSize)
+    val viewProjection = view.viewProjection
     val placed = camera.spatial.globalMatrix.values
 
     if(queueMeshes.nonEmpty) {
@@ -867,7 +868,10 @@ final class OpenGLRenderer(
       // The columns of the camera's transform are its axes and its position.
       def column(i: Int) = Vec3(placed(i * 4), placed(i * 4 + 1), placed(i * 4 + 2))
       val position = column(3)
-      val farthestFirst = queue3D.toVector.sortBy(drawing => -(drawing.at - position).length)
+      // By depth rather than distance: all of a quad facing the screen is at
+      // the depth of its middle, and side by side the farther of two such
+      // quads can be the nearer one to the camera.
+      val farthestFirst = queue3D.toVector.sortBy(drawing => -view.depth(drawing.at))
 
       val (vertexArray, buffer) = buffers3D.getOrElse {
         val created = (GL.genVertexArray(), GL.genBuffer())

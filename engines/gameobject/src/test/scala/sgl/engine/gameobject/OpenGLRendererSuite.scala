@@ -377,6 +377,39 @@ class OpenGLRendererSuite extends AnyFunSuite {
     assert(app.meshDraws.map(_._2.head) == Seq(expected.values.toVector))
   }
 
+  test("painted 3D drawings are sorted by how far in front of the camera they are, not by distance") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    def at(p: Vec3): Unit = renderer.render3D.painted(p)(_.triangle(p, p + Vec3.UnitX, p + Vec3.UnitY, Color.White))
+    renderer.beginFrame(world)
+    // Farther from the camera, but less far in front of it.
+    at(Vec3(5f, 0f, -4f))
+    at(Vec3(0f, 0f, -5f))
+    // As far in front, so after the one submitted before it.
+    at(Vec3(1f, 0f, -5f))
+    renderer.endFrame(world)
+    val firstCorners = app.draws.head._2.grouped(9).grouped(3).map(t => (t.head(0), t.head(2))).toVector
+    assert(firstCorners == Vector((0f, -5f), (1f, -5f), (5f, -4f)))
+  }
+
+  test("a billboard is a quad along the screen, with the corners and pivot of its frame") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    val texture = loadedAfter(app, load(renderer, standalone))
+    renderer.beginFrame(world)
+    // Mirrored, and anchored a quarter of the way across its bottom side.
+    renderer.render3D.billboard(Vec3(0f, 0f, -5f), texture, Vec2(2f, 4f), Color.White,
+      render3d.Billboard.Frame(1f, 0f, 0.5f, 1f, pivot = Vec2(0.25f, 1f)))
+    renderer.endFrame(world)
+    val corners = app.draws.flatMap(_._2.grouped(9).map(v => (Vec3(v(0), v(1), v(2)), Vec2(v(7), v(8))))).toSet
+    assert(corners == Set(
+      (Vec3(-0.5f, 4f, -5f), Vec2(1f, 0f)), (Vec3(1.5f, 4f, -5f), Vec2(0.5f, 0f)),
+      (Vec3(1.5f, 0f, -5f), Vec2(0.5f, 1f)), (Vec3(-0.5f, 0f, -5f), Vec2(1f, 1f))
+    ))
+  }
+
   test("painted 3D drawings go from the farthest to the closest, after meshes and without writing depth") {
     val app = new FakeGLApp
     val renderer = new OpenGLRenderer(app)

@@ -124,12 +124,42 @@ val onBox = ray.intersectAabb(Box3(boxMin, boxMax)) // Option[Float]
 ```
 
 Screen points are in `ScreenSize` (framebuffer) pixels, origin at the top
-left, Y down. Pointers match on HTML5; LWJGL reports window coordinates, which
-differ on a scaled (Retina) display. `worldToScreen` is `None` outside the
+left, Y down, and pointer positions are in them. `worldToScreen` is `None` outside the
 near and far planes; a point beside the view gets a position off the screen.
 `depth` is the distance in front of the camera. The ray starts on the near plane with a unit direction, so
-hits are distances from the near plane; a box cut by the near plane is hit at 0.
-Neither tests occlusion. `view` requires a screen with an area.
+hits are distances from the near plane; a box the ray starts inside is hit at 0.
+Neither tests occlusion. On a screen without area (a minimized window)
+`worldToScreen` is `None`.
+
+### Billboards and labels over 3D points
+
+Attach a `Billboard` for an image that faces the screen at its object's world
+position, sized in world units, such as a standee. Object rotation and scale
+do not affect it; it lies parallel to the screen (it leans back under a camera
+that looks down; there is no upright mode). It draws unlit among the painted
+drawings, which are sorted back to front by depth in front of the camera.
+
+```scala
+import sgl.engine.gameobject.render3d.{Billboard, Render3D}
+
+val scout = context.spawn3D("Scout", Transform3D(position = Vec3(1f, 0f, 2f)))
+  .attach(new Billboard(_, scoutTexture, Vec2(1.1f, 1.4f)))
+  .get[Billboard]
+// Crop to the right half, mirrored, anchored at its bottom left (texture UVs, pivot in the shown rect).
+scout.frame = Billboard.Frame(1f, 0f, 0.5f, 1f, pivot = Vec2(0f, 1f))
+// Without a component, from a Render-stage system:
+context.global[Render3D].billboard(at, texture, size)
+
+// Pick: the nearest billboard whose screen rectangle (a core Rect) holds the pointer.
+val picked = standees.filter(_.screenBounds(view).exists(_.intersect(pointer)))
+  .minByOption(b => view.worldToScreen(b.anchor).fold(Float.PositiveInfinity)(_.depth))
+```
+
+For a label over a 3D point, put an `sgl.ui` widget in an `Absolute` layer of
+the `InterfaceModule` at `view.worldToScreen(point)` divided by
+`interface.surface.scale`, and call `context.global[Interface].changed()` when
+that position changes. See `engines/gameobject/examples/standees/` for picking,
+a name tag and a headless test.
 
 ## Canonical Reference Examples
 

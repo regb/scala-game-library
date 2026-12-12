@@ -41,6 +41,14 @@ final class CameraView3D private[render3d] (camera: Camera3D, val screenSize: Ve
   private[gameobject] val viewProjection: Mat4 =
     Mat4.perspective(camera.fovRadians, aspect, near, far) * camera.viewMatrix
 
+  // The directions of the screen in the world, along which billboards lie.
+  private[gameobject] val right: Vec3 = Vec3(placed(0), placed(1), placed(2)).normalized
+  private[gameobject] val up: Vec3 = Vec3(placed(4), placed(5), placed(6)).normalized
+
+  // How far in front of the camera a point is, behind it below 0. Painted
+  // drawings are sorted by it.
+  private[gameobject] def depth(point: Vec3): Float = CameraView3D.row(viewProjection.values, 3, point)
+
   /** Where a point of the world is shown on the screen, or None if it is not
     * between the near and far planes, behind the camera included. The
     * position is off the screen for a point beside what the camera shows.
