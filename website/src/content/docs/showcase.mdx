@@ -1,40 +1,42 @@
 ---
 title: Showcase
-description: Games built with the Scala Game Library.
+description: Play Rat Trap and explore other games built with the Scala Game Library.
 template: splash
 editUrl: false
 lastUpdated: false
 ---
 
+import { Image } from 'astro:assets';
 import ScalavatorEmbed from '../../components/ScalavatorEmbed.astro';
 import ShowcaseCard from '../../components/ShowcaseCard.astro';
-import { games, repo } from '../../data/showcase';
+import { moreGames, repo, spotlight } from '../../data/showcase';
 
 <div class="not-content">
-  <div class="page-intro">
-    <p class="section-lead">
-      This collection of games built with SGL gives an impression of what the library is capable of.
-    </p>
-  </div>
-
-  <section class="page-section">
-    <div class="show-grid featured">
-      {games.map((entry) => <ShowcaseCard entry={entry} />)}
+  <section class="live-demo">
+    <a class="live-demo-poster" href={spotlight.href}>
+      <Image src={spotlight.image} alt={spotlight.imageAlt} widths={[640, 1000]} sizes="(min-width: 56rem) 34rem, 100vw" loading="eager" />
+    </a>
+    <div class="live-demo-info">
+      <p class="section-eyebrow">Featured game · Smart Dino Games</p>
+      <h2>{spotlight.title}</h2>
+      <p>Can you trap the rat before it reaches the cheese? Place one can per turn to cut off its escape routes.</p>
+      <p>Built with SGL and published on Android, Rat Trap has over 100 puzzles and a daily challenge.</p>
+      <div class="hero-actions">
+        <a class="sgl-button primary" href={spotlight.cta.href}>{spotlight.cta.label}</a>
+        <a class="sgl-button secondary" href={spotlight.href}>Game details ↗</a>
+      </div>
     </div>
   </section>
 
   <section class="page-section">
-    <h2>Play live in your browser</h2>
-    <ScalavatorEmbed />
-  </section>
-
-  <section class="landing-section cta">
-    <h2 class="section-title">Built something with SGL?</h2>
-    <p class="section-lead">
-      Fill in a short form on GitHub with a link, a description, and an image, and we will add it to this page.
-    </p>
-    <div class="hero-actions">
-      <a class="sgl-button primary" href={`${repo}/issues/new?template=showcase.yml`}>Submit your game</a>
+    <div class="show-heading">
+      <h2 class="section-title">More games built with SGL</h2>
+      <a href={`${repo}/issues/new?template=showcase.yml`}>Submit a game ↗</a>
+    </div>
+    <div class="show-grid">
+      {moreGames.map((entry) => <ShowcaseCard entry={entry} />)}
     </div>
   </section>
+
+  <ScalavatorEmbed />
 </div>

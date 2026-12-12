@@ -1,54 +1,122 @@
 ---
-// Replaces Starlight's hero on splash pages (the landing page only).
-import { Code } from '@astrojs/starlight/components';
-
-import CopyCommand from './CopyCommand.astro';
+import { Icon } from '@astrojs/starlight/components';
 
 const hero = Astro.locals.starlightRoute.entry.data.hero;
-
-const code = `val ship = SpriteVisual.Triangle(Color(1f, 1f, 1f))
-
-object Arena extends Scene {
-  override def load(ctx: GameContext)(using Scope): Unit = {
-    ctx.spawn2D("Camera")
-      .attach(new Camera2D(_, Vec2(800f, 600f)))
-
-    ctx.spawn2D("Ship")
-      .attach(new Collider(_, radius = 14f))
-      .attach(new Ship(_)) // needs Spatial2D & Collider
-      .attach(new SpriteRenderer(_, ship, 28f, 34f))
-  }
-}`;
 ---
 
 <section class="sgl-hero not-content">
-  <div>
-    <p class="section-eyebrow">Scala · Bazel · Open Source</p>
-    <h1>
-      Code-first games.<br />
-      <span class="gradient-text">Verified by the compiler.</span>
-    </h1>
+  <div class="hero-copy">
+    <p class="section-eyebrow">
+      <span aria-hidden="true">
+        {[1, 2, 3].map(() => (
+          <svg width="18" height="16" viewBox="0 0 11 9" fill="currentColor" shape-rendering="crispEdges">
+            <path d="M1 0h3v1h1v1h1V1h1V0h3v1h1v3h-1v1H9v1H8v1H7v1H6v1H5V8H4V7H3V6H2V5H1V4H0V1h1z"/>
+            <path fill="#ffa293" d="M1 1h2v1H2v1H1z"/>
+          </svg>
+        ))}
+      </span>
+      Scala Game Library
+    </p>
+    <h1 id="_top">Build games<br />in <span>Scala.</span></h1>
     <p class="tagline">{hero?.tagline}</p>
-    <div class="hero-actions">
-      <a class="sgl-button primary" href="/docs/getting-started/">Build your first game →</a>
-      <a class="sgl-button secondary" href="/docs/">Read the docs</a>
-    </div>
-    <CopyCommand
-      label="Ask your coding agent"
-      link={{ label: 'How it works →', href: '/docs/ai-agents/' }}
-      command="Make a game with SGL: follow https://libsgl.com/start.md"
-    >
-      Make a game with SGL: follow <a href="/start.md">https://libsgl.com/start.md</a>
-    </CopyCommand>
-  </div>
-  <div class="hero-code">
-    <Code code={code} lang="scala" title="Arena.scala" />
-    <div class="hero-targets">
-      <span>Desktop JVM</span>
-      <span>Web (Scala.js)</span>
-      <span>Scala Native</span>
-      <span>Android</span>
-      <span>Headless OpenGL</span>
+    <div class="starter">
+      <div class="starter-heading">
+        <strong>Paste into your AI agent</strong>
+        <a href="/docs/ai-agents/">Agent docs →</a>
+      </div>
+      <p id="game-prompt">Follow https://libsgl.com/start.md to build an SGL game where I jump over spikes and collect coins. Use Space to jump and R to restart.</p>
+      <div class="hero-actions">
+        <button type="button" class="sgl-button primary" aria-describedby="game-prompt" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="8" y="8" width="13" height="13" rx="2" />
+            <path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2" />
+          </svg>
+          <span aria-live="polite">Copy prompt</span>
+        </button>
+        <a class="sgl-button secondary" href="/docs/getting-started/">Get started in Scala <Icon name="right-arrow" size="1.15rem" /></a>
+      </div>
+      <p role="alert"></p>
     </div>
   </div>
 </section>
+
+<style>
+  .starter {
+    max-width: min(30rem, 52%);
+    margin-top: 1.5rem;
+    color: white;
+  }
+
+  .starter-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .25rem .75rem;
+    font-size: .9rem;
+  }
+
+  .starter-heading a {
+    color: #ffaaa9;
+    text-underline-offset: .2em;
+  }
+
+  #game-prompt {
+    margin: .5rem 0 0;
+    padding: .8rem 1rem;
+    border: 1px solid #525470;
+    border-radius: .6rem;
+    background: #0b0f28e6;
+    font: .875rem/1.5 var(--sl-font-mono);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .sgl-hero .starter .hero-actions { margin-top: 1rem; }
+  .starter button { min-width: 10.9em; justify-content: center; }
+  button[hidden] { display: none; }
+  button { cursor: pointer; font-family: inherit; }
+  [role="alert"] { margin: 0; }
+  [role="alert"]:not(:empty) { margin-top: .5rem; }
+
+  @media (48rem < width <= 64rem) {
+    .sgl-hero {
+      padding-block: 3rem;
+      background-position: center, 85% center;
+      background-image:
+        linear-gradient(90deg, #0b0f28 0%, #0b0e29cf 36%, transparent 70%),
+        url(/valley.webp);
+    }
+    .starter .sgl-button { padding-inline: .9rem; font-size: .9rem; }
+  }
+
+  @media (max-width: 48rem) {
+    .starter { max-width: 28rem; }
+  }
+
+  @media (max-width: 27rem) {
+    .starter .sgl-button { flex: 1 0 100%; justify-content: center; }
+  }
+</style>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>('.starter button')!;
+  const prompt = document.getElementById('game-prompt')!;
+  const status = document.querySelector('.starter [aria-live="polite"]')!;
+  const fallback = document.querySelector('.starter [role="alert"]')!;
+  let reset: number;
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    window.clearTimeout(reset);
+    fallback.textContent = '';
+    status.textContent = 'Copy prompt';
+    try {
+      await navigator.clipboard.writeText(prompt.textContent!);
+      status.textContent = 'Copied!';
+      reset = window.setTimeout(() => { status.textContent = 'Copy prompt'; }, 2200);
+    } catch {
+      window.getSelection()?.selectAllChildren(prompt);
+      fallback.textContent = 'Clipboard unavailable. Copy the highlighted prompt manually.';
+    }
+  });
+</script>

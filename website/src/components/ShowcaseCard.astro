@@ -1,6 +1,5 @@
 ---
 import { Image } from 'astro:assets';
-
 import type { ShowcaseEntry } from '../data/showcase';
 
 interface Props {
@@ -11,18 +10,21 @@ const { entry } = Astro.props;
 ---
 
 <article class="show-card">
-  <a class="show-card-media" href={entry.href} target="_blank" rel="noopener noreferrer">
-    <Image src={entry.image} alt={entry.imageAlt} widths={[480, 800]} sizes="(min-width: 72rem) 22rem, 100vw" />
+  <a class="show-card-media" href={entry.cta.href} target="_blank" rel="noopener noreferrer">
+    <Image src={entry.image} alt={entry.imageAlt} widths={[480, 800]} sizes="(min-width: 60rem) 23rem, 100vw" />
   </a>
   <div class="body">
     <span class="tag">{entry.tag}</span>
-    <h3><a href={entry.href} target="_blank" rel="noopener noreferrer">{entry.title}</a></h3>
+    <h3>{entry.title}</h3>
     <p>{entry.body}</p>
-    <div class="meta">{entry.platforms.map((platform) => <span>{platform}</span>)}</div>
-    {entry.cta && (
-      <a class="show-card-cta" href={entry.cta.href} target="_blank" rel="noopener noreferrer">
-        {entry.cta.label}
-      </a>
-    )}
+    <div class="meta">{entry.platforms.join(' · ')}</div>
+    <div class="game-links">
+      <a href={entry.cta.href} target="_blank" rel="noopener noreferrer">{entry.cta.label}</a>
+      {entry.href !== entry.cta.href && (
+        <a href={entry.href} target="_blank" rel="noopener noreferrer">
+          {entry.href.startsWith('https://github.com/') ? 'Source code' : 'Game details'} ↗
+        </a>
+      )}
+    </div>
   </div>
 </article>

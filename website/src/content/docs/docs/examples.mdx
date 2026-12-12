@@ -3,7 +3,7 @@ title: Examples
 description: Runnable examples for the core APIs, both engines, and every backend.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import ScalavatorEmbed from '../../../components/ScalavatorEmbed.astro';
 
 To start a game of your own, use the [starter project](https://github.com/regb/sgl-starter-project), a
 template with a small finished game. The examples below are in the SGL repository.
@@ -46,7 +46,8 @@ bazel run //engines/gameobject/examples/asteroids:html5    # http://localhost:80
 bazel build //examples/... //engines/...
 ```
 
-<Aside type="tip" title="Outside this repository">
-[Scalavator](https://github.com/regb/scalavator) is a complete game in its own Bazel module, with
-desktop, HTML5, and Android targets.
-</Aside>
+## Play a complete game
+
+Scalavator lives in its own repository. The same Scala code runs on desktop, Android, and the web.
+
+<ScalavatorEmbed />

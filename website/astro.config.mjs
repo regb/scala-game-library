@@ -9,9 +9,9 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'SGL',
-      description: 'Code-first, declaratively composed, compiler-verified games in Scala. Reliable by construction, built for tight verification loops, and shipping to desktop, web, native, and Android.',
+      description: 'SGL is an open-source, code-first game framework for Scala. Build with AI agents, verify components at compile time, and playtest headlessly.',
       logo: {
-        src: './public/logo.svg',
+        src: './public/brand/sgl-mark.svg',
         alt: 'Scala Game Library',
       },
       favicon: '/favicon.svg',
@@ -21,18 +21,9 @@ export default defineConfig({
         { tag: 'meta', attrs: { property: 'og:image', content: 'https://libsgl.com/og-image.png' } },
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
-        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'SGL — Code-first games. Verified by the compiler.' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'SGL — Build games in Scala.' } },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
         { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://libsgl.com/og-image.png' } },
-        { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
-        { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: true } },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap',
-          },
-        },
       ],
       customCss: ['./src/styles/custom.css'],
       // /llms.txt, /llms-full.txt, /llms-small.txt, and /_llms-txt/<set>.txt for coding agents.

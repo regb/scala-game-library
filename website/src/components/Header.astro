@@ -22,7 +22,7 @@ const isCurrent = (href: string) =>
       ))}
     </nav>
   </div>
-  <div class="sl-flex print:hidden"><Search /></div>
+  <div class="sl-flex print:hidden search-group"><Search /></div>
   <div class="sl-hidden md:sl-flex print:hidden right-group">
     <div class="sl-flex social-icons"><SocialIcons /></div>
     <ThemeSelect />
@@ -37,6 +37,15 @@ const isCurrent = (href: string) =>
     justify-content: space-between;
     align-items: center;
     height: 100%;
+  }
+
+  :global(:root:not([data-has-sidebar])) .search-group {
+    justify-content: flex-end;
+  }
+
+  @media (max-width: 23rem) {
+    .header .title-wrapper, .header .top-nav { gap: .5rem; }
+    .header { gap: .35rem; }
   }
 
   .title-wrapper {
@@ -99,6 +108,27 @@ const isCurrent = (href: string) =>
   .social-icons {
     gap: 1rem;
     align-items: center;
+  }
+
+  @media (min-width: 64rem) {
+    .social-icons :global(a) {
+      gap: .5rem;
+      align-items: center;
+      color: var(--sl-color-gray-2);
+      text-decoration: none;
+      font-size: var(--sl-text-sm);
+      font-weight: 600;
+    }
+    .social-icons :global(a:hover) { color: var(--sl-color-accent); }
+    .social-icons :global(.sr-only) {
+      position: static;
+      width: auto;
+      height: auto;
+      margin: 0;
+      clip: auto;
+      clip-path: none;
+      order: 1;
+    }
   }
 
   .social-icons::after {

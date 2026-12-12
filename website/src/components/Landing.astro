@@ -1,9 +1,8 @@
 ---
 import { Code, Icon, TabItem, Tabs } from '@astrojs/starlight/components';
 
-import ScalavatorEmbed from './ScalavatorEmbed.astro';
 import ShowcaseCard from './ShowcaseCard.astro';
-import { games, repo, studio } from '../data/showcase';
+import { homepageGames, repo } from '../data/showcase';
 
 const platforms = [
   { icon: 'laptop', name: 'Desktop JVM', body: 'AWT for Canvas games, LWJGL for OpenGL 3.3 and OpenAL.', status: 'Supported' },
@@ -14,65 +13,27 @@ const platforms = [
   { icon: 'apple', name: 'iOS', body: 'No native backend yet. Web builds can be packaged as apps with Cordova.', status: 'Via Cordova', experimental: true },
 ] as const;
 
-const verificationSteps = [
-  {
-    step: '01',
-    title: 'Machine-readable context',
-    body: 'One prompt points an agent at /start.md: a tested project template, its AGENTS.md, the SGL Agent Skill, and /llms.txt.',
-  },
-  {
-    step: '02',
-    title: 'Declarative, concise code',
-    body: 'Assets in BUILD, typed attach chains, and plain-text scenes—zero opaque binary files or inspector state.',
-  },
-  {
-    step: '03',
-    title: 'Compiler guardrails',
-    body: 'Missing providers, broken asset names, duplicate components, and leaked scopes fail at compile time with exact fixes.',
-  },
-  {
-    step: '04',
-    title: 'Headless playtesting & frame checks',
-    body: 'Drive inputs with Controller, fast-forward virtual time on HeadlessOpenGLApp with no Xvfb or browser, and visually inspect captured PNGs.',
-  },
-] as const;
-
 const features = [
   {
-    icon: 'approve-check',
-    title: 'Compile-time checked composition',
-    body: 'TypedObject tracks attached components in the object’s type. Attaching a component before its dependency, or attaching duplicates, fails to compile.',
-    href: '/docs/gameobject/',
+    icon: 'document',
+    title: 'Code-first by design',
+    body: 'Write scenes and components in Scala. Declare assets and build targets in Bazel. Every change is plain text you can review in a diff.',
+    href: '/docs/assets/',
+    link: 'Declare typed assets',
   },
   {
-    icon: 'document',
-    title: 'Typed, declarative assets',
-    body: 'Declare images, atlases, audio, fonts, and Tiled maps in Bazel. Code references Assets.drawable.player—broken paths and typos never reach runtime.',
-    href: '/docs/assets/',
+    icon: 'approve-check',
+    title: 'Compiler-verified components',
+    body: 'Attach a ship’s controls before its required collider and Scala flags the missing dependency before the game starts.',
+    href: '/docs/gameobject/#composition-checked-by-the-compiler',
+    link: 'See how composition works',
   },
   {
     icon: 'setting',
-    title: 'Deterministic headless playtesting',
-    body: 'Render real OpenGL headlessly in any sandbox—no display, Xvfb, or browser—inject synthetic input, fast-forward virtual time, and capture PNGs in bazel test.',
+    title: 'Headless playtesting',
+    body: 'Send a key press, advance the clock, and inspect a rendered OpenGL frame. Run the same test locally and in CI.',
     href: '/docs/testing/',
-  },
-  {
-    icon: 'rocket',
-    title: 'Built for AI coding agents',
-    body: 'Plain-text everything, strict compiler feedback, /llms.txt endpoints, and an official skills/sgl Agent Skill close the generate-compile-verify loop.',
-    href: '/docs/ai-agents/',
-  },
-  {
-    icon: 'puzzle',
-    title: 'Concise, layered architecture',
-    body: 'Every game starts from portable Canvas or OpenGL providers wired via self-types. Add the GameObject or Screen2D engine only when you need one.',
-    href: '/docs/core-concepts/',
-  },
-  {
-    icon: 'seti:scala',
-    title: 'Fast iteration, one-command targets',
-    body: 'Hot reload sprites, levels, and live tuning values without recompiling Scala, then build Desktop, Web, Native, and Android from one BUILD file.',
-    href: '/docs/hot-reload/',
+    link: 'Write a game test',
   },
 ] as const;
 
@@ -139,36 +100,35 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
 ---
 
 <div class="not-content">
-  <section class="landing-section">
-    <p class="section-eyebrow">Built for Reliability &amp; AI Agents</p>
-    <h2 class="section-title">A closed verification loop for code-first games.</h2>
-    <p class="section-lead">
-      No opaque binary scenes, no stringly-typed asset lookups, and no runtime guesswork. SGL pairs
-      concise declarative code with Scala compiler guardrails and headless OpenGL frame capture so
-      every change—human-written or AI-generated—is verified from the terminal.
-    </p>
-    <div class="loop-grid">
-      {verificationSteps.map((item) => (
-        <div class="loop-step">
-          <span class="loop-num">{item.step}</span>
-          <h3>{item.title}</h3>
-          <p>{item.body}</p>
-        </div>
-      ))}
+  <section class="show-preview">
+    <div class="show-heading">
+      <h2 class="section-title">
+        <svg aria-hidden="true" width="34" height="28" viewBox="0 0 13 10" fill="currentColor" shape-rendering="crispEdges">
+          <path fill-rule="evenodd" d="M2 0h1v1H2zm8 0h1v1h-1zM3 1h1v1H3zm6 0h1v1H9zM3 2h7v1h1v1h1v1h1v3h-2V6h-1v2H3V6H2v2H0V5h1V4h1V3h1zm0 2v1h2V4zm5 0v1h2V4zM3 8v1H1v1h3V8zm6 0v2h3V9h-2V8z"/>
+        </svg>
+        Made with SGL
+      </h2>
+      <a href="/showcase/">View showcase <Icon name="right-arrow" size="1.2rem" /></a>
     </div>
-    <div class="hero-actions section-more">
-      <a class="sgl-button primary" href="/docs/ai-agents/">Explore the verification loop →</a>
-      <a class="sgl-button secondary" href={`${repo}/blob/master/skills/sgl/SKILL.md`}>SGL Agent Skill</a>
-      <a class="sgl-button secondary" href="https://github.com/regb/sgl-starter-project">Project template</a>
+    <div class="show-grid">
+      {homepageGames.map((entry) => <ShowcaseCard entry={entry} />)}
     </div>
   </section>
 
+  <nav class="project-links" aria-label="Open source project">
+    <a href={repo}><Icon name="github" size="1.3rem" /> regb/scala-game-library</a>
+    <a href={`${repo}/blob/master/LICENSE`}>MIT License</a>
+    <a href="/docs/migration/">pre-0.1</a>
+    <a href="/community/#contributing">Contribute to SGL <Icon name="right-arrow" size="1.1rem" /></a>
+  </nav>
+
   <section class="landing-section">
     <p class="section-eyebrow">Why SGL</p>
-    <h2 class="section-title">Code-first. Declarative. Compiler-verified.</h2>
+    <h2 class="section-title">How you and your agent verify a game</h2>
     <p class="section-lead">
-      SGL puts the type system, build graph, and test runner to work for game reliability—keeping
-      game code concise, diffable, and free of hidden editor state.
+      Describe how the game should play. With the <a href={`${repo}/blob/master/skills/sgl/SKILL.md`}>SGL Agent Skill</a>,
+      your coding agent can read the whole scene, edit it, and verify the result from the terminal.
+      You can start without knowing Scala.
     </p>
     <div class="feature-grid">
       {features.map((f) => (
@@ -176,7 +136,7 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
           <span class="feature-icon"><Icon name={f.icon} size="1.25rem" /></span>
           <h3>{f.title}</h3>
           <p>{f.body}</p>
-          <a href={f.href}>Learn more →</a>
+          <a href={f.href}>{f.link} →</a>
         </article>
       ))}
     </div>
@@ -185,10 +145,9 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
   <section class="landing-section layers">
     <div>
       <p class="section-eyebrow">Architecture</p>
-      <h2 class="section-title">Start minimal. Opt into an engine when you need one.</h2>
+      <h2 class="section-title">Choose how to build</h2>
       <p class="section-lead">
-        Every game shares the same portable core. Engines are optional, declarative architectures on
-        top of it—choose at most one.
+        Build 2D and 3D games with Canvas or OpenGL. Use the core APIs directly or choose an engine.
       </p>
       <div class="layer-stack">
         <div class="layer-split">
@@ -227,32 +186,10 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
   </section>
 
   <section class="landing-section">
-    <p class="section-eyebrow">Showcase</p>
-    <h2 class="section-title">Shipped games built with SGL.</h2>
-    <p class="section-lead">
-      Published games from <a href={studio.href}>{studio.name}</a> and open-source games built on SGL.
-      Play <a href="https://smartdinogames.com/games/rat-trap/play/">Rat Trap</a>,
-      {' '}<a href="https://regb.github.io/hearthwheel/">Hearthwheel</a>,
-      {' '}<a href="https://regb.github.io/sunken-observatory/">Sunken Observatory</a>, or
-      {' '}<a href="https://regb.github.io/scalavator/">Scalavator</a> right in your browser.
-    </p>
-    <div class="show-grid featured">
-      {games.map((entry) => <ShowcaseCard entry={entry} />)}
-    </div>
-    <div class="section-more">
-      <ScalavatorEmbed />
-    </div>
-    <div class="hero-actions section-more">
-      <a class="sgl-button secondary" href="/showcase/">See the showcase →</a>
-    </div>
-  </section>
-
-  <section class="landing-section">
     <p class="section-eyebrow">Platforms</p>
-    <h2 class="section-title">One codebase. Native on every target.</h2>
+    <h2 class="section-title">Where your game runs</h2>
     <p class="section-lead">
-      Game code depends only on typed provider APIs. Each backend is a declarative Bazel target that
-      generates the platform entry point and checks wiring at compile time.
+      Ship to desktop, web, and Android from one codebase. Bazel generates each platform’s entry point.
     </p>
     <div class="platform-grid">
       {platforms.map((p) => (
@@ -269,7 +206,7 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
   <section class="landing-section quickstart">
     <div>
       <p class="section-eyebrow">Quickstart</p>
-      <h2 class="section-title">Build, run, and verify in three commands.</h2>
+      <h2 class="section-title">Run Asteroids locally</h2>
       <ol>
         <li><strong>Install Bazelisk</strong>The repository pins its Bazel version, and Bazel downloads Scala, the JDK, Scala.js, and Scala Native automatically.</li>
         <li><strong>Run on desktop or web</strong>A single <code>bazel run</code> compiles the shared core and launches a native window or a local web build.</li>
@@ -283,49 +220,54 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
     <Code code={quickstartCode} lang="bash" title="Terminal" />
   </section>
 
-  <section class="landing-section">
-    <p class="section-eyebrow">Project</p>
-    <h2 class="section-title">Follow along.</h2>
-    <div class="callout-grid">
-      <article class="callout">
-        <span class="callout-icon"><Icon name="rocket" /></span>
-        <h3>What's new</h3>
-        <ul>
-          <li>New <a href="/docs/ai-agents/">AI coding agents guide</a>, <a href={`${repo}/blob/master/skills/sgl/SKILL.md`}>SGL Agent Skill</a>, and <a href="/llms.txt"><code>llms.txt</code></a> endpoints.</li>
-          <li>Asset and settings <a href="/docs/hot-reload/">hot reload</a> on desktop and HTML5 with zero release overhead.</li>
-          <li>Compile-time checked <a href="/docs/gameobject/#composition-checked-by-the-compiler"><code>TypedObject</code> composition</a> and build-time <a href="/docs/assets/#texture-atlases">texture atlases</a>.</li>
-          <li>A <a href="/docs/testing/">headless OpenGL backend</a> to step games and capture frames without a window.</li>
-        </ul>
-        <div class="hero-actions">
-          <a class="sgl-button secondary" href="/docs/migration/">Migration notes</a>
-          <a class="sgl-button secondary" href={`${repo}/commits/master`}>All changes</a>
-        </div>
-      </article>
-      <article class="callout">
-        <span class="callout-icon"><Icon name="github" /></span>
-        <h3>Community</h3>
-        <p>
-          SGL is developed in the open on GitHub. Ask questions and report bugs in the issues, send
-          pull requests, and share what you build: games made with SGL are added to the showcase.
-        </p>
-        <div class="hero-actions">
-          <a class="sgl-button secondary" href="/community/">Get involved</a>
-          <a class="sgl-button secondary" href={`${repo}/issues`}>Issues</a>
-        </div>
-      </article>
-    </div>
-  </section>
-
   <section class="landing-section cta">
-    <h2 class="section-title">Build something verified.</h2>
+    <h2 class="section-title">Make your first game</h2>
     <p class="section-lead">
-      SGL is pre-0.1 and evolves quickly—expect breaking changes as the API matures. Issues,
-      feedback, and games built with SGL are always welcome.
+      Give your agent a game idea or follow the Scala tutorial. SGL is free and open source under the <a href={`${repo}/blob/master/LICENSE`}>MIT License</a>.
     </p>
     <div class="hero-actions">
-      <a class="sgl-button primary" href="/docs/getting-started/">Get started</a>
-      <a class="sgl-button secondary" href="/docs/ai-agents/">Use with AI agents</a>
-      <a class="sgl-button secondary" href={repo}>Star on GitHub</a>
+      <a class="sgl-button primary" href="/docs/ai-agents/">Start with an agent</a>
+      <a class="sgl-button secondary" href="/docs/getting-started/">Scala tutorial</a>
+      <a class="sgl-button secondary" href="https://github.com/regb/sgl-starter-project">Project template</a>
     </div>
   </section>
 </div>
+
+<style>
+  .project-links {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .85rem 1.5rem;
+    margin-top: 1.5rem;
+    padding-block: 1.1rem;
+    border-block: 1px solid var(--sgl-border);
+    font-size: var(--sl-text-sm);
+  }
+
+  .project-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+
+  .project-links a:first-child {
+    font-weight: 600;
+    color: var(--sl-color-white);
+  }
+
+  .project-links a:last-child {
+    margin-inline-start: auto;
+    color: var(--sl-color-accent);
+    font-weight: 600;
+  }
+
+  .project-links a:hover { text-decoration: underline; }
+
+  @media (max-width: 46rem) {
+    .project-links a:first-child { width: 100%; }
+    .project-links a:last-child { margin-inline-start: 0; }
+  }
+</style>

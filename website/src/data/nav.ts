@@ -40,6 +40,7 @@ export const footerColumns = [
       { label: studio.name, href: studio.href },
       { label: 'Community', href: '/community/' },
       { label: 'GitHub', href: repo },
+      { label: 'Contribute', href: '/community/#contributing' },
       { label: 'Report an issue', href: `${repo}/issues` },
     ],
   },

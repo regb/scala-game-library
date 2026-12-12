@@ -16,6 +16,9 @@
     "@astrojs/mdx": "latest",
     "@astrojs/rss": "4.0.19",
     "@astrojs/starlight": "latest",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "astro": "latest",
     "starlight-llms-txt": "0.12.0",
     "typescript": "^5.9.3"

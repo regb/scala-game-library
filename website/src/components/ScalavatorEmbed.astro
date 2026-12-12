@@ -15,9 +15,8 @@ import scalavator from '../assets/showcase/scalavator.jpg';
       />
       <div class="live-demo-overlay">
         <button type="button" class="sgl-button primary live-demo-launch">
-          ▶ Play Scalavator in browser
+          ▶ Play here
         </button>
-        <span class="live-demo-hint">Loads live Scala.js build from regb.github.io/scalavator</span>
       </div>
     </div>
     <div class="live-demo-frame-wrap" hidden>
@@ -32,16 +31,10 @@ import scalavator from '../assets/showcase/scalavator.jpg';
     </div>
   </div>
   <div class="live-demo-info">
-    <p class="section-eyebrow">Playable Demo</p>
-    <h3>Try Scalavator right here.</h3>
-    <p>
-      Scalavator is a complete open-source game built with SGL. One Scala core compiles to
-      Android, Desktop JVM, and this live HTML5 build via <code>sgl_html5_app</code>.
-    </p>
-    <ul>
-      <li><strong>Controls:</strong> Hold mouse, touch, or <code>Space</code> to charge a jump; release to leap.</li>
-      <li><strong>Goal:</strong> Land on moving platforms, dodge the bugs, and climb from day into night.</li>
-    </ul>
+    <p class="section-eyebrow">Playable demo · Scala.js</p>
+    <h2>Scalavator</h2>
+    <p>Leap between moving platforms and dodge bugs as the sun sets. How high can you climb?</p>
+    <p>Hold <kbd>Space</kbd>, press the mouse button, or touch the screen to charge. Release to jump.</p>
     <div class="hero-actions">
       <a class="sgl-button secondary" href="https://regb.github.io/scalavator/" target="_blank" rel="noopener noreferrer">
         Open full page ↗
@@ -63,6 +56,13 @@ import scalavator from '../assets/showcase/scalavator.jpg';
     const mount = root.querySelector<HTMLElement>('.live-demo-mount');
     const launch = root.querySelector<HTMLButtonElement>('.live-demo-launch');
     const close = root.querySelector<HTMLButtonElement>('.live-demo-close');
+
+    // The external game uses a fixed 400 × 650 canvas even on small screens.
+    if (mount) {
+      new ResizeObserver(([entry]) => {
+        mount.style.setProperty('--game-scale', String(entry.contentRect.width / 400));
+      }).observe(mount);
+    }
 
     launch?.addEventListener('click', () => {
       if (!poster || !wrap || !mount) return;
@@ -86,6 +86,7 @@ import scalavator from '../assets/showcase/scalavator.jpg';
       mount.innerHTML = '';
       wrap.hidden = true;
       poster.hidden = false;
+      launch?.focus();
     });
   });
 </script>

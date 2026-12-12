@@ -1,0 +1,153 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { Code } from '@astrojs/starlight/components';
+import CopyCommand from '../../components/CopyCommand.astro';
+import game from '../../../../examples/beacon-run/Beacon.scala?raw';
+import test from '../../../../examples/beacon-run/BeaconSuite.scala?raw';
+
+// Keep the excerpts tied to the source shown in the expandable listings.
+const scene = game.match(/    game\.install[^}]+/)?.[0].trimEnd().replace(/^    /gm, '');
+const inputs = test.match(/      check\("start"[^}]+/)?.[0].trimEnd().replace(/^      /gm, '');
+if (!scene?.includes('required = 2') || !inputs?.includes('check("two"')) {
+  throw new Error('Update the Beacon Run walkthrough and captures for the changed example.');
+}
+
+const frames = [
+  ['start', 'Start', 'Two stars ahead. The lamp is dark.'],
+  ['one', 'Right × 1', 'One star left. The lamp stays dark.'],
+  ['two', 'Right × 2', 'Both stars collected. The beam crosses the sky.'],
+];
+const command = 'bazel test //examples/beacon-run:headless-test --nozip_undeclared_test_outputs';
+const diagnostic = `[E007] Type Mismatch Error
+Found:    ("2" : String)
+Required: Int`;
+---
+
+<StarlightPage frontmatter={{
+  title: 'Beacon Run',
+  description: 'Follow an AI agent through a Scala edit, a compiler error and a headless SGL playtest.',
+  template: 'splash', editUrl: false, lastUpdated: false, pagefind: false,
+  head: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } }],
+}}>
+  <div class="not-content walkthrough">
+    <div class="intro">
+      <div>
+        <p class="section-eyebrow">Agent playtest &nbsp; / &nbsp; SGL 2D</p>
+        <blockquote>“The lighthouse turns on after one star. Make the robot collect both before it lights up.”</blockquote>
+        <p>Give an AI agent that request and the SGL project. It can read the level, edit a rule, compile the game and press Right twice to check its work.</p>
+      </div>
+      <fieldset>
+        <legend>Replay the headless test</legend>
+        {frames.map(([file, label, caption], i) => (
+          <>
+            <input type="radio" name="frame" id={file} checked={i === 2} />
+            <label for={file}>{label}</label>
+            <figure>
+              <img src={`/beacon-run/${file}.png`} width="160" height="80" alt={caption} />
+              <figcaption>{caption}</figcaption>
+            </figure>
+          </>
+        ))}
+      </fieldset>
+    </div>
+    <section>
+      <div>
+        <p class="section-eyebrow">01 &nbsp; / &nbsp; Inspect</p>
+        <h2>Find the rule in the scene</h2>
+        <p>The level is a Scala declaration. The two numbers in <code>Set(1, 2)</code> place stars on tiles one and two. The agent can leave them in place and change just the count required to light the lamp.</p>
+      </div>
+      <div>
+        <h3>Beacon.scala · original rule</h3>
+        <Code lang="scala" code={scene.replace('required = 2', 'required = 1')} />
+      </div>
+    </section>
+    <section>
+      <div>
+        <p class="section-eyebrow">02 &nbsp; / &nbsp; Compile</p>
+        <h2>Catch a mistake before play</h2>
+        <p>We deliberately tried <code>required = "2"</code>. Quotes turn the number into text. The scene declares <code>required: Int</code>, so Scala stopped the build before the game ran.</p>
+        <p>Removing the quotes fixes the type. Both 1 and 2 are valid integers, so the agent still needs to check the timing.</p>
+      </div>
+      <div>
+        <h3>Scala compiler · excerpt</h3>
+        <pre class="error">{diagnostic}</pre>
+        <h3>Beacon.scala · corrected rule</h3>
+        <Code lang="scala" code={scene} />
+      </div>
+    </section>
+    <section>
+      <div>
+        <p class="section-eyebrow">03 &nbsp; / &nbsp; Playtest</p>
+        <h2>Send the same inputs</h2>
+        <p>SGL’s headless driver sends a key down and a key up for each press. It advances two frames after each event at 60 frames per second of game time. Each check captures the next frame.</p>
+        <p>The test samples the robot, both star positions, the lamp and the beam. At pixel (136, 25), the lamp must stay dark blue for the first two captures and turn cream on the third.</p>
+      </div>
+      <div>
+        <h3>BeaconSuite.scala · input sequence</h3>
+        <Code lang="scala" code={inputs} />
+      </div>
+    </section>
+    <section>
+      <div>
+        <p class="section-eyebrow">04 &nbsp; / &nbsp; Verify</p>
+        <h2>One press tells them apart</h2>
+        <p>Both rules light the tower after two presses. A test that only checked the last frame would miss the bug.</p>
+      </div>
+      <div class="pair">
+        <figure>
+          <img src="/beacon-run/early.png" width="160" height="80" alt="The beam shines with one star still on the pier." />
+          <figcaption>Fail · 1 required</figcaption>
+        </figure>
+        <figure>
+          <img src="/beacon-run/one.png" width="160" height="80" alt="The lamp stays dark with one star still on the pier." />
+          <figcaption>Pass · 2 required</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section>
+      <div>
+        <h2>Reproduce the run</h2>
+        <p>The request is illustrative. The compiler excerpt and 160 × 80 PNGs come from actual runs. The replay switches between saved frames. No game or compiler runs in this page.</p>
+        <p>From the SGL repository on Linux with Mesa and EGL, run the test and open <code>bazel-testlogs/examples/beacon-run/headless-test/test.outputs/</code>. Set <code>required = 1</code> to reproduce the failure in <code>one.png</code>.</p>
+        <a href="/docs/testing/#headless-opengl">Headless testing guide →</a>
+      </div>
+      <div>
+        <CopyCommand command={command} label="Linux · Bazel" />
+        <details><summary>Read Beacon.scala</summary><Code lang="scala" code={game} /></details>
+        <details><summary>Read BeaconSuite.scala</summary><Code lang="scala" code={test} /></details>
+      </div>
+    </section>
+  </div>
+</StarlightPage>
+
+<style>
+  .walkthrough { margin-bottom: 2rem; overflow-wrap: anywhere; }
+  .intro, section { display: grid; gap: 1.5rem; align-items: start; padding-block: 2.4rem; }
+  section { border-top: 1px solid var(--sgl-border); }
+  .intro { padding-top: 1rem; }
+  .intro > *, section > *, figure { min-width: 0; margin: 0; }
+  blockquote, h2 { font: 700 clamp(1.55rem, 3vw, 2.3rem)/1.15 var(--sgl-font-display); margin: .6rem 0; color: var(--sl-color-white); }
+  h2 { font-size: 1.65rem; }
+  p { margin-block: .8rem; }
+  fieldset, .error { background: #171634; color: #fff3ce; border: 2px solid #494481; padding: .85rem; }
+  fieldset { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
+  legend, h3, figcaption, label { font: 600 .85rem/1.5 var(--sl-font-mono); }
+  legend { background: #494481; padding: .2rem .6rem; }
+  input { position: absolute; clip-path: inset(50%); }
+  label { cursor: pointer; padding: .4rem .5rem; background: #393468; }
+  input:focus-visible + label { outline: 2px solid white; outline-offset: 2px; }
+  input:checked + label { background: #58f6cf; color: #171634; }
+  fieldset figure { display: none; order: 1; width: 100%; }
+  input:checked + label + figure { display: block; }
+  img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+  figcaption { margin-top: .6rem; text-align: center; }
+  .pair { display: grid; grid-template-columns: repeat(2, 1fr); gap: .75rem; }
+  .error { border-left: 4px solid #ff5060; white-space: pre-wrap; margin: .6rem 0 1.25rem; }
+  h3 { margin: .5rem 0; }
+  details { padding: .8rem 0; border-bottom: 1px solid var(--sgl-border); }
+  summary { cursor: pointer; font-weight: bold; }
+  @media (min-width: 50rem) {
+    .intro, section { grid-template-columns: 4fr 5fr; gap: 5%; }
+    .intro { align-items: center; }
+  }
+</style>

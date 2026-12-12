@@ -3,25 +3,15 @@ title: Introduction
 description: What SGL is, how it is organized, and where to start.
 ---
 
-import { Aside, Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 
-The Scala Game Library (SGL) is a **code-first, declaratively composed, compiler-verified**
-cross-platform game framework in Scala. Everything—game logic, scenes, components, assets, and
-platform targets—lives in concise, plain-text source and Bazel files, with no binary editor state
-and no runtime wiring surprises.
+The Scala Game Library (SGL) is an [open-source](https://github.com/regb/scala-game-library)
+framework for 2D and 3D games. Build for desktop, web, and Android from one Scala codebase.
 
-You write one portable core against typed APIs for the application lifecycle, rendering, input,
-audio, assets, and saves, then build it with a Bazel rule for each platform you want to ship on
-(Desktop JVM, Web via Scala.js, Native via Scala Native, Android, and Headless OpenGL).
-
-Because missing providers, broken asset names, and mis-ordered components fail at compile time—and
-games can be stepped and frame-captured headlessly with no display—SGL provides a tight, reliable
-verification loop for both human developers and [AI coding agents](/docs/ai-agents/).
-
-<Aside type="caution" title="Pre-release">
-SGL has not had a release yet and its APIs change often. Use it if you are willing to follow the
-repository and adapt to breaking changes.
-</Aside>
+**Working with a coding agent?** [Start with a single prompt](/docs/ai-agents/#start-a-game-with-one-prompt).
+You can describe your game in plain language. Your agent can read every scene and component in Scala,
+edit asset declarations in Bazel, and use compiler errors to fix missing dependencies. It can then
+send inputs and inspect rendered frames in a [headless test](/docs/testing/).
 
 ## Getting started
 
