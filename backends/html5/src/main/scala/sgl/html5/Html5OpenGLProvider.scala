@@ -198,6 +198,31 @@ trait Html5OpenGLProvider extends OpenGLProvider {
       if(!complete) throw new RuntimeException("Could not draw into the texture")
       framebuffer
     }
+    override def createDepthTarget(width: Int, height: Int): (Framebuffer, Texture) = {
+      val texture = genTexture()
+      bindTexture(Texture2D, texture)
+      texParameteri(Texture2D, TextureMinFilter, Nearest)
+      texParameteri(Texture2D, TextureMagFilter, Nearest)
+      texParameteri(Texture2D, TextureWrapS, ClampToEdge)
+      texParameteri(Texture2D, TextureWrapT, ClampToEdge)
+      webgl.texImage2D(Texture2D, 0, webgl.DEPTH_COMPONENT24, width, height, 0, webgl.DEPTH_COMPONENT, webgl.UNSIGNED_INT, null)
+      unbindTexture(Texture2D)
+
+      val framebuffer = webgl.createFramebuffer().asInstanceOf[dom.WebGLFramebuffer]
+      bindFramebuffer(framebuffer)
+      webgl.framebufferTexture2D(webgl.FRAMEBUFFER, webgl.DEPTH_ATTACHMENT, Texture2D, texture, 0)
+      webgl.drawBuffers(js.Array(webgl.NONE))
+      webgl.readBuffer(webgl.NONE)
+      val status = webgl.checkFramebufferStatus(webgl.FRAMEBUFFER).asInstanceOf[Int]
+      unbindFramebuffer()
+      if(status != WebGLRenderingContext.FRAMEBUFFER_COMPLETE) {
+        deleteFramebuffer(framebuffer)
+        deleteTexture(texture)
+        throw new IllegalStateException(s"Could not create ${width}x${height} depth target: framebuffer status 0x${status.toHexString}")
+      }
+      (framebuffer, texture)
+    }
+
     override def bindFramebuffer(framebuffer: Framebuffer): Unit = webgl.bindFramebuffer(WebGLRenderingContext.FRAMEBUFFER, framebuffer)
     override def unbindFramebuffer(): Unit = webgl.bindFramebuffer(WebGLRenderingContext.FRAMEBUFFER, null)
     override def deleteFramebuffer(framebuffer: Framebuffer): Unit = webgl.deleteFramebuffer(framebuffer)

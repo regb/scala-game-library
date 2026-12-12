@@ -161,12 +161,46 @@ the `InterfaceModule` at `view.worldToScreen(point)` divided by
 that position changes. See `engines/gameobject/examples/standees/` for picking,
 a name tag and a headless test.
 
+### Light the meshes
+
+Without an active light, meshes keep their fixed shading. Lit shading applies
+while there is an `AmbientLight3D` global or an active `DirectionalLight3D` or
+`PointLight3D`; switching the last one off brings the fixed shading back.
+
+```scala
+import sgl.engine.gameobject.Color
+import sgl.engine.gameobject.render3d.*
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+
+// In a scene's load, with its Scope:
+context.setGlobal(AmbientLight3D(Color(0.8f, 0.9f, 1f), intensity = 0.15f))
+context.spawn3D("Sun", Transform3D.lookAt(Vec3.Zero, Vec3(0.5f, -1f, 0.8f)))
+  .attach(new DirectionalLight3D(_, intensity = 1.1f,
+    shadows = Some(ShadowMap3D(resolution = 1024, halfExtent = 7f, bias = 0.02f))))
+context.spawn3D("Torch", Transform3D(position = Vec3(2f, 1f, 0f)))
+  .attach(new PointLight3D(_, range = 3f, color = Color(1f, 0.25f, 0.05f), intensity = 4f))
+```
+
+A sun shines along its object's local -Z; keep one active at a time, since only one
+is used. At most `PointLight3D.MaxActive` (4) point lights light a frame: the
+active ones closest to the camera. Light colors are linear. Shadows come only
+from the sun, from meshes inside a cube of `halfExtent` around the sun's
+object, which does not follow the camera: center it on the action. Scale
+`halfExtent` and `bias` with the scene; raise `bias` if surfaces stripe
+themselves. Start at 512 or 1024 texels and let players turn shadows off;
+`shadows = None` frees the map. Painted 3D drawings are never lit.
+
+See `engines/gameobject/examples/lit-tabletop/` (S: shadows, L: lamps, D: sun),
+with a headless test and a browser test.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:
 
 - **GameObject 2D (typed composition, systems, scenes, HUD):** `engines/gameobject/examples/asteroids/App.scala`
 - **GameObject 3D (spatial hierarchy, meshes, materials):** `engines/gameobject/examples/solar-system/`
+- **GameObject 3D lights and shadows:** `engines/gameobject/examples/lit-tabletop/`
 - **Headless verification & pixel assertions:** `engines/gameobject/examples/headless-control/HeadlessControlIntegrationSuite.scala`
 - **Core Canvas + typed assets:** `examples/hello-canvas/`
 - **Raw OpenGL + shaders:** `examples/hello-scalagl/`

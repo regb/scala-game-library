@@ -193,6 +193,14 @@ trait OpenGLProvider {
       * bound ends up in the texture. It has no depth.
       */
     def genFramebuffer(texture: Texture): Framebuffer
+
+    /** Something to draw only depth into, such as a shadow map: a framebuffer
+      * and the 24-bit depth texture it draws into, sampled with nearest
+      * filtering and clamped to its edges. The red channel of the texture is
+      * the depth, from 0 to 1. Leaves drawing directed to the screen. Throws if
+      * the device cannot make it. Delete both handles after use.
+      */
+    def createDepthTarget(width: Int, height: Int): (Framebuffer, Texture)
     def bindFramebuffer(framebuffer: Framebuffer): Unit
     /** Drawings go to the screen again. */
     def unbindFramebuffer(): Unit

@@ -1,0 +1,175 @@
+package sgl.examples.gameobject.headlesscontrol
+
+import org.scalatest.funsuite.AnyFunSuite
+import sgl.{CapturedFrame, DesktopSystemProvider}
+import sgl.engine.gameobject._
+import sgl.engine.gameobject.render3d._
+import sgl.engine.gameobject.spatial3d._
+import sgl.geometry.{Mat4, Quaternion, Vec3}
+import sgl.headless.opengl.HeadlessOpenGLApp
+import sgl.util.NoLoggingProvider
+
+/** Meshes lit by the lights of the scene, read back from the screen. */
+class LightingHeadlessSuite extends AnyFunSuite {
+  private val Size = 128
+  private val FieldOfView = 60f.toRadians
+
+  // A square of side 1 in the XZ plane, facing +Y.
+  private val square = MeshData(Array(
+    -0.5f, 0f, -0.5f, 0f, 1f, 0f, 0f, 0f,
+    0.5f, 0f, -0.5f, 0f, 1f, 0f, 1f, 0f,
+    0.5f, 0f, 0.5f, 0f, 1f, 0f, 1f, 1f,
+    -0.5f, 0f, 0.5f, 0f, 1f, 0f, 0f, 1f
+  ), Array[Short](0, 1, 2, 0, 2, 3))
+
+  // A sun shining down, along -Y.
+  private val overhead = Transform3D(rotation = Quaternion.rotationX(-scala.math.Pi.toFloat / 2f))
+
+  private final class Lit(val app: HeadlessOpenGLApp, val camera: Transform3D) {
+    def capture(): CapturedFrame = {
+      val pending = app.captureNextFrame()
+      app.step(1.0 / 60.0)
+      pending.value.flatMap(_.toOption).get
+    }
+
+    /** The average color of the 5x5 pixels where a point of the world is seen. */
+    def at(frame: CapturedFrame, p: Vec3): (Int, Int, Int) = {
+      val m = (Mat4.perspective(FieldOfView, 1f, 0.1f, 50f) * camera.matrix.inverse).values
+      def clip(i: Int): Float = m(i) * p.x + m(i + 4) * p.y + m(i + 8) * p.z + m(i + 12)
+      val x = ((clip(0) / clip(3) + 1f) * 0.5f * frame.width).toInt
+      val y = ((1f - clip(1) / clip(3)) * 0.5f * frame.height).toInt
+      def channel(c: Int): Int = {
+        val samples = for(dy <- -2 to 2; dx <- -2 to 2) yield
+          frame.rgba(((y + dy) * frame.width + x + dx) * CapturedFrame.BytesPerPixel + c) & 0xff
+        samples.sum / samples.size
+      }
+      (channel(0), channel(1), channel(2))
+    }
+  }
+
+  /** Starts a scene seen from `camera`, populated by `populate` with the white
+    * material it is given.
+    */
+  private def lit(camera: Transform3D)(populate: GameContext => Material => Scope ?=> Unit): Lit = {
+    val scene = new Scene {
+      override def load(context: GameContext)(using Scope): Unit = {
+        context.spawn3D("Camera", camera).attach(new Camera3D(_, FieldOfView, near = 0.1f, far = 50f))
+        populate(context)(context.engine.renderer.createMaterial(None, 0f, Color.White))
+      }
+    }
+    object app extends HeadlessOpenGLApp with OpenGLGameObjectApp with DesktopSystemProvider with NoLoggingProvider {
+      override val frameDimension: (Int, Int) = (Size, Size)
+      override def configure(builder: GameBuilder): Unit =
+        builder.install(Render3DModule).setGlobal(ClearColor(0f, 0f, 0f, 1f)).setInitialScene(scene)
+    }
+    app.start()
+    new Lit(app, camera)
+  }
+
+  private def place(context: GameContext, mesh: Mesh, material: Material, transform: Transform3D)(using Scope): GameObject3D =
+    context.spawn3D("Mesh", transform).attach(new MeshRenderer(_, mesh, material))
+
+  private def brightness(color: (Int, Int, Int)): Int = color._1 + color._2 + color._3
+
+  test("without an active light, meshes have the fixed shading they always had") {
+    var lights = Vector.empty[GameObject3D]
+    val scene = lit(Transform3D.lookAt(Vec3(0f, 0f, 4f), Vec3.Zero)) { context => material =>
+      val mesh = context.engine.renderer.createMesh(square)
+      // Facing the camera, along +Z.
+      place(context, mesh, material, Transform3D(rotation = Quaternion.rotationX(scala.math.Pi.toFloat / 2f), scale = Vec3(2f, 2f, 2f)))
+      lights = Vector(context.spawn3D("Sun", overhead), context.spawn3D("Lamp", Transform3D(position = Vec3(0f, 0f, 1f))))
+    }
+    try {
+      val unlit = scene.capture()
+      // The fixed light: 0.18 + 0.9 * the facing to (-0.5, 0.4, 1), of the white material.
+      val expected = ((0.18f + 0.9f / Vec3(-0.5f, 0.4f, 1f).length) * 255f).toInt
+      val (r, g, b) = scene.at(unlit, Vec3.Zero)
+      assert(Vector(r, g, b).forall(c => (c - expected).abs <= 1), s"($r, $g, $b) instead of $expected")
+
+      lights(0).attach(new DirectionalLight3D(_, active = false, shadows = Some(ShadowMap3D())))
+      lights(1).attach(new PointLight3D(_, range = 5f, active = false))
+      assert(scene.capture().rgba.sameElements(unlit.rgba), "inactive lights should leave the fixed shading")
+
+      lights(1).require[PointLight3D].active = true
+      assert(!scene.capture().rgba.sameElements(unlit.rgba))
+      lights(1).require[PointLight3D].active = false
+      assert(scene.capture().rgba.sameElements(unlit.rgba), "switching the last light off should bring the fixed shading back")
+    } finally scene.app.stop()
+  }
+
+  test("a surface facing the light is lit by it, one facing away only by the ambient light") {
+    val scene = lit(Transform3D.lookAt(Vec3(0f, 0f, 5f), Vec3.Zero)) { context => material =>
+      place(context, context.engine.renderer.createMesh(MeshPrimitives.sphere(32, 16)), material, Transform3D.Identity)
+      context.setGlobal(AmbientLight3D(intensity = 0.1f))
+      // Shining along +X, onto the left of the sphere.
+      context.spawn3D("Sun", Transform3D(rotation = Quaternion.rotationY(-scala.math.Pi.toFloat / 2f)))
+        .attach(new DirectionalLight3D(_))
+    }
+    try {
+      val frame = scene.capture()
+      val facing = scene.at(frame, Vec3(-0.7f, 0f, 0.7f))
+      val away = scene.at(frame, Vec3(0.7f, 0f, 0.7f))
+      assert(brightness(facing) > brightness(away) + 3 * 100, s"facing $facing, away $away")
+      // The ambient 0.1 in sRGB.
+      assert(Vector(away._1, away._2, away._3).forall(c => (c - 89).abs <= 3), s"away $away")
+    } finally scene.app.stop()
+  }
+
+  test("a mesh casts a still shadow on what is below it, and a surface at a grazing angle does not shadow itself") {
+    var sun: DirectionalLight3D = null
+    val scene = lit(Transform3D.lookAt(Vec3(0f, 5f, 5f), Vec3.Zero)) { context => material =>
+      val renderer = context.engine.renderer
+      val flat = renderer.createMesh(square)
+      place(context, flat, material, Transform3D(scale = Vec3(6f, 1f, 6f)))
+      place(context, renderer.createMesh(MeshPrimitives.sphere(24, 12)), material,
+        Transform3D(position = Vec3(0f, 1f, 0f), scale = Vec3(0.5f, 0.5f, 0.5f)))
+      // Tilted by 80 degrees from the floor, toward +X.
+      place(context, flat, material,
+        Transform3D(position = Vec3(-2.5f, 0.6f, 0f), rotation = Quaternion.rotationZ(-80f.toRadians), scale = Vec3(1.2f, 1f, 1.2f)))
+      context.setGlobal(AmbientLight3D(intensity = 0.2f))
+      sun = context.spawn3D("Sun", overhead)
+        .attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 4f, bias = 0.02f))))
+        .get[DirectionalLight3D]
+    }
+    try {
+      val shadowed = scene.capture()
+      // Moved by less than a texel of the map, 8 / 512 units: the map is drawn
+      // from where it was, and the shadows are where they were.
+      sun.spatial.local = overhead.copy(position = Vec3(0.005f, 0f, 0.005f))
+      assert(scene.capture().rgba.sameElements(shadowed.rgba), "shadows should stay still while the light moves within a texel")
+      sun.shadows = None
+      val unshadowed = scene.capture()
+      val below = Vec3(0f, 0f, 0f)
+      val aside = Vec3(2f, 0f, 0f)
+      val grazing = Vec3(-2.5f, 0.6f, 0f)
+      assert(brightness(scene.at(unshadowed, below)) - brightness(scene.at(shadowed, below)) > 3 * 100,
+        s"${scene.at(shadowed, below)} in the shadow, ${scene.at(unshadowed, below)} without")
+      assert(scene.at(shadowed, aside) == scene.at(unshadowed, aside))
+      assert(brightness(scene.at(unshadowed, grazing)) > brightness(scene.at(unshadowed, aside)) / 2)
+      val (r, g, b) = scene.at(shadowed, grazing)
+      val (r0, g0, b0) = scene.at(unshadowed, grazing)
+      assert((r - r0).abs <= 2 && (g - g0).abs <= 2 && (b - b0).abs <= 2, s"($r, $g, $b) with shadows, ($r0, $g0, $b0) without")
+    } finally scene.app.stop()
+  }
+
+  test("of more point lights than a frame uses, the ones closest to the camera light it") {
+    val xs = Vector(-4f, -2f, 0f, 2f, 4f)
+    var lamps = Vector.empty[PointLight3D]
+    val scene = lit(Transform3D.lookAt(Vec3(-3f, 8f, 6f), Vec3.Zero)) { context => material =>
+      place(context, context.engine.renderer.createMesh(square), material, Transform3D(scale = Vec3(12f, 1f, 12f)))
+      lamps = xs.map { x =>
+        context.spawn3D("Lamp", Transform3D(position = Vec3(x, 0.5f, 0f)))
+          .attach(new PointLight3D(_, range = 1.5f)).get[PointLight3D]
+      }
+    }
+    try {
+      assert(PointLight3D.MaxActive == 4)
+      def litBelow(frame: CapturedFrame): Vector[Boolean] = xs.map(x => brightness(scene.at(frame, Vec3(x, 0f, 0f))) > 3 * 100)
+      // The lamp at 4 is the farthest from the camera.
+      assert(litBelow(scene.capture()) == Vector(true, true, true, true, false))
+      // An inactive lamp takes no place.
+      lamps(0).active = false
+      assert(litBelow(scene.capture()) == Vector(false, true, true, true, true))
+    } finally scene.app.stop()
+  }
+}

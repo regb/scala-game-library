@@ -9,15 +9,20 @@ import sgl.assets.{AssetChange, AssetFactory, AssetReloadHub, BinaryAsset, Drawa
 import sgl.engine.gameobject.opengl.OpenGLRenderer
 import sgl.engine.gameobject.spatial2d._
 import sgl.engine.gameobject.render2d.{Camera2D, Painter2D, Render2DModule, SpriteRenderSystem, SpriteRenderer, SpriteVisual, Text2D, Texture2D, TileQuad, Tilemap, TilemapRenderSystem}
-import sgl.engine.gameobject.render3d.{Camera3D, MeshData, Render3DModule}
+import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, MeshData, PointLight3D, Render3DModule, ShadowMap3D}
 import sgl.engine.gameobject.spatial3d._
 import sgl.geometry.{Mat4, Vec2, Vec3}
-import sgl.util.{DefaultLoader, Loader}
+import sgl.util.{DefaultLoader, Loader, LoggingProvider}
 
 class OpenGLRendererSuite extends AnyFunSuite {
 
   /** Records the calls that matter for texture sharing and batching. */
-  final class FakeGLApp(maxTexture: Int = 2048) extends OpenGLProvider with NoFontProvider with SystemProvider with PartsResourcePathProvider with WindowProvider {
+  final class FakeGLApp(maxTexture: Int = 2048) extends OpenGLProvider with NoFontProvider with SystemProvider with PartsResourcePathProvider with WindowProvider with LoggingProvider {
+    val warnings = mutable.ArrayBuffer.empty[String]
+    override val logger: Logger = new Logger {
+      override def logLevel: Logger.LogLevel = Logger.Warning
+      override protected def log(level: Logger.LogLevel, tag: Logger.Tag, msg: String): Unit = warnings += msg
+    }
     final case class Upload(resourceName: String, filter: TextureFilter, mipmaps: Boolean, loader: DefaultLoader[Int], texture: Int) {
       def complete(): Unit = loader.success(texture)
     }
@@ -45,6 +50,10 @@ class OpenGLRendererSuite extends AnyFunSuite {
     /** One entry per mesh drawn: the bound texture and the matrices set for it. */
     val meshDraws = mutable.ArrayBuffer.empty[(Int, Vector[Vector[Float]])]
     private var matrices = Vector.empty[Vector[Float]]
+    /** Depth targets made: the handle of both the framebuffer and the texture, then the size. */
+    val depthTargets = mutable.ArrayBuffer.empty[(Int, Int, Int)]
+    var failDepthTargets = false
+    val deletedFramebuffers = mutable.ArrayBuffer.empty[Int]
 
     override val ResourcesRoot: ResourcePath = PartsResourcePath(Vector.empty)
     override val MultiDPIResourcesRoot: ResourcePath = PartsResourcePath(Vector.empty)
@@ -71,9 +80,15 @@ class OpenGLRendererSuite extends AnyFunSuite {
       type Shader = Int; type Program = Int; type Buffer = Int; type VertexArray = Int; type Texture = Int; type Framebuffer = Int
       override def createRenderTexture(width: Int, height: Int): Int = { nextTexture += 1; nextTexture }
       override def genFramebuffer(texture: Int): Int = texture
+      override def createDepthTarget(width: Int, height: Int): (Int, Int) = {
+        if(failDepthTargets) throw new IllegalStateException("no depth target")
+        nextTexture += 1
+        depthTargets += ((nextTexture, width, height))
+        (nextTexture, nextTexture)
+      }
       override def bindFramebuffer(framebuffer: Int): Unit = ()
       override def unbindFramebuffer(): Unit = ()
-      override def deleteFramebuffer(framebuffer: Int): Unit = ()
+      override def deleteFramebuffer(framebuffer: Int): Unit = deletedFramebuffers += framebuffer
       type UniformLocation = Int; type AttributeLocation = Int
       type ShaderType = Int; type ShaderParameter = Int; type ProgramParameter = Int; type Capability = Int
       type Face = Int; type BlendFactor = Int; type BufferTarget = Int; type BufferUsage = Int
@@ -449,6 +464,118 @@ class OpenGLRendererSuite extends AnyFunSuite {
     assert(app.depthWrites)
     renderer.beginFrame(world)
     renderer.endFrame(world)
+  }
+
+  // A mesh before the camera of `world3D`, drawn once a frame.
+  private final class MeshScene(maxTexture: Int = 2048) {
+    val app = new FakeGLApp(maxTexture)
+    val renderer = new OpenGLRenderer(app)
+    val world: World = world3D()
+    private val mesh = renderer.createMesh(MeshData(Array.empty, Array.empty))(using world.globalScope)
+    private val material = renderer.createMaterial(None, 0f, Color.White)(using world.globalScope)
+
+    def spawn(name: String, position: Vec3 = Vec3.Zero): GameObject3D =
+      world.spawn3D(name, Transform3D(position = position))(using world.globalScope)
+
+    /** The matrices set for the mesh on the screen, since the draw before it,
+      * into the shadow map if any.
+      */
+    def frame(): Vector[Vector[Float]] = {
+      app.meshDraws.clear()
+      renderer.beginFrame(world)
+      renderer.render3D.mesh(mesh, material, Mat4.translation(0f, 0f, -5f))
+      renderer.endFrame(world)
+      app.meshDraws.last._2
+    }
+  }
+
+  test("meshes are lit by the scene while it has an active light, by the point lights closest to the camera") {
+    val scene = new MeshScene
+    import scene.{frame, spawn, world}
+    // Without a light, the mesh's own matrices alone, as before lights.
+    assert(frame().size == 3)
+    val off = spawn("off", Vec3(0f, 0f, -0.5f)).attach(new PointLight3D(_, range = 1f, active = false)).get[PointLight3D]
+    val sun = spawn("sun").attach(new DirectionalLight3D(_, active = false)).get[DirectionalLight3D]
+    assert(frame().size == 3)
+
+    world.globals.set(AmbientLight3D(Color(1f, 0.5f, 0f), intensity = 0.5f))
+    val ambient = frame()
+    // Light values, point positions and colors come before the mesh's matrices.
+    assert(ambient.size == 6)
+    assert(ambient(0) == Vector(0.5f, 0.25f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f))
+    assert(ambient(1).forall(_ == 0f))
+    world.globals.remove[AmbientLight3D]
+    assert(frame().size == 3)
+
+    // The sun along its -Z, toward +Z here, and the second active sun ignored.
+    sun.active = true
+    spawn("second sun").attach(new DirectionalLight3D(_, color = Color(1f, 0f, 0f)))
+    assert(frame()(0).slice(4, 12) == Vector(0f, 0f, 1f, 0f, 1f, 1f, 1f, -1f))
+    world.index[DirectionalLight3D].foreach(_.active = false)
+
+    // Six lights, a range each to tell them apart, at 6, 1, 5, 2, 4 and 2 from
+    // the camera. The four closest are used, closest first, and the first
+    // attached of the two at 2 comes first.
+    Vector(Vec3(0f, 0f, -6f), Vec3(0f, 0f, -1f), Vec3(0f, 0f, -5f), Vec3(0f, 0f, -2f), Vec3(0f, 0f, -4f), Vec3(2f, 0f, 0f))
+      .zipWithIndex.foreach { case (at, i) => spawn(s"lamp $i", at).attach(new PointLight3D(_, range = 10f + i, intensity = 0.5f)) }
+    val lit = frame()
+    assert(lit(1).grouped(4).toVector == Vector(
+      Vector(0f, 0f, -1f, 11f), Vector(0f, 0f, -2f, 13f), Vector(2f, 0f, 0f, 15f), Vector(0f, 0f, -4f, 14f)
+    ))
+    assert(lit(2).grouped(4).toVector == Vector.fill(4)(Vector(0.5f, 0.5f, 0.5f, 0f)))
+    // Switched on, the closest light of all pushes out the farthest of the four.
+    off.active = true
+    assert(frame()(1).grouped(4).map(_(3)).toVector == Vector(1f, 11f, 13f, 15f))
+  }
+
+  test("a shadow map is made for the sun's shadows, made again for another resolution, and goes when shadows are off") {
+    val scene = new MeshScene(maxTexture = 1024)
+    import scene.{app, frame, spawn}
+    val sun = spawn("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f, bias = 0.2f))))
+      .get[DirectionalLight3D]
+    val matrices = frame()
+    // The bias is in the depth of the map, which spans 20 units.
+    assert(scala.math.abs(matrices(0)(11) - 0.01f) < 1e-6f)
+    // The mesh is drawn into the shadow map, then on the screen.
+    assert(app.meshDraws.size == 2)
+    val _ = frame()
+    assert(app.depthTargets.map(target => (target._2, target._3)) == Seq((512, 512)))
+    val first = app.depthTargets.head._1
+
+    // Capped by the largest texture of the device.
+    sun.shadows = Some(ShadowMap3D(resolution = 4096))
+    val _ = frame()
+    assert(app.depthTargets.map(target => (target._2, target._3)) == Seq((512, 512), (1024, 1024)))
+    assert(app.deleted.contains(first) && app.deletedFramebuffers.contains(first))
+
+    val second = app.depthTargets.last._1
+    sun.shadows = None
+    assert(frame()(0)(11) == -1f && app.meshDraws.size == 1)
+    assert(app.deleted.contains(second) && app.deletedFramebuffers.contains(second))
+
+    // A sun switched off draws no shadow either.
+    sun.shadows = Some(ShadowMap3D(resolution = 512))
+    val _ = frame()
+    sun.active = false
+    val _ = frame()
+    assert(app.depthTargets.size == 3 && app.deleted.contains(app.depthTargets.last._1))
+    scene.renderer.dispose()
+  }
+
+  test("a shadow map the device cannot make is a warning once, and meshes are drawn without shadows") {
+    val scene = new MeshScene
+    import scene.{app, frame, spawn}
+    val sun = spawn("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512)))).get[DirectionalLight3D]
+    app.failDepthTargets = true
+    assert(frame()(0)(11) == -1f && app.meshDraws.size == 1)
+    assert(frame()(0)(11) == -1f)
+    assert(app.warnings.size == 1 && app.warnings.head.contains("512x512 shadow map"))
+
+    // Another resolution is tried again.
+    app.failDepthTargets = false
+    sun.shadows = Some(ShadowMap3D(resolution = 256))
+    val _ = frame()
+    assert(app.depthTargets.map(_._2) == Seq(256) && app.meshDraws.size == 2)
   }
 
   test("submitted drawings are composed by z, then screen order, whatever order they arrive in") {

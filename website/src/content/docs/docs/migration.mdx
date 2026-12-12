@@ -265,6 +265,10 @@ gameObject.component[Spatial2D].foreach { spatial =>
   direction it looks, instead of by their distance to the camera. Drawings that are beside one
   another, away from the middle of the screen, can now be drawn in the other order: give `at` the
   middle of what is drawn.
+- 3D scenes can be lit by an `AmbientLight3D` global, `DirectionalLight3D` with shadows, and
+  `PointLight3D`. A scene without any of them, or whose lights are all inactive, draws exactly as
+  before. An implementation of the core `OpenGL` trait needs `createDepthTarget`, which makes a
+  depth-only framebuffer and its depth texture.
 - `Renderer.drawMeshes` was replaced by submitting meshes to `Render3D`. An implementation of the
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.

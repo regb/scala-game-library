@@ -952,6 +952,83 @@ bazel run //engines/gameobject/examples/standees:desktop-lwjgl
 bazel test //engines/gameobject/examples/standees:headless-test
 ```
 
+### Light a scene
+
+Without lights, meshes have a fixed shading: a light from the front left, never darker than about
+a fifth of their color. A scene is lit by its own lights while it has at least one that is on: an
+`AmbientLight3D` global, or a `DirectionalLight3D` or `PointLight3D` whose `active` is true. Once
+the last one is off, meshes go back to the fixed shading. Lights are in `render3d`:
+
+```scala
+import sgl.engine.gameobject.Color
+import sgl.engine.gameobject.render3d.*
+import sgl.engine.gameobject.spatial3d.*
+import sgl.geometry.Vec3
+
+// In a scene's load, with its Scope:
+context.setGlobal(AmbientLight3D(Color(0.8f, 0.9f, 1f), intensity = 0.15f))
+val sun = context.spawn3D("Sun", Transform3D.lookAt(Vec3.Zero, Vec3(0.5f, -1f, 0.8f)))
+  .attach(new DirectionalLight3D(_, intensity = 1.1f,
+    shadows = Some(ShadowMap3D(resolution = 1024, halfExtent = 7f, bias = 0.02f))))
+  .get[DirectionalLight3D]
+context.spawn3D("Torch", Transform3D(position = Vec3(2f, 1f, 0f)))
+  .attach(new PointLight3D(_, range = 3f, color = Color(1f, 0.25f, 0.05f), intensity = 4f))
+```
+
+- `AmbientLight3D` reaches every surface equally. It is a global, like `ClearColor`: set it with
+  `builder.setGlobal` for the whole game, or with `context.setGlobal` for a scene, which removes it
+  when the scene is left.
+- `DirectionalLight3D` is a sun: it shines along its object's local -Z axis, as a camera looks, and
+  parents turn it too. One sun lights the scene. Have one active at a time: of several, one is used
+  and the others are ignored, and which one is not specified.
+- `PointLight3D` shines from its object's world position. Its light fades by
+  `(1 - distance / range)²` and is gone beyond `range` world units. A frame uses at most
+  `PointLight3D.MaxActive`, four, point lights: of the active ones with a positive range and
+  intensity, those closest to the active camera. Which of equally close ones is not specified.
+  A light can switch in or out as the camera moves past others.
+
+Colors are linear and multiplied by `intensity`; alpha is ignored. Lit meshes are shaded in linear
+space, from their texture and base color, by the ambient light plus the sun and point lights on
+the side of the surface their normal faces. A material's `emissive` is the least light it gets,
+lit or in shadow. Set `active = false` to switch a light off without destroying it.
+
+#### Shadows
+
+Only the sun casts shadows, and only when its `shadows` is set. A `ShadowMap3D` draws the meshes
+seen from the sun into a depth texture of `resolution` × `resolution` texels, capped by the
+device's largest texture, every frame. The meshes that take part are those inside a cube around
+the sun's object: `halfExtent` world units from its middle to each face, with a face toward the sun. The cube
+does not roll with the sun's object, and it turns at once by a quarter when the sun passes about
+78° above or below the horizon, where the edges of shadows can jump under a sun that moves. A
+mesh outside the cube casts no shadow, and a surface outside it is lit as if nothing were in the
+way. The cube does not follow the camera: put the sun's object in the middle of what is to be
+shadowed, and move it along when that changes. It moves across the map by whole texels, so the
+edges of shadows stay still while it moves.
+
+The texels of the map cover the width of the cube: a smaller cube, or a larger resolution, gives
+sharper shadows. Each pixel averages nine comparisons with the map, which softens edges by about
+a texel. `bias` is how deep, in world units, a surface may be behind what the map holds and still
+be lit, so that surfaces do not shadow themselves; the renderer adds more on surfaces at an angle
+to the sun. Raise `bias` if lit surfaces show stripes or dots, and lower it if shadows come loose
+from what casts them. The defaults, a `halfExtent` of 12 and a `bias` of 0.02, suit a scene some
+twenty units across made of objects about a unit large: scale both with your scene. Each frame
+with shadows draws every mesh twice, so measure on the slowest device you target, start at a
+resolution of 512 or 1024, and let players switch shadows off. Setting `shadows` to `None`, or
+switching the sun off, frees the map.
+
+Not supported: shadows from point lights, more than one sun, a shadow volume fitted to the view
+or cascades over long distances, specular highlights and other physically based inputs,
+translucent meshes, and lighting of `draw.painted` drawings, which are never lit. A surface lit
+from behind its normal gets only the ambient light. On a surface almost edge-on to the sun, past
+about 84 degrees, a little self-shadowing can remain where the sun is about a tenth as bright.
+
+The lit tabletop example toggles its shadows with S, its lamps with L and its sun with D:
+
+```sh
+bazel run //engines/gameobject/examples/lit-tabletop:desktop-lwjgl
+bazel test //engines/gameobject/examples/lit-tabletop:headless-test
+```
+
 ### Drawing your own 3D components
 
 `Render3D` is to 3D what `Render2D` is to 2D: a system in the `Render` stage submits drawings to
@@ -976,9 +1053,10 @@ override def run(context: GameContext)(using Scope): Unit = {
 }
 ```
 
-Meshes are drawn first and hide one another by depth. `draw.painted(at)` drawings follow, from the
-farthest `at` to the closest, so they can be translucent: by how far in front of the camera `at` is
-along the direction it looks, and in the order they were submitted at the same depth. Meshes in
-front of them hide them, and they are not lit. All 2D drawings come last.
+Meshes are drawn first and hide one another by depth, lit and shadowed like those of a
+`MeshRenderer`. `draw.painted(at)` drawings follow, from the farthest `at` to the closest, so they
+can be translucent: by how far in front of the camera `at` is along the direction it looks, and in
+the order they were submitted at the same depth. Meshes in front of them hide them, and they are
+not lit. All 2D drawings come last.
 
 `//engines/gameobject/examples/solar-system` is a complete example.
