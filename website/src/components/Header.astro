@@ -43,7 +43,11 @@ const isCurrent = (href: string) =>
     justify-content: flex-end;
   }
 
-  @media (max-width: 23rem) {
+  @media (max-width: 22.99rem) {
+    :global(:root:not([data-has-sidebar]) .site-title span) { display: none; }
+  }
+
+  @media (max-width: 26rem) {
     .header .title-wrapper, .header .top-nav { gap: .5rem; }
     .header { gap: .35rem; }
   }

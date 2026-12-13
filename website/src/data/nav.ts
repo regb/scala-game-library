@@ -3,6 +3,7 @@ import { repo, studio } from './showcase';
 export const navLinks = [
   { label: 'Docs', href: '/docs/' },
   { label: 'Showcase', href: '/showcase/' },
+  { label: 'Blog', href: '/blog/' },
   { label: 'Community', href: '/community/' },
 ];
 
