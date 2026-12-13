@@ -88,7 +88,7 @@ def _scalajs_dev_server_impl(ctx):
     ctx.actions.write(
         output = runner,
         is_executable = True,
-        content = """#!/bin/bash
+        content = """#!/bin/sh
 SITE_DIR="{site}" exec "{server}" "$@"
 """.format(site = site.short_path, server = server.short_path),
     )
