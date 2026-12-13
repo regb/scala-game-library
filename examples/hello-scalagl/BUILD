@@ -1,5 +1,5 @@
 load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_raw_image_assets")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
 
 sgl_raw_image_assets(
     name = "images",
@@ -25,6 +25,18 @@ sgl_core_library(
         ":audio",
     ],
     package = "sgl.examples.hello.scalagl.core",
+)
+
+sgl_android_app(
+    name = "android",
+    assets = [
+        ":audio",
+        ":images",
+    ],
+    label = "SGL Core GL",
+    opengl = True,
+    package = "sgl.examples.hello.scalagl",
+    screen_orientation = "any",
 )
 
 sgl_desktop_lwjgl_app(

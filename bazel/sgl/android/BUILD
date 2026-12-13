@@ -1,5 +1,5 @@
 load("@rules_java//java:java_test.bzl", "java_test")
-load("//bazel/sgl:assets.bzl", "sgl_assets_provider", "sgl_drawable_assets", "sgl_text_assets")
+load("//bazel/sgl:assets.bzl", "sgl_assets_provider", "sgl_drawable_assets", "sgl_text_assets", "sgl_texture_atlas")
 load("//bazel/sgl/android:android.bzl", "sgl_android_app")
 
 exports_files(
@@ -54,10 +54,25 @@ sgl_android_app(
     package = "sgl.bazel.android.test",
 )
 
+sgl_texture_atlas(
+    name = "test_atlas",
+    assets = [":typed-assets-test-drawable"],
+    max_pages = 1,
+)
+
+sgl_android_app(
+    name = "gles-test",
+    assets = [":test_atlas"],
+    label = "SGL GLES",
+    opengl = True,
+    package = "sgl.bazel.android.test",
+)
+
 java_test(
     name = "typed_assets_manifest_test",
     srcs = ["AndroidTypedAssetsManifestTest.java"],
     data = [
+        ":gles-test-debug",
         ":typed-assets-test-debug",
         ":typed-assets-test-provider",
     ],

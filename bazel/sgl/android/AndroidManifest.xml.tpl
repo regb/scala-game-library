@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-@ORIENTATION_FEATURES@    <application
+@GLES_FEATURE@@ORIENTATION_FEATURES@    <application
         android:allowBackup="false"
         android:label="@LABEL@"
 @APPLICATION_ICON@        android:supportsRtl="true">

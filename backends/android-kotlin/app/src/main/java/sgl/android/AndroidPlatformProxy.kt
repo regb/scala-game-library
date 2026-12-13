@@ -7,12 +7,16 @@ import sgl.proxy.AudioProxy
 import sgl.proxy.GraphicsProxy
 import sgl.proxy.JsonProxy
 import sgl.proxy.LoggerProxy
-import sgl.proxy.PlatformProxy
+import sgl.proxy.OpenGLPlatformProxy
+import sgl.proxy.OpenGLProxy
 import sgl.proxy.SchedulerProxy
 import sgl.proxy.SystemProxy
 import sgl.proxy.WindowProxy
 
-class AndroidPlatformProxy(val context: Context, val gameView: GameView): PlatformProxy {
+class AndroidPlatformProxy(val context: Context, val gameView: GameView): OpenGLPlatformProxy {
+    private val gl by lazy { AndroidOpenGL(context, checkNotNull(gameView.app.glLoop)::dispatch) }
+    override fun openGLProxy(): OpenGLProxy = gl
+
     private val _systemProxy: SystemProxy by lazy {
         if (context !is Activity) {
             throw IllegalStateException("Context provided to AndroidPlatformProxy must be an Activity to initialize AndroidSystemProxy")

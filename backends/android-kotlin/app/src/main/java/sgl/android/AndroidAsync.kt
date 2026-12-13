@@ -17,6 +17,8 @@ internal object AndroidAsync {
         Thread(runnable, "sgl-android-loader").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
 
+    fun execute(task: Runnable) = executor.execute(task)
+
     fun <A> loader(body: () -> A): Loader<A> {
         val promise = DefaultLoader<A>()
         executor.execute {

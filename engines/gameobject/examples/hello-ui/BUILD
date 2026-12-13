@@ -1,6 +1,6 @@
 load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
 
 UI_DEPS = ["//engines:sgl-gameobject"]
 
@@ -9,6 +9,14 @@ sgl_core_library(
     srcs = ["App.scala"],
     include_default_modules = False,
     deps = UI_DEPS,
+)
+
+sgl_android_app(
+    name = "android",
+    label = "SGL Hello UI",
+    opengl = True,
+    package = "sgl.examples.gameobject.helloui",
+    screen_orientation = "any",
 )
 
 sgl_desktop_lwjgl_app(

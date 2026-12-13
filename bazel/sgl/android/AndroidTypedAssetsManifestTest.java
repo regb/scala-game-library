@@ -70,6 +70,22 @@ public final class AndroidTypedAssetsManifestTest {
             throw new AssertionError("System-bar visibility must be controlled by the selected mode");
         }
 
+        requireText(activity, "useOpenGL = false");
+        rejectText(androidManifest, "glEsVersion");
+        Path glProject = project.resolveSibling("gles-test-debug_project");
+        rejectText(appBuild, "sgl-gameobject.jar");
+        String glBuild = Files.readString(glProject.resolve("app/build.gradle.kts"));
+        requireText(glBuild, "/engines/sgl-gameobject.jar");
+        requireText(glBuild, "/modules/ui/ui.jar");
+        String glAssets = Files.readString(glProject.resolve("typed-assets.tsv"));
+        requireText(glAssets, "\tassets/drawable-mdpi/Player Icon.png");
+        requireText(glAssets, "\tassets/drawable-xhdpi/sample.png");
+        requireText(glAssets, "\tassets/atlas/");
+        requireText(glAssets, "/mdpi/page-000.png");
+        requireText(Files.readString(glProject.resolve(project.relativize(mainActivity))), "useOpenGL = true");
+        requireText(Files.readString(glProject.resolve("app/src/main/AndroidManifest.xml")),
+            "android:glEsVersion=\"0x00030000\" android:required=\"true\"");
+
         Path generatedAssets;
         try (var paths = Files.walk(runfiles)) {
             generatedAssets = paths

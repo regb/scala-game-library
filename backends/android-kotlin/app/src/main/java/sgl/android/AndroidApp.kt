@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -82,6 +83,11 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
     @Volatile
     var surfaceReady: Boolean = false
 
+    private lateinit var touches: AndroidInputListener
+    private val heldKeys = mutableSetOf<sgl.proxy.ProxyKey>()
+    var useOpenGL = false
+    internal var glLoop: OpenGLLoop? = null
+
     var gameLoop: GameLoop? = null
     var gameLoopThread: Thread? = null
 
@@ -112,13 +118,15 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
         appResumed = false
         surfaceReady = false
 
+        if (useOpenGL) glLoop = OpenGLLoop(this)
         gameView = GameView(this, null)
-        gameView?.setOnTouchListener(AndroidInputListener(this))
+        touches = AndroidInputListener(this, glLoop)
+        gameView?.setOnTouchListener(touches)
         setGameContentView(gameView!!)
 
         // Create the platform proxy first
         platformProxy = AndroidPlatformProxy(this, gameView!!)
-        gameApp = makeGameApp(this, platformProxy!!)
+        if (!useOpenGL) gameApp = makeGameApp(this, platformProxy!!)
 
         /* make sure that if the activity is launched again and the previous
          * one is still around, it will finish the new one and use the existing one
@@ -211,6 +219,8 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
         stopGameLoop()
         `Input$`.`MODULE$`.removeInputConfigurationListener(inputConfigurationListener)
         try {
+            glLoop?.shutdown()
+            glLoop = null
             // Let the game release sounds and music before shutting down platform audio.
             if (applicationStarted) {
                 gameApp?.shutdown()
@@ -256,10 +266,12 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
 
         appResumed = true
 
-        gameLoop = GameLoop(this, gameApp!!)
-        val t = Thread(gameLoop)
-        gameLoopThread = t
-        t.start()
+        if (useOpenGL) {
+            glLoop!!.resume()
+        } else {
+            gameLoop = GameLoop(this, gameApp!!)
+            gameLoopThread = Thread(gameLoop).apply { start() }
+        }
         (platformProxy?.schedulerProxy() as? AndroidSchedulerProxy)?.resume()
 
         platformProxy?.let { platform ->
@@ -271,13 +283,18 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
 
         // TODO: maybe the lifecycle resume event should be more precise and take into account
         //       things like surfaceReady and focus flags.
-        if (applicationStarted) gameApp?.resume()
+        if (!useOpenGL && applicationStarted) gameApp?.resume()
     }
 
     override fun onPause() {
         super.onPause()
 
         appResumed = false
+        glLoop?.sync {
+            touches.releaseTouches()
+            heldKeys.forEach { it.up() }
+            heldKeys.clear()
+        }
 
         platformProxy?.let { platform ->
             val audioProxy = platform.audioProxy()
@@ -289,14 +306,30 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
         stopGameLoop()
         (platformProxy?.schedulerProxy() as? AndroidSchedulerProxy)?.pause()
 
-        if (applicationStarted) gameApp?.pause()
+        if (useOpenGL) glLoop!!.pause() else if (applicationStarted) gameApp?.pause()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val loop = glLoop ?: return super.dispatchKeyEvent(event)
+        val key = gameKey(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        val action = event.action
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return super.dispatchKeyEvent(event)
+        loop.dispatch {
+            if (action == KeyEvent.ACTION_UP) {
+                heldKeys.remove(key)
+                key.up()
+            } else if (heldKeys.add(key)) key.down()
+            else key.repeat()
+        }
+        return true
     }
 
     private fun gameHandlesBack(): Boolean =
         `Input$`.`MODULE$`.handlesSystemAction(AndroidSystemActions.Back)
 
     private fun dispatchBackToGame(): Boolean =
-        `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back)
+        glLoop?.sync { `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back) }
+            ?: `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back)
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {

@@ -1,4 +1,4 @@
-SglAssetsInfo = provider(fields = ["files", "drawables", "raw_images", "binaries", "texts", "audio", "fonts", "manifests"])
+SglAssetsInfo = provider(fields = ["files", "drawables", "atlas_pages", "raw_images", "binaries", "texts", "audio", "fonts", "manifests"])
 
 _DENSITIES = ["ldpi", "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]
 _DENSITY_SCALE = {"ldpi": 0.75, "mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
@@ -389,8 +389,8 @@ def _sgl_texture_atlas_impl(ctx):
         DefaultInfo(files = all_files),
         SglAssetsInfo(
             files = all_files,
-            # Atlas pages are not drawables: Android packages drawables as native
-            # resources and only uses the standalone files.
+            # Only GLES needs pages. Canvas packages standalone native drawables.
+            atlas_pages = depset(pages),
             drawables = depset(drawables),
             raw_images = depset(raw_images),
             binaries = depset(binaries),

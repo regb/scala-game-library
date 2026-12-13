@@ -2,11 +2,27 @@ package sgl.android
 
 import android.content.Context
 import android.view.GestureDetector
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import sgl.`Input$`
+import sgl.proxy.ProxyKey
 
-class AndroidInputListener(context: Context): View.OnTouchListener {
+internal fun gameKey(code: Int): ProxyKey? = when (code) {
+    KeyEvent.KEYCODE_DPAD_UP -> ProxyKey.arrowUp()
+    KeyEvent.KEYCODE_DPAD_DOWN -> ProxyKey.arrowDown()
+    KeyEvent.KEYCODE_DPAD_LEFT -> ProxyKey.left()
+    KeyEvent.KEYCODE_DPAD_RIGHT -> ProxyKey.right()
+    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> ProxyKey.enter()
+    KeyEvent.KEYCODE_SPACE -> ProxyKey.space()
+    else -> null
+}
+
+class AndroidInputListener internal constructor(context: Context, private val loop: OpenGLLoop?): View.OnTouchListener {
+    constructor(context: Context) : this(context, null)
+
+    // Android pointer IDs may be sparse. SGL tracks ten simultaneous touches.
+    private val ids = IntArray(10) { -1 }
 
     val gestureDetector = GestureDetector(context, GameGestureListener())
     init {
@@ -20,6 +36,18 @@ class AndroidInputListener(context: Context): View.OnTouchListener {
 
         gestureDetector.onTouchEvent(event)
 
+        if (loop == null) {
+            deliver(event)
+        } else {
+            val copy = MotionEvent.obtain(event)
+            loop.dispatch {
+                try { deliver(copy) } finally { copy.recycle() }
+            }
+        }
+        return true
+    }
+
+    private fun deliver(event: MotionEvent) {
         /*
          * Multi-touch on android starts with a first ACTION_DOWN event for the
          * very first pointer, then following down are ACTION_POINTER_DOWN, and
@@ -32,37 +60,42 @@ class AndroidInputListener(context: Context): View.OnTouchListener {
          * reported for every pointer.
          */
 
-        val action = event.getActionMasked()
-        if(action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            val p = event.getActionIndex()
-            `Input$`.`MODULE$`.inputProcessor().touchDown(event.getX(p).toInt(), event.getY(p).toInt(), event.getPointerId(p))
-        } else if(action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            val p = event.getActionIndex()
-            `Input$`.`MODULE$`.inputProcessor().touchUp(event.getX(p).toInt(), event.getY(p).toInt(), event.getPointerId(p))
-        } else if(action == MotionEvent.ACTION_MOVE) {
-            for(p in 0 until event.getPointerCount()) {
-                //ACTION_MOVE is sometimes batched, meaning that we need to consume
-                //historical data from the event, that shows intermediate position
-                //before getting to the final getX/getY positions
-                for(h in 0 until event.getHistorySize()) {
-                    val x = event.getHistoricalX(p, h).toInt()
-                    val y = event.getHistoricalY(p, h).toInt()
-                    `Input$`.`MODULE$`.inputProcessor().touchMoved(x, y, event.getPointerId(p))
+        val input = `Input$`.`MODULE$`.inputProcessor()
+        val p = event.actionIndex
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val slot = ids.indexOf(-1)
+                if (slot < 0) return
+                ids[slot] = event.getPointerId(p)
+                input.touchDown(event.getX(p).toInt(), event.getY(p).toInt(), slot)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val slot = ids.indexOf(event.getPointerId(p))
+                if (slot < 0) return
+                ids[slot] = -1
+                input.touchUp(event.getX(p).toInt(), event.getY(p).toInt(), slot)
+            }
+            MotionEvent.ACTION_CANCEL -> releaseTouches()
+            MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
+                val slot = ids.indexOf(event.getPointerId(i))
+                if (slot < 0) continue
+                for (h in 0 until event.historySize) {
+                    input.touchMoved(event.getHistoricalX(i, h).toInt(), event.getHistoricalY(i, h).toInt(), slot)
                 }
-
-                val x = event.getX(p).toInt()
-                val y = event.getY(p).toInt()
-                `Input$`.`MODULE$`.inputProcessor().touchMoved(x, y, event.getPointerId(p))
+                input.touchMoved(event.getX(i).toInt(), event.getY(i).toInt(), slot)
             }
         }
-
-        /*
-         * if true is not returned then we do not get follow up events
-         * (like UP after DOWN) and the gesture detector is not working properly (missing some events)
-         */
-        return true
     }
 
+    internal fun releaseTouches() {
+        val input = `Input$`.`MODULE$`
+        for (slot in ids.indices) {
+            if (ids[slot] >= 0) {
+                ids[slot] = -1
+                input.inputProcessor().touchUp(input.touchX(slot), input.touchY(slot), slot)
+            }
+        }
+    }
 }
 
 //TODO: must reintegrate these scrolling detection somewhere in the framework

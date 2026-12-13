@@ -4,11 +4,11 @@ import sgl.proxy.WindowProxy
 
 class AndroidWindowProxy(val gameView: GameView): WindowProxy {
     override fun width(): Int {
-        return gameView.width
+        return gameView.renderWidth.takeIf { it > 0 } ?: gameView.width
     }
 
     override fun height(): Int {
-        return gameView.height
+        return gameView.renderHeight.takeIf { it > 0 } ?: gameView.height
     }
 
     override fun safeAreaInsetLeft(): Int = gameView.safeAreaInsets.left()

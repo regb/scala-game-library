@@ -14,6 +14,7 @@ fun makeGameApp(context: Context, platformProxy: AndroidPlatformProxy): ProxiedG
 
 class MainActivity : BaseMainActivity(::makeGameApp) {
     init {
+        useOpenGL = @OPENGL@
         KeepScreenOn = @KEEP_SCREEN_ON@
         SystemBarsMode = @SYSTEM_BARS_MODE@
         SystemBarsBehavior = @SYSTEM_BARS_BEHAVIOR@

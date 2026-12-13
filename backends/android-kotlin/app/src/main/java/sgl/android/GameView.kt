@@ -6,6 +6,8 @@ import android.view.SurfaceHolder
 
 class GameView(val app: BaseMainActivity, attributeSet: AttributeSet?): SurfaceView(app), SurfaceHolder.Callback {
 
+    @Volatile internal var renderWidth = 0
+    @Volatile internal var renderHeight = 0
     @Volatile var safeAreaInsets: sgl.Insets = sgl.Insets(0, 0, 0, 0)
         private set
 
@@ -22,7 +24,7 @@ class GameView(val app: BaseMainActivity, attributeSet: AttributeSet?): SurfaceV
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int): Unit {
-        //logger.debug("SurfaceChanged called")
+        app.glLoop?.changed(holder.surface, width, height)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder): Unit {
@@ -33,6 +35,7 @@ class GameView(val app: BaseMainActivity, attributeSet: AttributeSet?): SurfaceV
     override fun surfaceDestroyed(holder: SurfaceHolder): Unit {
         //logger.debug("SurfaceDestroyed called")
         app.surfaceReady = false
+        app.glLoop?.detach()
 
         // We must ensure that the thread that is accessing this surface
         // does no longer run at the end of the surfaceDestroyed callback,

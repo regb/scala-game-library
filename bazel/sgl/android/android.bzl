@@ -94,6 +94,10 @@ def _android_runner_impl(ctx):
         for jar in game_jars
     ])
 
+    # Engine jars live in the SGL repository even for an external game.
+    if ctx.attr.opengl:
+        jar_dependencies += '\n    implementation(files("@SGL_ANDROID_ROOT@/bazel-bin/engines/sgl-gameobject.jar", "@SGL_ANDROID_ROOT@/bazel-bin/modules/ui/ui.jar"))'
+
     application_icon = "        android:icon=\"%s\"\n" % ctx.attr.launcher_icon if ctx.attr.launcher_icon else ""
     firebase_enabled = bool(ctx.attr.google_services_json)
     admob_enabled = bool(ctx.attr.admob_application_id)
@@ -144,6 +148,8 @@ def _android_runner_impl(ctx):
         optional_res_values.append("        resValue(\"string\", \"play_games_project_id\", \"%s\")" % ctx.attr.play_games_project_id)
 
     substitutions = {
+        "@OPENGL@": str(ctx.attr.opengl).lower(),
+        "@GLES_FEATURE@": '    <uses-feature android:glEsVersion="0x00030000" android:required="true" />\n' if ctx.attr.opengl else "",
         "@FIREBASE_METADATA@": "".join(firebase_metadata),
         "@PACKAGE@": ctx.attr.package,
         "@LABEL@": ctx.attr.label,
@@ -191,6 +197,9 @@ def _android_runner_impl(ctx):
             extension = file.basename[extension_index:].lower() if extension_index >= 0 else ""
             stem = file.basename[:extension_index] if extension_index >= 0 else file.basename
             destination = "res/%s/%s%s" % (density_directory, _android_resource_name(stem), extension)
+            if ctx.attr.opengl:
+                # Preserve every physical atlas and density variant for SGL's own selector.
+                destination = "assets/" + relative_path
             if destination in android_drawable_destinations:
                 fail("Typed drawables %s and %s both map to Android resource %s" % (android_drawable_destinations[destination], file.path, destination))
             android_drawable_destinations[destination] = file.path
@@ -198,6 +207,7 @@ def _android_runner_impl(ctx):
             typed_asset_lines.append("%s\t%s" % (file.path, destination))
             typed_asset_files.append(file)
         for category, files in [
+            ("atlas", getattr(info, "atlas_pages", depset()).to_list() if ctx.attr.opengl else []),
             ("raw-image", info.raw_images.to_list()),
             ("binary", info.binaries.to_list()),
             ("text", info.texts.to_list()),
@@ -245,6 +255,7 @@ def _android_runner_impl(ctx):
         substitutions = {
             "@PROJECT_DIR@": project_dir,
             "@PROJECT_TEMPLATE_DIR@": project_template_dir,
+            "@OPENGL_TARGETS@": "//engines:sgl-gameobject //modules/ui:ui" if ctx.attr.opengl else "",
             "@GAME_LABELS@": " ".join(game_labels),
             "@SGL_ANDROID_REPO_ROOT@": sgl_android_repo_root,
             "@ASSETS_DIR@": ctx.attr.assets_dir,
@@ -274,6 +285,7 @@ _android_runner = rule(
         "core": attr.string(default = ":core"),
         "extra_jars": attr.string_list(default = []),
         "wiring_expression": attr.string(default = ""),
+        "opengl": attr.bool(),
         "sgl_android_root": attr.string(default = ""),
         "version_code": attr.int(default = 1),
         "version_name": attr.string(default = "1.0"),
@@ -351,7 +363,8 @@ def sgl_android_app(
         firebase_analytics_storage = "",
         firebase_ad_storage = "",
         firebase_ad_user_data = "",
-        firebase_ad_personalization = ""):
+        firebase_ad_personalization = "",
+        opengl = False):
     for suffix, task, launch, gradle_env in [
         ("debug", ":app:assembleDebug", False, ""),
         ("release", ":app:assembleRelease", False, ""),
@@ -363,6 +376,7 @@ def sgl_android_app(
         _android_runner(
             name = name + "-" + suffix,
             package = package,
+            opengl = opengl,
             label = label,
             core = core,
             extra_jars = extra_jars,

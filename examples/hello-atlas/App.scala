@@ -55,3 +55,8 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
     }
   }
 }
+
+object Wiring {
+  def wire(platform: sgl.proxy.OpenGLPlatformProxy): sgl.proxy.ProxiedGameApp =
+    new sgl.proxy.WiredOpenGLPlatform(platform) with AbstractApp with GeneratedAssetsProvider
+}

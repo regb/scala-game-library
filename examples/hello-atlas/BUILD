@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel/sgl:assets.bzl", "sgl_drawable_assets", "sgl_texture_atlas")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
 
 sgl_drawable_assets(
     name = "sprites",
@@ -24,6 +24,15 @@ sgl_core_library(
     assets = [":sprite_atlas"],
     package = "sgl.examples.hello.atlas.core",
     deps = ["//engines:sgl-gameobject"],
+)
+
+sgl_android_app(
+    name = "android",
+    assets = [":sprite_atlas"],
+    label = "SGL Hello Atlas",
+    opengl = True,
+    package = "sgl.examples.hello.atlas",
+    screen_orientation = "any",
 )
 
 sgl_desktop_lwjgl_app(

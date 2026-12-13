@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_raw_image_assets")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -26,6 +26,18 @@ sgl_core_library(
     ],
     package = "sgl.examples.gameobject.solar.core",
     deps = ["//engines:sgl-gameobject"],
+)
+
+sgl_android_app(
+    name = "android",
+    assets = [
+        ":audio",
+        ":images",
+    ],
+    label = "SGL Solar System",
+    opengl = True,
+    package = "sgl.examples.gameobject.solar",
+    screen_orientation = "any",
 )
 
 sgl_desktop_lwjgl_app(
