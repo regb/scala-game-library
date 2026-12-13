@@ -3,6 +3,12 @@ title: Testing and headless
 description: Capture rendered frames, and run games without a display on the headless OpenGL backend.
 ---
 
+import { starterUrl } from '../../../data/release.mjs';
+
+The [tested starter](/docs/releases/#tested-starter) uses direct input and stepping.
+Use the SGL repository for HeadlessDriver examples. A skipped Linux target or a
+missing EGL renderer leaves gameplay unverified.
+
 ## Frame capture
 
 Every application backend implements `FrameCaptureProvider`. A request completes after the next
@@ -154,8 +160,51 @@ class GameTest extends AnyFunSuite {
 
 `Game` is your game's main trait, and `Player` is a component with a `position`. Copy values such as
 `Vec2` in the probe, rather than keeping components, so the test compares states of different frames.
-The [starter project](https://github.com/regb/sgl-starter-project) has a complete suite that also
+The <a href={starterUrl}>starter project</a> has a complete suite that also
 checks the pixels of a captured frame.
+
+## Explore Beacon Run
+
+**Experimental, Linux with Mesa, SGL repository only.** To check the game rule,
+run `tools/test-beacon`. Its ScalaTest suite checks the robot, stars, lamp and beam
+and prints a fresh directory. To try a different input order, build the test-only
+runner once and pass each action as a shell argument.
+
+```bash
+bazel build //examples/beacon-run:play
+export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+play=bazel-bin/examples/beacon-run/play
+"$play" right 'shot one 1 dark' right 'shot two 2 lit'
+"$play" 'step 2' tap 'shot first 1 dark' tap 'shot finish 2 lit'
+```
+
+Each process starts a new game. It waits up to 120 simulation frames for the
+scene to report its first draw. `right` presses and releases Right, `tap` touches
+the center, and `step N` advances 1–600 frames at 60 Hz. Supply up to 64 actions
+and at least one `shot NAME COUNT dark|lit`. Use unique names starting with a
+letter, followed by letters, digits, underscores or hyphens (48 ASCII characters
+maximum). The expected count is 0, 1 or 2.
+
+Each shot steps one more frame and writes a PNG in a fresh temporary directory.
+The JSON on stdout includes the actions, absolute paths, tile, collected count,
+lamp state and sampled color at (136,25). The optional probe in `Beacon.scala`
+records the values used to draw that frame. Try a deliberately wrong expectation.
+
+```bash
+"$play" right 'shot wrong 1 lit'
+```
+
+Exit 1 keeps the mismatch frame and stops the script. Expect one star, a dark
+lamp and `#272454`. Exit 0 means all requested checks matched, 2 means invalid
+arguments and 3 indicates a readiness or runtime error. Treat missing JSON or
+a failed build as unverified. Run `bazel test //examples/beacon-run:play-test`
+to check the script parser, readiness limit and captures.
+
+In a Linux trial the key and tap scripts produced identical states and PNGs at
+both pickups with no Scala edits between runs. This saves editing the test for
+each new sequence. It still requires a game-specific probe and only samples
+one pixel. Keep lasting assertions in `BeaconSuite.scala` and verify device input
+separately. [Replay the saved frames](/examples/beacon-run/).
 
 ## Writing reliable headless tests
 

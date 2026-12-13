@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "website/**"
+      - "examples/beacon-run/**"
       - "bazel/scaladoc/**"
       - "core/src/main/**"
       - "engines/**/src/main/**"
@@ -15,6 +16,7 @@ on:
     branches: [master]
     paths:
       - "website/**"
+      - "examples/beacon-run/**"
       - "bazel/scaladoc/**"
       - "core/src/main/**"
       - "engines/**/src/main/**"
@@ -73,6 +75,9 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Check starter and release links
+        run: node scripts/check-release.mjs
 
       - name: Copy Scaladoc into site output
         working-directory: .

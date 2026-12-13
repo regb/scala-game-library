@@ -5,7 +5,7 @@ description: How SGL compares with Indigo, libGDX, Godot, browser JS/TS, and Uni
 
 import { Aside } from '@astrojs/starlight/components';
 
-SGL is designed around a specific set of engineering bets: **everything is plain-text code**, **composition and assets are verified by the compiler**, **games can be playtested and frame-captured headlessly in virtual time without a display**, and **one core compiles natively to desktop, web, native binaries, and Android**.
+SGL is designed around a specific set of engineering bets: **everything is plain-text code**, **composition and assets are verified by the compiler**, **games can be playtested and frame-captured headlessly in virtual time without a display**, and **a shared core can target desktop and web, with Android support for Canvas and OpenGL ES games**.
 
 That combination is a strong fit for some projects and the wrong fit for others. This page lays out the trade-offs directly.
 
@@ -20,7 +20,7 @@ That combination is a strong fit for some projects and the wrong fit for others.
 | **Asset & wiring safety** | Compile-time typed `Assets.*`, self-type providers, `TypedObject` checks | Strong Scala types; runtime asset loading | Runtime paths & reflection/wiring | Editor-managed resources + runtime paths | Runtime asset URLs & DOM/canvas wiring | Editor GUIDs + runtime `GetComponent` |
 | **Headless verification** | Built-in virtual-time `HeadlessOpenGLApp` (Mesa CPU OpenGL, no display or browser) | Browser / JS test runner | Headless backend (no graphics rendering) | `--headless` disables rendering; screenshots need display/Xvfb | Headless browser (Playwright); real-time `requestAnimationFrame` | Heavy batchmode editor; slow CI/sandbox startup |
 | **Build system** | Bazel (Bzlmod) | sbt / Mill | Gradle | Godot editor / export templates | Vite / esbuild / npm | Editor project & asset pipeline |
-| **Maturity** | Pre-0.1 (breaking changes expected) | Active, 2D-focused | Very mature (10+ years) | Very mature, production standard | Massive web ecosystem | Production standard |
+| **Maturity** | [Release notes](/docs/releases/) | Active, 2D-focused | Very mature (10+ years) | Very mature, production standard | Massive web ecosystem | Production standard |
 
 ### When to choose Indigo
 
@@ -68,7 +68,7 @@ Not every engine runs on every backend yet. Check the matrix before starting a p
 | **Desktop JVM (LWJGL)** | Yes (via `OpenGLCanvasProvider`) | Yes | — | Yes |
 | **Web (Scala.js)** | Yes | Yes (WebGL 2) | Yes | Yes |
 | **Scala Native (SDL2)** | Yes | Yes (OpenGL ES 3) | Yes | Yes |
-| **Android (Kotlin host)** | Yes | Not yet | Yes | Not yet |
+| **Android (Kotlin host)** | Yes | Yes (ES 3) | Yes | Yes |
 | **Headless OpenGL (Mesa)** | Yes (via `OpenGLCanvasProvider`) | Yes | — | Yes |
 | **iOS** | Via Web + Cordova | Via Web + Cordova | Via Web + Cordova | Via Web + Cordova |
 
@@ -78,9 +78,8 @@ Not every engine runs on every backend yet. Check the matrix before starting a p
 - You prefer code, Git diffs, and compiler checks over visual editors and binary scene files.
 - You want a concise game core that targets desktop, web, native, or Android from one repository.
 - You rely on automated tests, headless frame capture, or [AI coding agents](/docs/ai-agents/) and want the compiler and test suite to catch mistakes early.
-- You are comfortable tracking a pre-0.1 library and adapting to breaking changes listed in [Migration notes](/docs/migration/).
+- You are comfortable reviewing [migration notes](/docs/migration/) when you update your SGL pin.
 
 **Look elsewhere for now if:**
 - You need a frozen, backward-compatible API without occasional refactors.
 - You need a built-in visual scene editor, built-in physics engine, or native iOS/console exporters today.
-- You want the GameObject engine specifically on Android right now (use Core Canvas or Screen2D for Android games today).

@@ -3,16 +3,20 @@ title: AI coding agents
 description: Why SGL's code-first, declarative, compiler-verified architecture and headless OpenGL backend form a reliable closed loop for AI-generated game code.
 ---
 
+import { skillUrl, starterUrl } from '../../../data/release.mjs';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Most game engines break down when paired with AI coding agents. Scenes live in opaque binary files or inspector trees, asset paths are fragile strings, component wiring fails silently at runtime, and an agent cannot open a window to check whether the game actually rendered or responded to input.
+You can start with a game idea, even if you’ve never written Scala. Your agent can read the
+scene, change a rule, compile it, and playtest the result from the terminal.
 
-SGL removes those failure modes by construction:
+[Follow Beacon Run](/examples/beacon-run/) to see the compiler catch a type error and a
+headless test catch a gameplay bug that compiled successfully.
 
-- **100% code-first and plain text.** Game logic, scenes, components, asset manifests, and platform targets live in concise, diffable Scala and Bazel files. There is no hidden editor state.
-- **Declarative composition.** Objects are composed as typed chains (`spawn2D(...).attach(...)`), assets are declared in `BUILD`, and platform entry points are generated from declarative Bazel rules.
-- **Compiler-verified correctness.** Missing providers, broken asset names, duplicate or mis-ordered components, and leaked scene scopes fail at compile time with direct error messages—giving an agent exact repair instructions before a single frame runs.
-- **Deterministic headless verification.** Unlike engines whose `--headless` flag disables rendering or browser setups tied to real-time `requestAnimationFrame`, SGL's headless OpenGL backend renders real pixels on CPU (Mesa `llvmpipe`) with no display, Xvfb, or browser, accepts synthetic input, fast-forwards virtual time deterministically, and captures RGBA8 frames that tests or multimodal agents can inspect.
+## Try a change first
+
+Copy the [two-star request](/examples/beacon-run/) to test when a lighthouse turns on,
+or [double a coin pickup](/docs/tutorials/coin-dash/#check-a-pickup) to catch an incorrect
+score. Both experiments include the source revision, a failing check and a recovery run.
 
 ## Start a game with one prompt
 
@@ -23,9 +27,13 @@ Make a game with SGL: follow https://libsgl.com/start.md
 ```
 
 [`start.md`](/start.md) has the agent create a project from the
-[starter template](https://github.com/regb/sgl-starter-project), check that it builds and passes its
+<a href={starterUrl}>starter template</a>, check that it builds and passes its
 test, and then build your game in small, tested steps. The template has a finished 2D game, desktop,
 web, and native targets, a headless test that captures a frame, and an `AGENTS.md` with the rules.
+
+For Android, ask your agent to [check the SGL revision and add an Android target](/docs/android/#add-android-to-the-starter).
+Give it a touch interaction to verify on a device or emulator, such as tapping twice to light
+the lighthouse in Beacon Run. The headless test checks game rules separately.
 
 ## The verification loop
 
@@ -34,13 +42,13 @@ AI-assisted development is only as reliable as its feedback loop. With SGL, an a
 <Steps>
 
 1. **Load accurate context (Skill + `llms.txt`).**
-   Point your coding agent at the SGL Agent Skill in [`skills/sgl/SKILL.md`](https://github.com/regb/scala-game-library/blob/master/skills/sgl/SKILL.md) and the machine-readable docs at [`/llms.txt`](/llms.txt).
+   Point your coding agent at the SGL Agent Skill in <a href={skillUrl}><code>skills/sgl/SKILL.md</code></a> and the machine-readable docs at [`/llms.txt`](/llms.txt).
 
 2. **Generate concise, declarative game code.**
    Declare assets in `BUILD`, compose objects with typed `attach` chains, and wire platforms with Bazel macros.
 
 3. **Let the Scala compiler catch structural bugs (`bazel build`).**
-   Instead of hallucinating broken paths or missing components that explode minutes later at runtime, the compiler immediately pinpoints what is wrong.
+   The compiler points to missing components and invalid asset references before the first frame runs.
 
 4. **Playtest and capture frames headlessly (`bazel test`).**
    Run `HeadlessOpenGLApp` in a test, send synthetic keyboard/mouse/touch events through `Controller`, step fixed frames with `step(dt)`, and assert on pixels or export PNGs via `DesktopFrameIO.writePng` for visual inspection.
@@ -124,7 +132,7 @@ In practice, agents that pass a compile check still make predictable gameplay an
 
 ## SGL Agent Skill
 
-This repository ships a reusable [Agent Skill](https://agentskills.io/) at [`skills/sgl/SKILL.md`](https://github.com/regb/scala-game-library/blob/master/skills/sgl/SKILL.md). It packages SGL's core invariants, layer selection, Bazel rules, and headless verification commands in a compact format supported by Claude Code, Codex, Cursor, Gemini CLI, and other Agent Skills-compatible tools.
+This repository ships a reusable [Agent Skill](https://agentskills.io/) at <a href={skillUrl}><code>skills/sgl/SKILL.md</code></a>. It packages SGL's core invariants, layer selection, Bazel rules, and headless verification commands in a compact format supported by Claude Code, Codex, Cursor, Gemini CLI, and other Agent Skills-compatible tools.
 
 Install or copy `skills/sgl/` into your agent's skills directory (for example `.claude/skills/sgl/` or your client's project/user skills folder), or fetch it directly from the repository:
 
@@ -148,5 +156,5 @@ cp -r path/to/scala-game-library/skills/sgl .agents/skills/sgl
 | [`/_llms-txt/build-and-platforms.txt`](/_llms-txt/build-and-platforms.txt) | Bazel rules, backends, Android, and headless testing |
 
 <Aside type="tip" title="Source is the ground truth">
-SGL is pre-0.1 and APIs evolve quickly. In your game workspace, remind agents to check SGL's source and runnable examples (`examples/`, `engines/*/examples/`) at the pinned commit whenever a signature changes.
+When upgrading, read the [release notes](/docs/releases/) and check SGL's source and runnable examples (`examples/`, `engines/*/examples/`) at the pinned commit whenever a signature changes.
 </Aside>

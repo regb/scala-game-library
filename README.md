@@ -8,6 +8,15 @@ SGL is modular and provides both a minimal, lightweight abstraction over
 platforms and a component-based GameObject engine. The engine is optional, and
 SGL can also be used as a cross-platform toolkit.
 
+## Try one game rule
+
+Keep a lighthouse dark until the second star. [Beacon Run](https://libsgl.com/examples/beacon-run/)
+has a copyable request, a declarative scene and a Scala test that checks the rendered lamp.
+From this checkout on Linux with Mesa, run `tools/test-beacon`. Change `required = 2` in
+`examples/beacon-run/Beacon.scala` to `1` and rerun to see the first pickup fail. Restore
+`2` and rerun for fresh frames. Prefer a score check? [Try Coin Dash](https://libsgl.com/docs/tutorials/coin-dash/#check-a-pickup)
+in the separate starter project.
+
 ## Games made with SGL
 
 [Smart Dino Games](https://smartdinogames.com/) has published two Android games built with SGL:
@@ -180,7 +189,7 @@ SGL](https://regblanc.com/blog/cross-platform-game-development-in-scala-natively
 The tutorial explains some of the concept of the library.
 
 If you feel ready to start a project from scratch, you can fork the [starter
-project](https://github.com/regb/sgl-starter-project) as a mostly blank slate.
+project](https://github.com/regb/sgl-starter-project) to start with a playable Coin Dash game.
 You can check out the [examples](examples/) projects for how to use some of the
 features of SGL.
 

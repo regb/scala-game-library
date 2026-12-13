@@ -1,0 +1,39 @@
+---
+title: Release notes
+description: Current SGL version, starter project, and changes to check when upgrading.
+---
+
+import { pins, releaseTag, repo, starterUrl, version } from '../../../data/release.mjs';
+
+## Current version
+
+**SGL {version}** · <a href={starterUrl}>Starter project</a> · [Agent instructions](/start.md)
+
+{releaseTag ? <p><a href={`${repo}/releases/tag/${releaseTag}`}>Read the published release notes on GitHub</a>.</p> :
+  <p>The first release is in development. The starter pins a tested SGL commit in <code>MODULE.bazel</code>.</p>}
+
+## Tested starter
+
+Coin Dash <code>{pins.starter}</code> uses <a href={`${repo}/tree/${pins.sgl}`}>SGL <code>{pins.sgl}</code></a>,
+Scala {pins.scala} and Bazel {pins.bazel}. The archive builds the web site and runs
+{pins.tests} gameplay cases on Linux with Mesa. It uses direct input and frame stepping.
+HeadlessDriver and Android OpenGL require newer library code. Keep existing games on
+their own revisions unless upgrading deliberately.
+
+## Development highlights
+
+- **GameObject composition.** Scala checks component dependencies as you build a scene.
+  [See a typed example](/docs/gameobject/#composition-checked-by-the-compiler).
+- **Headless playtesting.** Drive inputs and capture rendered frames without opening a window.
+  [Replay Beacon Run](/examples/beacon-run/).
+- **Android OpenGL ES 3.0.** Run GameObject 2D and 3D games or use Core OpenGL directly.
+  Screen2D continues to use Canvas. [Try the Android examples](/docs/android/#run-the-examples).
+- **Hot reload.** Change assets and settings while a development build runs on desktop or web.
+  [Set up hot reload](/docs/hot-reload/).
+
+## Upgrading an existing game
+
+1. Compare your `MODULE.bazel` with the starter. Check the SGL commit, Scala version, and Bazel rules together.
+2. Review the [migration notes](/docs/migration/) for the APIs your game uses.
+3. Update the pin on a branch, then run `bazel build //...` and `bazel test //...` in your game.
+   Check the [platform matrix](/docs/why-sgl/#platform-and-engine-matrix) and test each target you ship.

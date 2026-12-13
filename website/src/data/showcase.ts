@@ -5,8 +5,6 @@ import ratTrap from '../assets/showcase/rat-trap.png';
 import sunkenObservatory from '../assets/showcase/sunken-observatory.png';
 import winsmash from '../assets/showcase/winsmash.png';
 
-export const repo = 'https://github.com/regb/scala-game-library';
-
 export const studio = {
   name: 'Smart Dino Games',
   href: 'https://smartdinogames.com/',

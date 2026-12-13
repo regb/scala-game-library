@@ -5,6 +5,9 @@ sidebar:
   label: 1. Make a 2D game
 ---
 
+import CopyCommand from '../../../../components/CopyCommand.astro';
+import { coinPrompt, coinTest } from '../../../../data/playtests.mjs';
+import { starterArchive, starterUrl } from '../../../../data/release.mjs';
 import { Aside } from '@astrojs/starlight/components';
 
 You will build Coin Dash: move a player with the arrow keys and collect as many coins as you can in
@@ -12,18 +15,44 @@ You will build Coin Dash: move a player with the arrow keys and collect as many 
 
 ## Create the project
 
-Create a project from the [starter template](https://github.com/regb/sgl-starter-project) with
-GitHub's **Use this template** button, or with the GitHub CLI:
-
-```bash
-gh repo create coin-dash --private --clone --template regb/sgl-starter-project
-cd coin-dash
-```
+Download the <a href={starterArchive}>Coin Dash archive</a>.
+Extract it into a new folder called `coin-dash` and run the commands below from that folder.
 
 The starter already contains a finished game. You will replace it with your own.
 
 You do not need to change the build. `MODULE.bazel` pins the version of SGL, and `BUILD.bazel`
 declares `:core`, the portable game compiled from `game/`, and one target per platform.
+
+## Check a pickup
+
+Before replacing the starter, try one small experiment. The player should score exactly
+one point when a coin moves. Use Linux with Mesa and [check the tools](/start.md).
+
+<div class="not-content">
+  <CopyCommand command={coinPrompt} label="Try the scoring rule" />
+</div>
+
+In the <a href={starterUrl}>pinned starter</a>, change `points += 1` to `points += 2`
+in `CoinPickupSystem` in `game/Game.scala`. Run the command below. The walking test
+in `test/GameTest.scala` reports **2 did not equal 1**. Ignore the misleading
+“no coin collected” suffix here. The score probe saw two points on the first pickup.
+The saved first frame only checks the starting scene.
+
+<div class="not-content">
+  <CopyCommand command={coinTest} label="Test the starter" />
+</div>
+
+Restore `points += 1` and repeat. Look for five successful cases. For another check,
+change speed from `260f` to `200f`. Holding Right for 30 frames should move the player
+130 units. Restore `260f` and rerun before continuing.
+
+### How Scala checks the player
+
+The scene declares a player by attaching a collider, controls and a sprite in order.
+The controls need the collider to move. Scala tracks each attachment in the object's
+type, so placing the controls first breaks the build. Both scoring rules compile.
+The [typed composition example](/docs/gameobject/#composition-checked-by-the-compiler)
+explains the types. [Beacon Run](/examples/beacon-run/) checks a rule by looking at pixels.
 
 ## Step 1: something on the screen
 

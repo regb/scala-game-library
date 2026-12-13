@@ -4,8 +4,9 @@ Instructions for coding agents. SGL (Scala Game Library) is a game framework in 
 Bazel. One game runs on the desktop, in the browser, and as a native executable, and can be tested
 without a display.
 
-SGL is pre-0.1 and changes often. Do not rely on what you remember about it: use the files in the
-project, the docs, and the SGL source at the pinned commit.
+This guide targets SGL {{version}}. Use the starter below for new games. For an existing game,
+keep its SGL pin and use the source and examples at that commit. Check
+https://libsgl.com/docs/releases/ before upgrading.
 
 If the project already uses SGL, skip to "In an existing project".
 
@@ -13,15 +14,19 @@ If the project already uses SGL, skip to "In an existing project".
 
 If the user said what game they want, build that. If not, ask, or propose a small game.
 
-This template uses the GameObject engine (2D and 3D, OpenGL), which does not run on Android yet. If
-the user needs Android, stop here and read https://libsgl.com/docs/engines/ and
-https://libsgl.com/docs/android/: use the Canvas API or the Screen2D engine instead.
+The template uses GameObject (2D and 3D, OpenGL). For Android, follow
+https://libsgl.com/docs/android/#add-android-to-the-starter to check the pin and add a target.
+The starter pin b3589d7f predates WiredOpenGLPlatform and sgl_android_app(opengl = True).
+Use JDK 17, the Android SDK and an OpenGL ES 3.0 device or emulator. Add touch controls
+and run `bazel run //:android-run` from the starter. Report which interactions you verified
+on Android separately from the Linux headless test.
 
 ## 2. Check the tools
 
 - Bazel, through Bazelisk: `bazel version`. If it is missing, see
   https://github.com/bazelbuild/bazelisk, or with Node.js use `npx @bazel/bazelisk` in place of
   `bazel`. Bazel downloads the JDK, Scala, and SGL.
+- Check local Java with `java -version` and `javac -version`. Select JDK 17 for the tested setup.
 - For tests, Linux with Mesa. On Debian and Ubuntu: `sudo apt-get install libegl1 libgl1-mesa-dri`.
   On other systems the game builds and runs, but the headless test is skipped.
 
@@ -32,20 +37,38 @@ Ask the user before installing system packages.
 Pick a folder name for the game, and make sure that it does not exist yet:
 
 ```bash
-mkdir my-game
-curl -fsSL https://github.com/regb/sgl-starter-project/archive/refs/heads/master.tar.gz -o starter.tar.gz
-tar xzf starter.tar.gz --strip-components=1 -C my-game
-git init -b main my-game
-cd my-game
+mkdir my-game &&
+  cd my-game &&
+  curl -fsSL {{starterArchive}} -o starter.tar.gz &&
+  tar xzf starter.tar.gz --strip-components=1 &&
+  rm starter.tar.gz &&
+  git init -b main
 ```
 
+Check MODULE.bazel for SGL {{sgl}}. This Coin Dash snapshot
+uses app.Controller and app.step. It predates HeadlessDriver. Keep the pin.
 Check that it works before changing anything. The first build takes several minutes, so allow a
 long timeout:
 
 ```bash
-bazel build //...
-bazel test //...
+bazel build //... //:web_site
+bazel test //... --nozip_undeclared_test_outputs --nocache_test_results --test_output=all
 ```
+
+On NixOS, if Bazel reports `local_jdk/nosystemjdk` despite a JDK on PATH, set
+`export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"`
+in the project shell and retry. If a test cannot load `libEGL.so.1`, locate the installed
+libglvnd library and pass its directory to the test process. For example, with Mesa installed:
+
+```bash
+egl_lib=$(find /nix/store/*-libglvnd-*/lib -name libEGL.so.1 -print -quit)
+test -n "$egl_lib" && bazel test //... --nozip_undeclared_test_outputs \
+  --nocache_test_results --test_output=all --test_env=LD_LIBRARY_PATH="$(dirname "$egl_lib"):/run/opengl-driver/lib"
+```
+
+Reuse the working test flags after each edit. Before editing, look for five successful cases and
+`first-frame.png` in bazel-testlogs/game_test/test.outputs/. A skipped target, zero cases
+or missing renderer means gameplay is unverified. Never reuse images after a compile error.
 
 ## 4. Read AGENTS.md
 
@@ -85,15 +108,23 @@ Start with something playable: one object that moves. Then add the rest.
   which license they want.
 - `bazel build //...` and `bazel test //...` pass.
 - Check the browser build too, if you can: serve it with `bazel run //:web` and take a screenshot
-  with a headless browser.
+  with a headless browser. If port 8080 is busy, set `PORT` to a free port. For older SGL pins
+  whose web runner requires `/bin/bash` on a system without it, use
+  `PORT=8081 bazel run --run_under="$(command -v bash)" //:web`.
 - Tell the user how to play: `bazel run //:desktop`, or `bazel run //:web` and
-  http://localhost:8080. Say what you tested and what you did not.
+  the URL printed by the server. Say what you tested and what you did not.
 - Do not publish or push anything unless the user asks.
 
 ## In an existing project
 
 Read the project's own `AGENTS.md` or README first. For general SGL rules, there is an agent skill:
-https://raw.githubusercontent.com/regb/scala-game-library/master/skills/sgl/SKILL.md
+https://raw.githubusercontent.com/regb/scala-game-library/{{ref}}/skills/sgl/SKILL.md
+
+## Practice in a disposable checkout
+
+- Beacon Run in SGL: https://libsgl.com/examples/beacon-run/ — run `tools/test-beacon` from a checkout with that script. First Right leaves the lamp dark, second lights it. Report only files from the printed directory.
+- Experimental input scripts for newer SGL checkouts with examples/beacon-run/BeaconPlay.scala: https://libsgl.com/docs/testing/#explore-beacon-run. Use the JSON and PNGs for exploration. Keep ScalaTest authoritative.
+- Coin Dash in the unmodified starter: https://libsgl.com/docs/tutorials/coin-dash/#check-a-pickup — use `bazel test //:game_test --nocache_test_results --test_output=all --nozip_undeclared_test_outputs`. The score probe in test/GameTest.scala expects one point per pickup. Report skipped gameplay as unverified.
 
 ## More
 

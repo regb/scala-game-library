@@ -1,4 +1,5 @@
-import { repo, studio } from './showcase';
+import { studio } from './showcase';
+import { repo, skillUrl } from './release.mjs';
 
 export const navLinks = [
   { label: 'Docs', href: '/docs/' },
@@ -27,8 +28,9 @@ export const footerColumns = [
       { label: 'Bazel rules', href: '/docs/bazel-rules/' },
       { label: 'API reference', href: '/docs/api/' },
       { label: 'Scaladoc', href: '/api/' },
+      { label: 'Release notes', href: '/docs/releases/' },
       { label: 'Migration notes', href: '/docs/migration/' },
-      { label: 'SGL Agent Skill', href: `${repo}/blob/master/skills/sgl/SKILL.md` },
+      { label: 'SGL Agent Skill', href: skillUrl },
       { label: 'llms.txt', href: '/llms.txt' },
     ],
   },

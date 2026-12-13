@@ -46,3 +46,22 @@ from this repository get a preview URL.
 Code samples in the docs should compile against the current API. Load assets in `create()` or a
 `lazy val`, never in a plain `val`, because the generated assets provider is mixed in after the
 game trait.
+
+## Publishing a release
+
+The version in `website/package.json` identifies the private site package. The SGL version and matching starter links
+come from `src/data/release.mjs`. Until the first release, the site uses the archive in `src/data/starter.json` and displays a prerelease label.
+
+1. Publish the SGL release on GitHub with a tag such as `v0.1.0`.
+2. In `regb/sgl-starter-project`, pin that tag’s full SGL commit in `MODULE.bazel`.
+   Build and test the starter, then tag the starter with the same name.
+3. Update `src/data/starter.json` to the tagged commits and run `tools/check-starter` from the repository root on Linux with Mesa.
+   Set `releaseTag` in `src/data/release.mjs` and record highlights and migration steps in
+   `src/content/docs/docs/releases.mdx`. Keep older releases below the latest entry.
+4. With tags fetched locally, run `pnpm build` and `node scripts/check-release.mjs`.
+   The website workflow also checks the generated agent links and the tagged starter’s pin.
+5. Give a fresh agent the prompt from the homepage. Verify it builds the starter, tests a
+   gameplay change, inspects the captured frames, and runs the game in a browser.
+
+Edit the agent guide in `src/data/start.md.txt`. The build renders it at `/start.md`
+with the same version, starter archive, and skill revision used by the site.

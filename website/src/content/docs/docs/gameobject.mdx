@@ -8,7 +8,8 @@ import GameObjectPipeline from '../../../components/diagrams/GameObjectPipeline.
 
 The GameObject engine (`//engines:sgl-gameobject`, package `sgl.engine.gameobject`) arranges a
 game as **objects** that carry **components**, **systems** that run in ordered **stages**, and
-**scenes** that populate a **world**. It renders with OpenGL in 2D and 3D.
+**scenes** that populate a **world**. It renders with OpenGL in 2D and 3D. On [Android](/docs/android/), use
+`WiredOpenGLPlatform` and `sgl_android_app(opengl = True, …)` for both renderers.
 
 <Aside type="caution" title="Under active development">
 This engine changes faster than the rest of SGL. `//engines/gameobject/examples/asteroids` is

@@ -1,0 +1,47 @@
+---
+const frames = [
+  ['start', 'Start', 'Two stars ahead. The lamp is dark.'],
+  ['one', 'Right × 1', 'One star left. The lamp stays dark.'],
+  ['two', 'Right × 2', 'Both stars collected. The beam crosses the sky.'],
+];
+---
+
+<fieldset>
+  <legend>Replay the headless test</legend>
+  {frames.map(([file, label, caption], i) => (
+    <>
+      <input type="radio" name="frame" id={file} checked={i === 0} />
+      <label for={file}>{label}</label>
+      <figure>
+        <img src={`/beacon-run/${file}.png`} width="160" height="80" alt={caption} />
+        <figcaption>{caption}</figcaption>
+      </figure>
+    </>
+  ))}
+</fieldset>
+
+<style>
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    background: #171634;
+    color: #fff3ce;
+    border: 2px solid #494481;
+    border-radius: var(--sgl-radius);
+    padding: .85rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: .5rem;
+  }
+  legend, figcaption, label { font: 600 .85rem/1.5 var(--sl-font-mono); }
+  legend { background: #494481; padding: .2rem .6rem; }
+  input { position: absolute; clip-path: inset(50%); }
+  label { cursor: pointer; padding: .4rem .5rem; background: #393468; }
+  input:focus-visible + label { outline: 2px solid white; outline-offset: 2px; }
+  input:checked + label { background: #58f6cf; color: #171634; }
+  figure { margin: 0; display: none; order: 1; width: 100%; }
+  input:checked + label + figure { display: block; }
+  img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+  figcaption { margin-top: .6rem; text-align: center; }
+</style>

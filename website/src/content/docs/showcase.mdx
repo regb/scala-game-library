@@ -9,7 +9,8 @@ lastUpdated: false
 import { Image } from 'astro:assets';
 import ScalavatorEmbed from '../../components/ScalavatorEmbed.astro';
 import ShowcaseCard from '../../components/ShowcaseCard.astro';
-import { moreGames, repo, spotlight } from '../../data/showcase';
+import { repo } from '../../data/release.mjs';
+import { moreGames, spotlight } from '../../data/showcase';
 
 <div class="not-content">
   <section class="live-demo">
@@ -36,6 +37,11 @@ import { moreGames, repo, spotlight } from '../../data/showcase';
     <div class="show-grid">
       {moreGames.map((entry) => <ShowcaseCard entry={entry} />)}
     </div>
+  </section>
+
+  <section class="page-section">
+    <h2 class="section-title">Change a game rule</h2>
+    <p><a href="/examples/beacon-run/">Light the beacon after two stars</a> or <a href="/docs/tutorials/coin-dash/#check-a-pickup">check the score after one coin</a>. Copy a request for your agent and see which test catches the bug.</p>
   </section>
 
   <ScalavatorEmbed />

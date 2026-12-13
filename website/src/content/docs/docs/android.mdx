@@ -3,11 +3,14 @@ title: Android
 description: Wire a game into the Kotlin backend, build APKs and bundles, and configure system bars and Play services.
 ---
 
+import { starterUrl } from '../../../data/release.mjs';
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-The Android backend is a Kotlin library in `backends/android-kotlin`. `sgl_android_app` generates a
-Gradle project that contains your compiled core, the backend, and a `MainActivity`, and then runs
-Gradle on it.
+Run Screen2D games on Canvas or GameObject games on OpenGL ES 3.0.
+Both use the Kotlin backend. The `sgl_android_app` rule generates a Gradle project
+with your compiled game, the backend, and a `MainActivity`.
+
+Starting from Coin Dash? [Add Android to the starter](#add-android-to-the-starter).
 
 ## Requirements
 
@@ -22,7 +25,133 @@ AGP provides Kotlin itself. Do not apply `org.jetbrains.kotlin.android`, and do 
 not `android.kotlinOptions`.
 </Aside>
 
-## Wiring the game
+## Run the examples
+
+Connect an OpenGL ES 3.0 device or start an emulator. Put `$ANDROID_HOME/platform-tools`
+on your `PATH` and check that `adb devices` lists it. From the **SGL repository**, pick a game
+to build, install, and launch.
+
+```bash
+bazel run //examples/beacon-run:android-run
+bazel run //examples/hello-atlas:android-run
+bazel run //engines/gameobject/examples/hello-ui:android-run
+bazel run //engines/gameobject/examples/solar-system:android-run
+bazel run //examples/hello-scalagl:android-run
+```
+
+These captures come from debug builds on an Android 15 emulator using SwiftShader.
+Check performance on the phones you plan to support.
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem">
+  <figure>
+    <img src="/android/beacon-run.png" width="1000" height="600" alt="Beacon Run with both stars collected and the lighthouse glowing." />
+    <figcaption><a href="/examples/beacon-run/">Beacon Run</a> · Tap twice to light the lighthouse.</figcaption>
+  </figure>
+  <figure style="margin:0">
+    <img src="/android/solar-system.png" width="1000" height="600" alt="A 3D view of the Sun and planets after moving the camera." />
+    <figcaption>Solar System · Drag to orbit the camera.</figcaption>
+  </figure>
+</div>
+
+For a local project, run `bazel run //path/to/game:android-debug` to build the APK or
+`bazel run //path/to/game:android-run` to install and launch it.
+
+## Add Android to the starter
+
+The <a href={starterUrl}>Coin Dash starter</a> shares its GameObject code across targets.
+You can keep `game/Game.scala` unchanged to run it with the D-pad.
+
+**Check the SGL dependency in `MODULE.bazel`.** The starter pin `b3589d7f` predates Android
+OpenGL ES support. Use a revision that includes `WiredOpenGLPlatform` and the `opengl` option
+on `sgl_android_app`. To try a local SGL checkout containing commit `df928b94`, replace
+the SGL `git_override` with this block and substitute your checkout's absolute path.
+
+```python
+local_path_override(
+    module_name = "sgl.bzl",
+    path = "/absolute/path/to/sgl",
+)
+```
+
+**Create `game/Wiring.scala`.** The starter already includes Scala files under `game/`.
+
+```scala
+package mygame
+
+object Wiring {
+  def wire(platform: sgl.proxy.OpenGLPlatformProxy): sgl.proxy.ProxiedGameApp =
+    new sgl.proxy.WiredOpenGLPlatform(platform) with Game
+}
+```
+
+**Add the target in `BUILD.bazel`.** Include `"sgl_android_app"` in the existing
+`load` from `@sgl//bazel/sgl:defs.bzl`, then add this rule.
+
+```python
+sgl_android_app(
+    name = "android",
+    package = "org.example.coindash",
+    label = "Coin Dash",
+    opengl = True,
+    screen_orientation = "landscape",
+    wiring_expression = "mygame.Wiring.wire(platformProxy)",
+)
+```
+
+From the **starter repository**, run `bazel run //:android-run`. Use the emulator’s
+arrow keys to collect a coin and check that the score increases. Add touch controls
+for players using a touchscreen.
+
+## Choosing a renderer
+
+Use the default Canvas path for Core Canvas and Screen2D. For Core OpenGL or GameObject
+2D and 3D, choose OpenGL ES 3.0. These are separate frame loops. A GLES game cannot use
+the Android hardware Canvas in the same frame.
+
+### GameObject and Core OpenGL
+
+Keep the shared game trait and add this factory in its Scala package, in a source file
+of the same `sgl_core_library`. Here the game is `com.example.mygame.core.AbstractApp`.
+
+```scala
+object Wiring {
+  def wire(platform: sgl.proxy.OpenGLPlatformProxy): sgl.proxy.ProxiedGameApp =
+    new sgl.proxy.WiredOpenGLPlatform(platform) with AbstractApp with GeneratedAssetsProvider
+}
+```
+
+Omit `with GeneratedAssetsProvider` for a game without generated assets. Keep the GameObject
+dependency on the core library. Load `sgl_android_app` from `@sgl//bazel/sgl:defs.bzl` and add
+a target beside that library. Pass the same asset groups to both rules.
+
+```python
+sgl_android_app(
+    name = "android",
+    package = "com.example.mygame",
+    label = "My Game",
+    opengl = True,
+    screen_orientation = "any",
+    assets = [":sprites"],
+)
+```
+
+The default factory is `<package>.core.Wiring.wire(platformProxy)`. Set `wiring_expression`
+to the fully qualified call if your Scala package differs. For a complete example with a custom package,
+see [the starter setup](#add-android-to-the-starter).
+
+The generated manifest requires GLES 3.0. Use `OpenGL.ShaderHeader` for GLSL ES 3.00.
+The render thread constructs the game with a current context and a measured surface,
+calls `create`, `resize`, and `frame` (seconds), and handles touch events in surface pixels.
+Use `runOnOpenGLThread` for GPU work from asynchronous callbacks. Android decodes images
+in the background and uploads them on the render thread. SGL selects the density and atlas
+page. Use typed assets for textures. Add touch controls to games that only accept desktop keys.
+The GLES path maps D-pad directions, center, Enter and Space. It does not provide an Android
+soft keyboard for text fields.
+
+Backgrounding pauses the game. A replacement surface reuses the context and resizes the game.
+A lost EGL context restarts the activity and game, so persist progress before leaving the app.
+
+### Canvas and Screen2D
 
 Android creates the game from Kotlin through a proxy platform. Provide a wiring function in the
 shared core. It ensures that provider-backed fields are initialized after the platform proxy:
@@ -82,7 +211,7 @@ Release builds enable R8 optimization and obfuscation. `shrink_resources` defaul
 AGP 9 uses optimized resource shrinking. A project that sets `shrink_resources = False` has to opt
 in again explicitly after testing its release build.
 
-SGL resolves drawable names at runtime, so the generated `res/raw/sgl_keep.xml` keeps every
+On the Canvas path, SGL resolves drawable names at runtime, so the generated `res/raw/sgl_keep.xml` keeps every
 drawable name and density variant. Other resource types can be shrunk. Fonts, audio, levels, and
 other files under `assets/` are not Android resources and are never shrunk. Test asset loading and
 the Back gesture in a release build before you update the SGL commit or enable resource shrinking.

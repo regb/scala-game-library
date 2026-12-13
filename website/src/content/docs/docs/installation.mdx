@@ -3,6 +3,7 @@ title: Installation
 description: Add SGL to a Bazel module, or clone the repository to run the examples.
 ---
 
+import { starterUrl } from '../../../data/release.mjs';
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 SGL builds with [Bazel](https://bazel.build/) and Bzlmod. Install
@@ -53,7 +54,7 @@ Scala.js and Scala Native toolchains.
 
 ## Use SGL in your own project
 
-The quickest way is the [starter project](https://github.com/regb/sgl-starter-project), a GitHub template
+The quickest way is the <a href={starterUrl}>starter project</a>, a GitHub template
 with everything below already set up. To add SGL to a module by hand:
 
 A game is a separate Bazel module that depends on SGL. SGL has not been published to the Bazel

@@ -129,7 +129,14 @@ sgl_drawable_assets(
 )
 ```
 
-An image present in both directories gets mdpi and xhdpi variants. An image present only in the mdpi directory remains mdpi-only. Android places each supplied file in the corresponding `res/drawable-*` directory and selects the closest density. Other backends select the closest variant through `DrawableAsset`. The rule copies supplied variants exactly and does not synthesize missing densities.
+The rule copies each supplied variant unchanged. An image present in both directories gets mdpi
+and xhdpi variants. An image present only in the mdpi directory remains mdpi-only.
+
+On Android, the renderer determines how SGL packages and selects variants.
+
+- **Canvas and Screen2D** use `res/drawable-*`. Android selects and scales the resource for the screen density.
+- **OpenGL ES 3.0 and GameObject** use `assets/`. SGL uses `DrawableAsset` to select the variant
+  closest to `Window.logicalPpi` and loads the image or atlas page at its original pixel dimensions.
 
 Use the original `srcs`, `source_density`, and `target_densities` form when SGL should resize one source into every requested target density.
 
@@ -169,7 +176,7 @@ Pass the atlas target **instead of** the asset groups it wraps, including in `sg
 - `max_pages` (default 1) is the number of pages declared per density. The build fails if packing needs more, and unused pages are 1x1 placeholders.
 - `exclude` keeps named drawables standalone. Use it for large images, non-PNG files, and Tiled image layers that repeat. Images that do not fit on a page fail the build with a message naming them.
 
-Standalone copies of every drawable are still packaged. Canvas renderers, Android, and direct `OpenGL.loadTexture2D` callers keep using them, and the OpenGL renderer falls back to them when a page exceeds the device's maximum texture size. Atlas pages are uploaded without mipmaps.
+Standalone copies of every drawable are still packaged. Canvas renderers and direct `OpenGL.loadTexture2D` callers keep using them, and the OpenGL renderer falls back to them when a page exceeds the device's maximum texture size. Atlas pages are uploaded without mipmaps.
 
 The renderer draws consecutive sprites and tiles that share a page in one draw call. It never reorders draws across z order, so batching only helps when images drawn one after another live on the same page.
 
@@ -183,7 +190,7 @@ the backend:
 | `sgl_desktop_awt_app` | Classpath resources of the core library. Nothing to add. |
 | `sgl_desktop_lwjgl_app` | Pass the asset targets in `data` |
 | `sgl_html5_app`, `sgl_html5_opengl_app`, `sgl_desktop_native_app` | Pass `assets` and `assets_strip_prefix`, and the files are copied next to the app |
-| `sgl_android_app` | Pass `assets`. Drawables go to `res/drawable-*`, and everything else to `assets/`. |
+| `sgl_android_app` | Pass `assets`. Canvas drawables go to `res/drawable-*`. GLES drawables, atlas pages and other assets go to `assets/`. |
 
 `assets_strip_prefix` is the path of the packaged files, also from the module root: the package of
 the asset rules, then `assets` (their `output_prefix`), wherever your source files are. For asset

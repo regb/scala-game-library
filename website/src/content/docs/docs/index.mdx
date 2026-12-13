@@ -6,7 +6,9 @@ description: What SGL is, how it is organized, and where to start.
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 
 The Scala Game Library (SGL) is an [open-source](https://github.com/regb/scala-game-library)
-framework for 2D and 3D games. Build for desktop, web, and Android from one Scala codebase.
+framework for 2D and 3D games. Both engines run on desktop, web, and [Android](/docs/android/).
+On Android, use Canvas for Screen2D or OpenGL ES 3.0 for GameObject. The core also exposes
+both rendering APIs directly.
 
 **Working with a coding agent?** [Start with a single prompt](/docs/ai-agents/#start-a-game-with-one-prompt).
 You can describe your game in plain language. Your agent can read every scene and component in Scala,

@@ -3,13 +3,24 @@ title: Examples
 description: Runnable examples for the core APIs, both engines, and every backend.
 ---
 
+import { starterUrl } from '../../../data/release.mjs';
 import ScalavatorEmbed from '../../../components/ScalavatorEmbed.astro';
 
-To start a game of your own, use the [starter project](https://github.com/regb/sgl-starter-project), a
+To start a game of your own, use the <a href={starterUrl}>starter project</a>, a
 template with a small finished game. The examples below are in the SGL repository.
 
-Every example is a Bazel package with a shared `core` library and one target per backend. Replace
+Most examples have a Bazel package with a shared `core` library and one target per backend. Replace
 `desktop-awt` with another target name to run an example on a different platform.
+
+## Coin Dash
+
+[Copy the scoring experiment](/docs/tutorials/coin-dash/#check-a-pickup) and use the starter's
+`bazel test //:game_test` to catch a double award before writing your own game.
+
+## Beacon Run
+
+[Replay a headless playtest](/examples/beacon-run/) and see how an agent checks a change to a
+lighthouse puzzle. Run `tools/test-beacon` on Linux with Mesa or `bazel run //examples/beacon-run:android-run`. Tap twice to collect the stars.
 
 ## Core APIs
 
@@ -17,7 +28,7 @@ Every example is a Bazel package with a shared `core` library and one target per
 | --- | --- | --- |
 | `//examples/hello-canvas` | Canvas drawing, typed drawables and audio, animation, pointer input, text boxes, a font loaded from a file | `desktop-awt`, `desktop-lwjgl`, `html5`, `html5-opengl`, `desktop-native` |
 | `//examples/hello-fonts` | Text in a font loaded from a file, next to the built-in font: sizes, measures, sharpness | `desktop-lwjgl`, `html5`, `desktop-native`, `headless-test` |
-| `//examples/hello-scalagl` | Raw OpenGL: shaders, buffers, textures, orbit camera | `desktop-lwjgl`, `html5`, `desktop-native` |
+| `//examples/hello-scalagl` | Raw OpenGL: shaders, buffers, textures, orbit camera | `desktop-lwjgl`, `html5`, `desktop-native`, `android-*` |
 | `//examples/snake` | A complete small game with safe-area layout and Android wiring | `desktop-awt`, `desktop-awt-safe-area`, `html5`, `desktop-native`, `android-*` |
 | `//examples/live-config` | Hot reload of an image, a level, and settings in development builds; none of it in release builds | `html5-dev`, `desktop-dev`, `html5`, `desktop`, `headless-test` |
 
@@ -26,12 +37,12 @@ Every example is a Bazel package with a shared `core` library and one target per
 | Example | Shows | Targets |
 | --- | --- | --- |
 | `//engines/gameobject/examples/asteroids` | Typed composition, `Updatable`, systems, scenes, `TextOverlay` | `desktop-lwjgl`, `html5`, `desktop-native` |
-| `//examples/hello-atlas` | `sgl_texture_atlas`, sprites and tilemaps from one atlas page | `desktop-lwjgl`, `html5`, `desktop-native` |
-| `//engines/gameobject/examples/solar-system` | 3D: spatial hierarchy, meshes, materials, orbit camera | `desktop-lwjgl`, `html5`, `desktop-native` |
+| `//examples/hello-atlas` | `sgl_texture_atlas`, sprites and tilemaps from one atlas page | `desktop-lwjgl`, `html5`, `desktop-native`, `android-*` |
+| `//engines/gameobject/examples/solar-system` | 3D: spatial hierarchy, meshes, materials, orbit camera | `desktop-lwjgl`, `html5`, `desktop-native`, `android-*` |
 | `//engines/gameobject/examples/comet-run` | 3D: loading screen with progress, systems and a module of one scene, pausing, `Render3D` particles, a score in a font loaded from a file | `desktop-lwjgl`, `html5`, `desktop-native` |
 | `//engines/gameobject/examples/standees` | 3D: billboards on a board, picked with the pointer, with a name over the selected one | `desktop-lwjgl`, `headless-test` |
 | `//engines/gameobject/examples/lit-tabletop` | 3D lights: an ambient light, a sun with shadows and two lamps, toggled with S, L and D | `desktop-lwjgl`, `html5`, `desktop-native`, `headless-test`, `browser-test` |
-| `//engines/gameobject/examples/hello-ui` | An interface made with `sgl.ui` and the `InterfaceModule` of the engine: a modal settings screen with a text field, a slider, a check box, a scrolling list, a tooltip, and a widget of the game's own | `desktop-lwjgl`, `html5`, `desktop-native` |
+| `//engines/gameobject/examples/hello-ui` | An interface made with `sgl.ui` and the `InterfaceModule` of the engine: a modal settings screen with a text field, a slider, a check box, a scrolling list, a tooltip, and a widget of the game's own | `desktop-lwjgl`, `html5`, `desktop-native`, `android-*` |
 | `//engines/gameobject/examples/headless-control` | Driving a game from a test with the headless backend | `headless-control-integration-test` |
 
 ## Screen2D engine

@@ -144,7 +144,8 @@ Generates a Gradle project and creates the runnable targets `-debug`, `-release`
 | `package`, `label` | required | Android application ID and app name |
 | `core` | `":core"` | The `sgl_core_library` |
 | `assets` | `[]` | Asset targets |
-| `wiring_expression` | `""` | Scala expression that creates the game from `platformProxy` |
+| `opengl` | `False` | Require GLES 3.0 and use `WiredOpenGLPlatform` for Core OpenGL or GameObject |
+| `wiring_expression` | `""` | Kotlin expression that creates the game from `platformProxy` |
 | `version_code`, `version_name` | `1`, `"1.0"` | App version |
 | `system_bars_mode` | `"immersive"` | `"immersive"`, `"safe-area"`, or `"edge-to-edge"` |
 | `shrink_resources` | `True` | Resource shrinking in release builds |

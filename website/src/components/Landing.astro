@@ -1,17 +1,10 @@
 ---
-import { Code, Icon, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Code, Icon } from '@astrojs/starlight/components';
 
+import BeaconReplay from './BeaconReplay.astro';
 import ShowcaseCard from './ShowcaseCard.astro';
-import { homepageGames, repo } from '../data/showcase';
-
-const platforms = [
-  { icon: 'laptop', name: 'Desktop JVM', body: 'AWT for Canvas games, LWJGL for OpenGL 3.3 and OpenAL.', status: 'Supported' },
-  { icon: 'window', name: 'Web', body: 'Scala.js with 2D Canvas or WebGL 2, deployable static sites, and HTML5 audio.', status: 'Supported' },
-  { icon: 'linux', name: 'Native', body: 'Scala Native on SDL2 and OpenGL ES. Native executables with no JVM.', status: 'Supported' },
-  { icon: 'mobile-android', name: 'Android', body: 'Kotlin host library; Bazel generates the Gradle project, APK, and Play bundle.', status: 'Supported' },
-  { icon: 'setting', name: 'Headless OpenGL', body: 'Mesa surfaceless EGL pbuffer for virtual-time playtesting, synthetic input, and PNG frame capture—no display or browser.', status: 'Supported' },
-  { icon: 'apple', name: 'iOS', body: 'No native backend yet. Web builds can be packaged as apps with Cordova.', status: 'Via Cordova', experimental: true },
-] as const;
+import { homepageGames } from '../data/showcase';
+import { repo, skillUrl, starterUrl, version } from '../data/release.mjs';
 
 const features = [
   {
@@ -36,55 +29,6 @@ const features = [
     link: 'Write a game test',
   },
 ] as const;
-
-const canvasCode = `trait AbstractApp extends Application with AssetsProvider {
-  this: CanvasProvider with WindowProvider with SystemProvider =>
-
-  private lazy val player = Graphics.loadImage(Assets.drawable.player)
-
-  override def frame(dt: Double): Unit = withFrameCanvas { canvas =>
-    if(player.isLoaded) canvas.drawBitmap(player.value.get.get, 32f, 32f)
-  }
-}`;
-
-const gameObjectCode = `trait AbstractApp extends OpenGLGameObjectApp {
-  override def configure(builder: GameBuilder): Unit =
-    builder
-      .install(UpdateCapabilitiesModule)
-      .install(Render2DModule)
-      .setInitialScene(Level)
-}
-
-final class Spin(obj: GameObject2D) extends ComponentOf(obj) with Updatable {
-  private val spatial = obj.spatial
-
-  override def update(context: GameContext)(using Scope): Unit = {
-    spatial.local = spatial.local.copy(rotation = spatial.local.rotation + 2f * context.dt)
-  }
-}
-
-object Level extends Scene {
-  override def load(context: GameContext)(using Scope): Unit = {
-    context.spawn2D("Camera").attach(new Camera2D(_, Vec2(800f, 600f)))
-    context.spawn2D("Ship")
-      .attach(new Spin(_))
-      .attach(new SpriteRenderer(_, SpriteVisual.Triangle(Color(1f, 1f, 1f)), 28f, 34f))
-  }
-}`;
-
-const screen2dCode = `trait AbstractApp {
-  this: Screen2DGameApp =>
-
-  override def startingScreen: GameScreen = new TitleScreen
-
-  class TitleScreen extends GameScreen {
-    override def name: String = "title"
-    override def update(dt: Long): Unit = ()  // milliseconds
-    override def render(canvas: Graphics.Canvas): Unit =
-      canvas.drawRect(0, 0, Window.width.toFloat, Window.height.toFloat,
-        Graphics.defaultPaint.withColor(Graphics.Color.Blue))
-  }
-}`;
 
 const quickstartCode = `git clone https://github.com/regb/scala-game-library.git
 cd scala-game-library
@@ -118,18 +62,26 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
   <nav class="project-links" aria-label="Open source project">
     <a href={repo}><Icon name="github" size="1.3rem" /> regb/scala-game-library</a>
     <a href={`${repo}/blob/master/LICENSE`}>MIT License</a>
-    <a href="/docs/migration/">pre-0.1</a>
+    <a href="/docs/releases/">{version}</a>
     <a href="/community/#contributing">Contribute to SGL <Icon name="right-arrow" size="1.1rem" /></a>
   </nav>
 
   <section class="landing-section">
     <p class="section-eyebrow">Why SGL</p>
-    <h2 class="section-title">How you and your agent verify a game</h2>
-    <p class="section-lead">
-      Describe how the game should play. With the <a href={`${repo}/blob/master/skills/sgl/SKILL.md`}>SGL Agent Skill</a>,
-      your coding agent can read the whole scene, edit it, and verify the result from the terminal.
-      You can start without knowing Scala.
-    </p>
+    <div class="verification">
+      <div>
+        <h2 class="section-title">How you and your agent verify a game</h2>
+        <p class="section-lead">
+          Ask your agent to change Beacon Run so the lighthouse needs two stars to light up.
+          Scala checks the types. A headless playtest checks the timing.
+        </p>
+        <p>Is the lamp still dark after the first star? Replay the frames or <a href="/docs/tutorials/coin-dash/#check-a-pickup">test a coin pickup</a>.</p>
+        <a class="sgl-button secondary" href="/examples/beacon-run/">
+          See the code and test <Icon name="right-arrow" size="1.15rem" />
+        </a>
+      </div>
+      <BeaconReplay />
+    </div>
     <div class="feature-grid">
       {features.map((f) => (
         <article class="feature">
@@ -138,67 +90,6 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
           <p>{f.body}</p>
           <a href={f.href}>{f.link} →</a>
         </article>
-      ))}
-    </div>
-  </section>
-
-  <section class="landing-section layers">
-    <div>
-      <p class="section-eyebrow">Architecture</p>
-      <h2 class="section-title">Choose how to build</h2>
-      <p class="section-lead">
-        Build 2D and 3D games with Canvas or OpenGL. Use the core APIs directly or choose an engine.
-      </p>
-      <div class="layer-stack">
-        <div class="layer-split">
-          <div class="layer" style="--layer-color: var(--sgl-brand-2)">
-            <h3>GameObject</h3>
-            <p>Typed components, systems, scenes. 2D and 3D on OpenGL.</p>
-          </div>
-          <div class="layer" style="--layer-color: var(--sgl-brand-3)">
-            <h3>Screen2D</h3>
-            <p>Screen stack and game loop for Canvas games.</p>
-          </div>
-        </div>
-        <div class="layer">
-          <h3>Core <code>//core:sgl-core</code></h3>
-          <p>Application lifecycle, Canvas, OpenGL, input, audio, typed assets, saves, math.</p>
-        </div>
-        <div class="layer" style="--layer-color: var(--sl-color-gray-4)">
-          <h3>Backends <code>//backends/...</code></h3>
-          <p>AWT, LWJGL, HTML5, Scala Native, Android, headless OpenGL.</p>
-        </div>
-      </div>
-    </div>
-    <div>
-      <Tabs syncKey="landing-layer">
-        <TabItem label="GameObject">
-          <Code code={gameObjectCode} lang="scala" title="App.scala" />
-        </TabItem>
-        <TabItem label="Core Canvas">
-          <Code code={canvasCode} lang="scala" title="App.scala" />
-        </TabItem>
-        <TabItem label="Screen2D">
-          <Code code={screen2dCode} lang="scala" title="App.scala" />
-        </TabItem>
-      </Tabs>
-    </div>
-  </section>
-
-  <section class="landing-section">
-    <p class="section-eyebrow">Platforms</p>
-    <h2 class="section-title">Where your game runs</h2>
-    <p class="section-lead">
-      Ship to desktop, web, and Android from one codebase. Bazel generates each platform’s entry point.
-    </p>
-    <div class="platform-grid">
-      {platforms.map((p) => (
-        <div class="platform">
-          <Icon name={p.icon} size="1.5rem" />
-          <h3>{p.name}</h3>
-          <p>{p.body}</p>
-          <span class:list={['status', { experimental: 'experimental' in p }]}>{p.status}</span>
-        </div>
       ))}
     </div>
   </section>
@@ -223,17 +114,28 @@ bazel test //engines/gameobject/examples/headless-control:headless-control-integ
   <section class="landing-section cta">
     <h2 class="section-title">Make your first game</h2>
     <p class="section-lead">
-      Give your agent a game idea or follow the Scala tutorial. SGL is free and open source under the <a href={`${repo}/blob/master/LICENSE`}>MIT License</a>.
+      Start with the <a href={skillUrl}>SGL Agent Skill</a> even if you’ve never written Scala, or follow the tutorial. SGL is free and open source under the <a href={`${repo}/blob/master/LICENSE`}>MIT License</a>.
     </p>
     <div class="hero-actions">
       <a class="sgl-button primary" href="/docs/ai-agents/">Start with an agent</a>
       <a class="sgl-button secondary" href="/docs/getting-started/">Scala tutorial</a>
-      <a class="sgl-button secondary" href="https://github.com/regb/sgl-starter-project">Project template</a>
+      <a class="sgl-button secondary" href={starterUrl}>Project template</a>
     </div>
   </section>
 </div>
 
 <style>
+  .verification {
+    display: grid;
+    gap: 1.5rem;
+    align-items: center;
+    margin-bottom: 2rem;
+  }
+  .verification .section-lead { margin-bottom: 1rem; }
+  .verification .sgl-button { margin-top: 1rem; }
+  @media (min-width: 52rem) {
+    .verification { grid-template-columns: 1.3fr 1fr; gap: 3rem; }
+  }
   .project-links {
     display: flex;
     align-items: center;

@@ -1,8 +1,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
-
-const repo = 'https://github.com/regb/scala-game-library';
+import { pins, repo, version, starterUrl, skillUrl } from './src/data/release.mjs';
 
 export default defineConfig({
   site: 'https://libsgl.com',
@@ -33,7 +32,7 @@ export default defineConfig({
           description:
             'SGL is a code-first, declaratively composed, compiler-verified game framework in Scala. Typed assets, compile-time checked GameObject composition, and headless OpenGL testing make one concise game core reliable to build—by hand or with AI coding agents—and ship via Bazel to desktop JVM, web (Scala.js), native binaries (Scala Native), and Android.',
           details: [
-            'SGL is pre-release (before 0.1) and its API changes often. When the docs and the code disagree, the code wins: read the SGL source and its examples (`examples/`, `engines/*/examples/`) at the commit your project pins.',
+            'SGL ' + version + '. When the docs and the code disagree, the code wins: read the SGL source and its examples (`examples/`, `engines/*/examples/`) at the commit your project pins.',
             'To make a new game, follow https://libsgl.com/start.md.',
             'A reusable Agent Skill is maintained in the repository at `skills/sgl/SKILL.md`.',
             '',
@@ -72,8 +71,10 @@ export default defineConfig({
           ],
           optionalLinks: [
             { label: 'Start a game', url: 'https://libsgl.com/start.md', description: 'Instructions for agents: create, build, and test a new game from the starter template' },
-            { label: 'Starter template', url: 'https://github.com/regb/sgl-starter-project', description: 'A small finished game with desktop, web, and native targets, a headless test, and an AGENTS.md' },
-            { label: 'SGL Agent Skill', url: 'https://github.com/regb/scala-game-library/blob/master/skills/sgl/SKILL.md', description: 'Reusable Agent Skill (SKILL.md) with SGL invariants and the headless verification loop' },
+            { label: 'Beacon Run', url: 'https://libsgl.com/examples/beacon-run/', description: 'Copy a two-star prompt and run tools/test-beacon in SGL. Use only the fresh output directory. Experimental keyboard and tap scripts are in docs/testing/#explore-beacon-run.' },
+            { label: 'Check a pickup', url: 'https://libsgl.com/docs/tutorials/coin-dash/#check-a-pickup', description: 'Test one point per coin in the starter with bazel test //:game_test.' },
+            { label: 'Starter template', url: starterUrl, description: `Coin Dash, SGL ${pins.sgl}, Scala ${pins.scala}, Bazel ${pins.bazel}. Linux/Mesa runs ${pins.tests} tests via direct input and stepping.` },
+            { label: 'SGL Agent Skill', url: skillUrl, description: 'Reusable Agent Skill (SKILL.md) with SGL invariants and the headless verification loop' },
             { label: 'Source code', url: 'https://github.com/regb/scala-game-library', description: 'The SGL repository, including runnable examples' },
             { label: 'Examples', url: 'https://github.com/regb/scala-game-library/tree/master/examples', description: 'Core API examples, each with desktop, web, and native targets' },
             { label: 'GameObject examples', url: 'https://github.com/regb/scala-game-library/tree/master/engines/gameobject/examples', description: 'Asteroids, Solar System, and a headless-control test' },
@@ -163,6 +164,7 @@ export default defineConfig({
             { label: 'API cheatsheet', slug: 'docs/cheatsheet' },
             { label: 'Bazel rules', slug: 'docs/bazel-rules' },
             { label: 'API reference', slug: 'docs/api' },
+            { label: 'Release notes', slug: 'docs/releases' },
             { label: 'Migration notes', slug: 'docs/migration' },
           ],
         },

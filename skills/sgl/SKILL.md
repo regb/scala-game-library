@@ -6,18 +6,24 @@ license: MIT
 
 # SGL (Scala Game Library)
 
-SGL is a code-first, declaratively composed, compiler-verified game framework in Scala 3 built with Bazel. One game core compiles to Desktop JVM (AWT/LWJGL), Web (Scala.js Canvas/WebGL 2), Native (Scala Native SDL2/OpenGL ES), Android, and Headless OpenGL.
+SGL is a code-first, declaratively composed, compiler-verified game framework in Scala 3 built with Bazel. One game core compiles to Desktop JVM (AWT/LWJGL), Web (Scala.js Canvas/WebGL 2), Native (Scala Native SDL2/OpenGL ES), Android (Canvas or GLES 3), and Headless OpenGL.
 
-Documentation index for agents: `https://libsgl.com/llms.txt` (full reference: `https://libsgl.com/llms-full.txt`). SGL is pre-0.1 and evolves quickly: when docs and source disagree, **the SGL source and examples at the pinned commit win**.
+Documentation index for agents: `https://libsgl.com/llms.txt` (full reference: `https://libsgl.com/llms-full.txt`). Check [release notes](https://libsgl.com/docs/releases/) before upgrading. When docs and source disagree, **the SGL source and examples at the pinned commit win**.
 
-To start a new game project, follow `https://libsgl.com/start.md`, which uses the template at `https://github.com/regb/sgl-starter-project`. In a game project, SGL labels are prefixed with `@sgl` (`//core:sgl-core` is `@sgl//core:sgl-core`).
+To start a new game project, follow `https://libsgl.com/start.md`, which selects the matching starter archive. In a game project, SGL labels are prefixed with `@sgl` (`//core:sgl-core` is `@sgl//core:sgl-core`).
+
+## Check a mechanic
+
+- Beacon Run in SGL: https://libsgl.com/examples/beacon-run/ — run `tools/test-beacon` from a checkout with that script. First Right leaves the lamp dark, second lights it. Report only files from the printed directory.
+- Experimental input scripts for newer SGL checkouts with examples/beacon-run/BeaconPlay.scala: https://libsgl.com/docs/testing/#explore-beacon-run. Use the JSON and PNGs for exploration. Keep ScalaTest authoritative.
+- Coin Dash in the unmodified starter: https://libsgl.com/docs/tutorials/coin-dash/#check-a-pickup — use `bazel test //:game_test --nocache_test_results --test_output=all --nozip_undeclared_test_outputs`. The score probe in test/GameTest.scala expects one point per pickup. Report skipped gameplay as unverified.
 
 ## Choose the Right Layer
 
 Pick **at most one** engine on top of `//core:sgl-core`:
 
 - **Core only (`//core:sgl-core`)**: Small games, prototypes, custom renderers. Implement `Application` (`create`, `frame(dt: Double)` in seconds) and list providers in the trait self-type (`CanvasProvider`, `OpenGLProvider`, `WindowProvider`, `AudioProvider`, `SystemProvider`).
-- **GameObject (`//engines:sgl-gameobject`)**: Recommended for 2D/3D OpenGL games with interacting entities. Extend `OpenGLGameObjectApp`, install modules in `configure(builder)`, and compose `TypedObject` chains, `GameSystem`s, and `Scene` / `AsyncScene`. Targets LWJGL, HTML5 WebGL, Scala Native (`NativeOpenGLApp`), and Headless OpenGL (not Android yet).
+- **GameObject (`//engines:sgl-gameobject`)**: Recommended for 2D/3D OpenGL games with interacting entities. Extend `OpenGLGameObjectApp`, install modules in `configure(builder)`, and compose `TypedObject` chains, `GameSystem`s, and `Scene` / `AsyncScene`. Targets LWJGL, HTML5 WebGL, Scala Native (`NativeOpenGLApp`), Android GLES 3, and Headless OpenGL. Check the starter’s SGL pin for `sgl.proxy.WiredOpenGLPlatform`. Use that factory base with `sgl_android_app(opengl = True, …)`, pass matching typed assets, and verify touch on an emulator.
 - **Screen2D (`//engines:sgl-screen2d`)**: Canvas screen stack (`GameScreen`, `update(dt: Long)` in **milliseconds**, `Viewport`, `scene2d`, `particles`). Targets AWT, HTML5 Canvas, Scala Native, and Android.
 
 ## Non-Negotiable Rules

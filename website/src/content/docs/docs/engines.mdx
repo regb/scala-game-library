@@ -13,7 +13,7 @@ plugins. A game uses one of them or none.
 | Structure | You write `frame(dt)` yourself | A stack of `GameScreen`s with a fixed-rate game loop | Objects with components, systems in stages, and scenes |
 | Rendering | Canvas or OpenGL, directly | Canvas | OpenGL renderer for 2D sprites, tilemaps, and text, plus 3D meshes |
 | Time step | Seconds (`Double`) | Milliseconds (`Long`) | Seconds in `DeltaTime`, plus a fixed-step stage |
-| Backends | All | Canvas backends: AWT, HTML5, Scala Native, Android | OpenGL backends: LWJGL, HTML5 (WebGL 2), Scala Native, headless. Not Android. |
+| Backends | All | Canvas backends: AWT, HTML5, Scala Native, Android | OpenGL backends: LWJGL, HTML5 (WebGL 2), Scala Native, [Android GLES 3](/docs/android/), headless. |
 | Bazel dependency | `//core:sgl-core` | `//engines:sgl-screen2d` | `//engines:sgl-gameobject` |
 | Good for | Small games, prototypes, custom renderers | Menu-heavy 2D mobile games | Games with many interacting objects, 2D or 3D |
 
