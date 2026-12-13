@@ -4,7 +4,7 @@ import type { APIContext } from 'astro';
 import { blogDescription, blogPosts } from '../../data/blog';
 
 export async function GET(context: APIContext) {
-  const posts = await blogPosts();
+  const posts = await blogPosts(false);
   return rss({
     title: 'SGL Blog',
     description: blogDescription,

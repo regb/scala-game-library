@@ -3,8 +3,8 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 export const storyDate = (data: CollectionEntry<'blog'>['data']) => data.draftedOn ?? data.date;
 
 /** All posts, newest story first. */
-export async function blogPosts() {
-  const posts = await getCollection('blog');
+export async function blogPosts(includeDrafts = import.meta.env.DEV) {
+  const posts = await getCollection('blog', ({ data }) => includeDrafts || !data.draft);
   return posts.sort((a, b) => storyDate(b.data).getTime() - storyDate(a.data).getTime());
 }
 

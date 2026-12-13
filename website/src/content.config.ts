@@ -19,12 +19,14 @@ export const collections = {
         alt: z.string().min(1),
         width: z.number().int().positive(),
         height: z.number().int().positive(),
+        pixelated: z.boolean().default(false),
       }).optional(),
       category: z.enum(['Releases', 'Engineering', 'Games']),
       /** Keep historical pieces distinct from current guidance. */
       archived: z.boolean().default(false),
       /** Use the original draft for archive order without backdating publication. */
       draftedOn: z.coerce.date().optional(),
+      draft: z.boolean().default(false),
       archiveNote: z.string().optional(),
       archiveLinks: z.array(z.object({ label: z.string(), href: z.string() })).default([]),
     }),

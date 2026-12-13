@@ -4,6 +4,9 @@ import { Icon } from '@astrojs/starlight/components';
 import { blogDescription, blogPosts, feedLink, formatDate, storyDate } from '../../data/blog';
 
 const posts = await blogPosts();
+const [latest, ...more] = posts.filter(({data}) => !data.archived);
+const archive = posts.filter(({data}) => data.archived);
+const cover = latest?.data.cover;
 ---
 
 <StarlightPage
@@ -14,40 +17,76 @@ const posts = await blogPosts();
     editUrl: false,
     lastUpdated: false,
     pagefind: false,
-    head: [feedLink, { tag: 'title', content: 'SGL Blog · Game development in Scala' }],
+    head: [feedLink, { tag: 'title', content: 'SGL Blog · Game development with Scala and AI agents' }],
   }}
 >
   <div class="journal not-content">
     <div class="intro">
-      <h2 class="section-title">Archive</h2>
+      <p>Stories and tutorials from making games in Scala.</p>
       <a href="/blog/rss.xml"><Icon name="rss" size="1rem" /> RSS feed</a>
     </div>
-    <p>Early games and Scala tutorials. For current code, see the <a href="/docs/tutorials/">tutorials</a>.</p>
-    {posts.map(({ id, data }) => (
-      <a class="row" href={`/blog/${id}/`}>
-        <time datetime={storyDate(data).toISOString()}>{formatDate(storyDate(data))}</time>
-        <div class="summary">
-          {data.cover && <img src={data.cover.src} width={data.cover.width} height={data.cover.height} alt="" loading="lazy" />}
-          <div>
-            <h3>{data.title}</h3>
-            <p>{data.description}</p>
+    {latest && (
+      <a class="lead-story" href={`/blog/${latest.id}/`}>
+        {cover && <img src={cover.src} alt={cover.alt} width={cover.width} height={cover.height} class:list={{ pixelated: cover.pixelated }} />}
+        <div>
+          <p class="section-eyebrow">Latest · {latest.data.category}</p>
+          <h2>{latest.data.title}</h2>
+          <p>{latest.data.description}</p>
+          <div class="byline">
+            <span>Read the story <Icon name="right-arrow" size="1.1rem" /></span>
+            <time datetime={latest.data.date.toISOString()}>{formatDate(latest.data.date)}</time>
           </div>
         </div>
-        <Icon name="right-arrow" size="1.25rem" />
       </a>
-    ))}
+    )}
+    {[{title:'More stories', posts:more}, {title:'Archive', posts:archive}].map(group =>
+      group.posts.length > 0 && (
+        <section>
+          <h2 class="section-title">{group.title}</h2>
+          {group.posts === archive && <p>For current code, see the <a href="/docs/tutorials/">tutorials</a>.</p>}
+          {group.posts.map(({ id, data }) => (
+            <a class="row" href={`/blog/${id}/`}>
+              <time datetime={storyDate(data).toISOString()}>{formatDate(storyDate(data))}</time>
+              <div class="summary">
+                {data.cover && <img src={data.cover.src} width={data.cover.width} height={data.cover.height} alt="" loading="lazy" />}
+                <div>
+                <h3>{data.title}</h3>
+                <p>{data.description}</p>
+                </div>
+              </div>
+              <Icon name="right-arrow" size="1.25rem" />
+            </a>
+          ))}
+        </section>
+      )
+    )}
   </div>
 </StarlightPage>
 
 <style>
   .journal { color: var(--sl-color-gray-2); }
-  .intro, .intro a { display: flex; gap: .5rem; align-items: center; }
-  .intro { flex-wrap: wrap; justify-content: space-between; margin-bottom: .5rem; }
-  .intro a, time { font-size: var(--sl-text-sm); }
-  .journal > p { margin-bottom: 1.5rem; }
+  .intro, .byline, .intro a, .byline span { display: flex; gap: .5rem; align-items: center; }
+  .intro, .byline { flex-wrap: wrap; justify-content: space-between; }
+  .intro { margin-bottom: 2rem; font-size: var(--sl-text-lg); }
+  .intro a, .byline, time { font-size: var(--sl-text-sm); }
   .journal a { color: var(--sl-color-text-accent); }
-  .journal .row { text-decoration: none; color: inherit; }
+  .journal .lead-story, .journal .row { text-decoration: none; color: inherit; }
+  .lead-story {
+    display: grid; align-items: center; overflow: hidden; border-radius: var(--sgl-radius);
+    border: 1px solid var(--sgl-border); background: var(--sgl-surface);
+  }
+  .lead-story:hover, .lead-story:focus-visible { border-color: var(--sl-color-accent); }
+  .lead-story img { display: block; width: 100%; height: auto; }
+  .pixelated { image-rendering: pixelated; }
+  .lead-story > div { padding: clamp(1.25rem, 3vw, 2.25rem); }
+  .lead-story h2, .row h3 { font-family: var(--sgl-font-display); line-height: 1.12; color: var(--sl-color-white); }
+  .lead-story h2 { font-size: clamp(1.7rem, 3.1vw, 2.65rem); margin-block: .65rem .85rem; letter-spacing: -.035em; text-wrap: balance; }
+  .lead-story .section-eyebrow { font-family: var(--sl-font-mono); }
+  .byline { margin-top: 1.4rem; }
+  .byline span { font-weight: 700; color: var(--sl-color-text-accent); }
   time { color: var(--sl-color-gray-3); }
+  section { margin-top: 3rem; }
+  section > p { margin-bottom: 1.5rem; }
   .row { display: grid; align-items: center; gap: .5rem 2rem; padding-block: 1.5rem; border-top: 1px solid var(--sgl-border); }
   .summary { display: flex; gap: 1.25rem; align-items: center; }
   .summary img { width: 9rem; height: auto; border-radius: .5rem; }
@@ -55,9 +94,11 @@ const posts = await blogPosts();
     .summary { align-items: start; flex-direction: column; gap: .75rem; }
     .summary img { width: 100%; }
   }
-  .row h3 { font-family: var(--sgl-font-display); line-height: 1.12; color: var(--sl-color-white); margin-bottom: .5rem; font-size: var(--sl-text-xl); }
+  .row h3 { margin-bottom: .5rem; font-size: var(--sl-text-xl); }
   .row:hover h3 { color: var(--sl-color-text-accent); }
   @media (min-width: 49rem) {
+    .lead-story:has(img) { grid-template-columns: 1.15fr 1fr; }
+    .lead-story img { background: #000; height: 100%; object-fit: contain; }
     .row { grid-template-columns: 9rem 1fr auto; }
   }
   @media (max-width: 48.99rem) { .row svg { display: none; } }
