@@ -1,0 +1,7 @@
+{
+  "starter": "c3a89cbe3bbf2080828bade3d524d6d3103dfd26",
+  "sgl": "b3589d7fec7a4850a9b03fca572a3cfea2e95dfe",
+  "scala": "3.3.8",
+  "bazel": "9.1.1",
+  "tests": 5
+}

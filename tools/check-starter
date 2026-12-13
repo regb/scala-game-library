@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Exercise the published consumer, without substituting the local SGL checkout.
+set -euo pipefail
+trap 'echo "Coin Dash gameplay UNVERIFIED (archive, toolchain, renderer or test failure)" >&2' ERR
+if [[ $(uname -s) != Linux ]]; then
+  echo "Coin Dash gameplay UNVERIFIED (Linux and Mesa required)" >&2
+  exit 2
+fi
+command -v bazel
+javac -version
+java -version
+python3 -c 'import ctypes; ctypes.CDLL("libEGL.so.1")'
+map=$(cd "$(dirname "$0")/.." && pwd)/website/src/data/starter.json
+starter=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["starter"])' "$map")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+curl -fsSL "https://github.com/regb/sgl-starter-project/archive/$starter.tar.gz" -o starter.tar.gz
+tar xzf starter.tar.gz --strip-components=1
+python3 - "$map" <<'PY'
+import json, pathlib, sys
+pins = json.load(open(sys.argv[1]))
+module = pathlib.Path("MODULE.bazel").read_text()
+for expected in (f'commit = "{pins["sgl"]}"', f'scala_version = "{pins["scala"]}"'):
+    if expected not in module:
+        sys.exit(f"Missing {expected}")
+if pathlib.Path(".bazelversion").read_text().strip() != pins["bazel"]:
+    sys.exit("Unexpected Bazel version")
+PY
+bazel build //... //:web_site
+test -s bazel-bin/web_site/index.html
+test -s bazel-bin/web_site/index.js
+bazel test //... --nocache_test_results --nozip_undeclared_test_outputs --test_output=all --test_env=LD_LIBRARY_PATH 2>&1 | tee run.log
+count=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["tests"])' "$map")
+grep -F "Tests: succeeded $count, failed 0, canceled 0, ignored 0, pending 0" run.log
+test -s bazel-testlogs/game_test/test.outputs/first-frame.png
