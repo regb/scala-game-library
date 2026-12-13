@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Preserve only this invocation's captures, including a failing checkpoint.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+run=$(mktemp -d "$PWD/bazel-beacon.XXXXXXXX")
+id=${run##*/}
+echo "Beacon Run evidence: $run"
+status=0
+bazel test //examples/beacon-run:headless-test --nozip_undeclared_test_outputs \
+  --nocache_test_results --test_output=all --test_env=LD_LIBRARY_PATH \
+  --test_env=BEACON_RUN_ID="$id" || status=$?
+outputs=bazel-testlogs/examples/beacon-run/headless-test/test.outputs/$id
+if [[ -d $outputs ]]; then
+  cp "$outputs"/*.png "$run/"
+else
+  echo "No fresh captures. Gameplay unverified." >&2
+  ((status != 0)) || status=2
+  exit "$status"
+fi
+if ((status == 0)); then
+  for name in start one two; do
+    test -s "$run/$name.png" || { echo "Missing $name.png. Gameplay unverified." >&2; exit 2; }
+  done
+fi
+exit "$status"

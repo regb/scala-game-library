@@ -5,23 +5,40 @@ import sgl.engine.gameobject._
 import sgl.engine.gameobject.render2d._
 import sgl.geometry.Vec2
 
+/** Optional observation of the state used to draw a frame. */
+private[beacon] trait CoastProbe {
+  def record(tile: Int, collected: Int, lit: Boolean): Unit
+}
+
 final case class Coast(stars: Set[Int], required: Int) extends Scene {
   override def load(context: GameContext)(using Scope): Unit = {
+    val probe = context.world.globals.getOption[CoastProbe]
     var tile = 0
     var remaining = stars
     var held = false
 
+    var tapped = false
+    Input.setInputProcessor(new sgl.InputProcessor {
+      override def touchDown(x: Int, y: Int, pointer: Int): Boolean = {
+        tapped = true
+        true
+      }
+    })
+
     context.addSystem(Stage.Update, GameSystem("collect") {
       val right = Input.isKeyPressed(Input.Keys.Right)
-      if(right && !held && tile < 2) {
+      if((tapped || (right && !held)) && tile < 2) {
         tile += 1
         remaining -= tile
       }
+      tapped = false
       held = right
     })
 
     context.addSystem(Stage.Render, GameSystem("draw") {
-      val lit = stars.size - remaining.size >= required
+      val collected = stars.size - remaining.size
+      val lit = collected >= required
+      probe.foreach(_.record(tile, collected, lit))
       summon[GameContext].global[Render2D].screen() { painter =>
         Shore.draw(painter, tile, remaining, lit)
       }
@@ -40,9 +57,12 @@ trait BeaconRun extends OpenGLGameObjectApp {
 
 private object Shore {
   def draw(p: Painter2D, tile: Int, stars: Set[Int], lit: Boolean): Unit = {
+    val scale = math.min(p.screenSize.x / 160f, p.screenSize.y / 80f)
+    val left = (p.screenSize.x - 160f * scale) / 2f
+    val top = (p.screenSize.y - 80f * scale) / 2f
     def box(x: Int, y: Int, w: Int, h: Int, rgb: Int): Unit = {
       def channel(shift: Int): Float = ((rgb >> shift) & 255) / 255f
-      def at(i: Int, j: Int) = Vec2(i.toFloat, j.toFloat)
+      def at(i: Int, j: Int) = Vec2(left + i * scale, top + j * scale)
       p.quad(at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h), Color(channel(16), channel(8), channel(0)))
     }
     val ink = 0x171634
@@ -113,4 +133,9 @@ private object Shore {
     box(x - 6, 58, 5, 2, ink)
     box(x + 2, 58, 5, 2, ink)
   }
+}
+
+object Wiring {
+  def wire(platform: sgl.proxy.OpenGLPlatformProxy): sgl.proxy.ProxiedGameApp =
+    new sgl.proxy.WiredOpenGLPlatform(platform) with BeaconRun
 }

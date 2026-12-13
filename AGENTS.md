@@ -18,3 +18,18 @@ bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
 bazel build //...
 bazel test //...
 ```
+
+## Android
+
+Keep the default `sgl_android_app` path for Canvas and Screen2D. For Core OpenGL or
+GameObject, use `opengl = True` with `sgl.proxy.WiredOpenGLPlatform`. Check the starter
+repository's SGL pin before using those APIs. See `website/src/content/docs/docs/android.mdx`.
+With `ANDROID_HOME` set, JDK 17, and a GLES 3 emulator on ADB, check both paths.
+
+```bash
+backends/android-kotlin/gradlew -p backends/android-kotlin :sgl-android:testDebugUnitTest
+bazel test //bazel/sgl/android:typed_assets_manifest_test
+bazel run //examples/beacon-run:android-run
+bazel run //engines/gameobject/examples/solar-system:android-run
+bazel run //examples/snake:android-run
+```
