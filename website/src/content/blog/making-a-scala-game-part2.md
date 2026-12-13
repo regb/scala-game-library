@@ -2,8 +2,14 @@
 title: "Making a Scala Game - Part 2"
 description: "Part 2 of our tutorial on writing cross-platform games in Scala"
 date: 2020-06-21
+author: Régis Blanc
 category: Engineering
 archived: true
+cover:
+  src: /resources/scalavator/tutorial/part-2.png
+  alt: Three frames of the Scalavator robot jumping between platforms.
+  width: 1024
+  height: 500
 ---
 
 This is the second part of a tutorial on writing cross-platform games in Scala.

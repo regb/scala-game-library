@@ -1,0 +1,169 @@
+---
+title: The Murky Waters of the Google Play App Review Process
+description: Google Play rejected WinSmash for disruptive ads. Then I removed the ads and it happened again.
+date: 2016-07-24
+archiveLinks:
+  - label: WinSmash at Smart Dino Games
+    href: https://smartdinogames.com/games/winsmash/
+archiveNote: WinSmash was the first game I built with SGL after extracting the library from Rat Trap. Smart Dino Games is now republishing both games. This 2016 account includes my July 27 update.
+author: Régis Blanc
+category: Games
+archived: true
+cover:
+  src: /resources/winsmash/feature.png
+  alt: WinSmash game artwork from 2016.
+  width: 1024
+  height: 500
+---
+
+import WinSmashScreens from '../../components/WinSmashScreens.astro';
+
+They always say — building it is the easy part. I suppose this has some truth
+in it, but I would never have expected spending so much time to get my app
+passed the publishing process. I have been working a few hundreds of hours,
+during my free time, to complete my new game, and Google simply shattered all
+of that by rejecting my app from the Google Play Store.
+
+To give a bit of background, I started developing games for Android about 2
+years ago. Not full time — I am currently working towards getting my PhD — so
+writing games is a fun hobby I have on the side. But lately, it got a lot less
+fun due to an annoying app review process from Google Play.
+
+One of my objective when building games, besides having fun, is to learn as
+much as possible. I try to handle every aspect of the game creation myself. The
+end result is that it takes a lot of time to get a polished product, when you
+account for the hours spent programming (without any engine) and creating arts.
+My [first game](/blog/building-an-android-game-with-scala-and-inkscape/) was released last year and was relatively
+well received. Not a runaway success by any means, but most people that
+actually tried the game were rather satisfied with it. That gave me motivation
+to work on new game projects.
+
+So I kept building games for Android. In particular, I spent many hours
+polishing a new game: [WinSmash](https://smartdinogames.com/games/winsmash/). WinSmash is based on a very
+simple concept, but I spent a lot of time making it fun to play and adding
+features on top to get a relatively varied gameplay.
+
+Even though I started building a few abstractions on top of the Android
+framework in the form of a
+[Scala game library](https://github.com/regb/scala-game-library),
+I am still essentially dependent on the Android framework for my
+game. I cannot export it to iOS without significant extra work, and the game is
+just not suited for Desktop or console. What that means is that it is a big
+deal for me to be able to publish on Google Play, and unfortunately currently I
+am not.
+
+As I was getting closer to release, I started publishing some alpha builds on
+the Play Store, so that some of my friends could test my game and provide some
+feedback.  The first build was successfully published, and alpha testers were
+able to download the game. I kept working for a while, and published another
+version, but this time, much to my surprise, the update got rejected. What was
+the reason? I received a short email saying that it violated the *disruptive
+ads* policy.
+
+Okay, that's interesting. My first thought was that it was a mistake, as my
+application was only in alpha (not even public yet), and the only
+advertisements it contained was the testing version of
+[AdColony](https://clients.adcolony.com/home) (which displays short, 3 seconds,
+branding videos). So, I assumed some kind of bot had done a mistake, and I
+planned to fire an appeal. But first I had a quick look at the policy.
+
+Here are the two paragraphs that refer to *disruptive ads*, taken from the
+[Policy Center](https://play.google.com/about/monetization-ads/ads/disruptive/):
+
+>Ads should not be shown in a way that results in inadvertent clicks. Forcing a user to click an ad or submit personal information for advertising purposes before they can fully use an app is prohibited.
+>
+>Interstitial ads may only be displayed inside of the app serving them. If your app displays interstitial ads or other ads that interfere with normal use, they must be easily dismissable without penalty.
+
+If I understand the first paragraph correctly, it is saying I should not place ads
+in my app in a way that might mislead users to click on them. In my app, one must quickly dismiss
+random windows that pop on the screen. Below are some screenshots to illustrate, or
+you can check out the [official page](https://smartdinogames.com/games/winsmash/) for more details.
+
+<WinSmashScreens />
+
+Now, as you may have understood, the essence of the game is to close the windows/pop-ups
+as fast as possible. Some windows ask trick questions, and clicking on the wrong button
+might open up additional pop-ups, or even lose you the game. In the same spirit, I found
+it funny to integrate the classic <q>Rate it</q> question as one such pop-up, and you can
+see it at the bottom of the middle screenshot, in the background. Clicking on <q>Rate it</q>
+would send you to the game page, hardly something that could be considered as an advertisement,
+or I guess 99% of apps on Google Play should be banned.
+
+In the third screenshot, you may have recognized a pop-up ad. Does it look harmful, or does it
+look kind of fake? You bet it is, I designed it myself to be an obvious parody of Internet pop-up
+ads. It should be painfully obvious that they do not advertise anything, so I sure hope that
+Google is not blocking my app because of that game element. So this pop-up ad is just like any
+of the other window — you need to close it. That one has a gray cross in a corner, and you just click
+on it to dimiss it. There is a small twist if you happen to fail and click on the actual pop-up:
+it fires a video advertisement. A regular interstitial advertisement, that the player can dismiss after
+a few seconds. I am reading, and re-reading the policy, but it says nothing about when to display
+interstitial ads, and since some of the top games in the Google Play Store don't hesitate to show
+us interstititial ads between every game actions, that seems to be like a completely fair and reasonable
+mecanism.
+
+Again, the policy states <q>Ads should not be shown in a way that results in inadvertent clicks</q>, that
+clearly mentions ads, which in the case of my game is the video. The video is pretty standard, and in no
+way leads to inadvertent clicks. The pop-up fake ads in my game are *not* ads, and it is totally fair to
+show them at any random position in the game.
+
+The second paragraph of the policy refer to displaying ads outside of the application,
+which is clearly not something WinSmash does.
+
+I tried to explain my case over an
+[appeal](https://support.google.com/googleplay/android-developer/answer/2477981?hl=en),
+but that failed with essentially the same explanation as the original email. At
+that point, I was getting a bit pissed off, so I started looking for ways to
+contact a human directly and chat with him. But I wasn't able to find any chat
+support, or phone number. I tried to send a support/feedback request (still
+waiting for an answer on that one), and also decided to reply directly to the
+response mail I got from the appeal. We exchanged about 8 emails (apparently
+with the appeal reviewer) on the matter, but that ultimately failed to
+reinstate my app. I won't share the content of these emails, but the one thing
+that was clear to me in the end is that the reviewer kept refering to my
+in-game fake pop-up ads as true ads, which was really baffling to me.
+
+I didn't want to modify my game, I was proud of the behaviour of the different
+pop-ups, and punishing mistakes by playing interestitial ads seemed to be
+totally in the spirit of the game, fair to the player, and would be a clever
+monetization technique — a win-win situation. But I was tired of this fight,
+and just wanted to have my game out the door, so I decided to do the simplest thing that
+would solve the issue: I removed the video ads.
+
+I still kept the fake pop-up ads, and clicking on them would just create additional
+windows to dismiss in the game, but I stopped playing any actual video ads. I don't want
+to remove them as they give variations to the gameplay. I polished
+a few additional things and finally uploaded a new APK (still in alpha testing).
+I had to wait a few hours, to get a notification that, you guessed it, *Google rejected my
+app because it violates their **disruptive ads** policy*.
+
+Now I'm truly pissed off. I just cannot believe what I'm seing. I have
+explained to them many times that the pop-ups are just part of the game, I just
+don't understand how one can mistake that for advertisement. My game does not
+contain any ads; my code does not even include dependencies to an ads network
+framework.
+
+So now, I just don't know what to do. Of course, I started a new appeal
+procedure, as rejecting that latest version makes absolutely no sense. I'm
+waiting for a decision on that one. I also published my game as a standalone
+APK. I wrote this article so there is a writen trace of how an app review
+process can go totally awry. I never developed for iOS, and I always thought
+that Android was a much more open platform, with an easier and better app
+review process. But after this, I'm seriously considering buying my first
+iPhone, and start developing my future games on iOS instead.
+
+*Update — July 27th 2016*
+
+I'm happy to announce that, as of today, WinSmash has been approved and is
+currently live on
+<a href="https://play.google.com/store/apps/details?id=com.regblanc.winsmash">Google Play</a>.
+Here is what happened. The second appeal also failed, following that, I seeked
+some help on
+[reddit](https://www.reddit.com/r/gamedev/comments/4uoc2z/google_play_rejected_my_game_for_ads_policy/),
+where I got a lot of useful suggestions, ideas, and feedback. I made a new
+build, in which I changed a few things, such as removing some pop-ups redirecting
+to Google Play (for example, the *Rate it* pop-up). I also added a couple
+disclaimers in the store listing, and as a tutorial window. I submitted that
+build for review to Google Play, and it magically got accepted. I cannot be
+sure what was the dicisive factor, but I'm happy to have my game available.
+I was able to promote the alpha version to production without any issue, and
+since then was also able to send and get approved a very light update.

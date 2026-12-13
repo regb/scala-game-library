@@ -2,8 +2,14 @@
 title: "Cross-Platform Game Development in Scala, Natively"
 description: "How to write cross-platform games, with a single codebase, and compile it natively on multiple platforms"
 date: 2020-06-07
+author: Régis Blanc
 category: Engineering
 archived: true
+cover:
+  src: /resources/scalavator/tutorial/part-1.png
+  alt: The Scalavator robot on a desktop monitor, tablet and phone.
+  width: 1024
+  height: 500
 ---
 
 The Scala ecosystem offers a unique opportunity to do cross-platform game

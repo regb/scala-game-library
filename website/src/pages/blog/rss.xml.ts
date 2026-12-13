@@ -1,13 +1,13 @@
 import rss from '@astrojs/rss';
 import type { APIContext } from 'astro';
 
-import { blogPosts } from '../../data/blog';
+import { blogDescription, blogPosts } from '../../data/blog';
 
 export async function GET(context: APIContext) {
   const posts = await blogPosts();
   return rss({
     title: 'SGL Blog',
-    description: 'Releases, engineering, and games made with the Scala Game Library.',
+    description: blogDescription,
     site: context.site!,
     items: posts.map(({ id, data }) => ({
       title: data.title,

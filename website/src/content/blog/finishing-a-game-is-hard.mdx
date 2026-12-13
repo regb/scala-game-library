@@ -1,0 +1,179 @@
+---
+title: Finishing a Game is Hard
+description: After drawing a rat, several cheeses and a hammer for Rat Trap, I thought I could save some time by making a game about closing windows.
+date: 2016-11-24
+author: Régis Blanc
+category: Games
+archived: true
+cover:
+  src: /resources/rat-trap/rat-trap-feature.png
+  alt: A rat surrounded by tin cans and wedges of cheese.
+  width: 1024
+  height: 500
+---
+
+import WinSmashScreens from '../../components/WinSmashScreens.astro';
+
+*Discover how a very simple game on the surface can take several months of refining and polishing*
+
+I have a little exercise for you. Have a look at the following screenshot of the first version of my Android game, [Rat Trap](https://smartdinogames.com/games/rat-trap/), and tell me how many pieces of cheese you see.
+
+![Rat Trap 0.1, with a rat on a green board, baited traps and cheese along the bottom edge.](/resources/rat-trap/screenshots/rat-trap-v0.1.png)
+
+As far as my program is concerned, there isn't a single one.
+
+The idea of the game is to prevent the rat from eating your cheese. You put a trap on an empty tile, the rat moves one tile, you put another trap, etc. If the rat manages to get to the border of the map, it wins. The cheese is part of the background. The little pieces of cheese on the traps are part of the traps and, fortunately for me, the rat has absolutely no interest in them.
+
+I was quite happy with this solution. I had managed to implement a game about a rat trying to eat cheese without having to implement cheese.
+
+## Adding cheese
+
+I [wrote a bit about Rat Trap last year](/blog/building-an-android-game-with-scala-and-inkscape/). I had picked a turn-based game on a small hexagonal grid, partly because I thought it would be reasonably easy to program. And indeed, once you have figured out how to find a shortest path in a graph, you are pretty much done.
+
+I even have some evidence to support this claim. I published the above game on Google Play.
+
+After playing a few games on the same map, with a few traps positioned at random, I thought it would be nice to have levels. For example, instead of having to protect the whole border, you could put a piece of cheese somewhere on the map and try to protect just that tile. You could have several pieces of cheese. You could even have a piece of fake cheese to lure the rat away from the real one.
+
+From a programming point of view I was still doing quite well. I already had a set of destination nodes in my graph. I just had to change the set. At some point I added tunnels, which, if you happen to have a graph lying around, are ridiculously easy to implement. You add an edge.
+
+Here is version 1.0.
+
+![Rat Trap 1.0 with the redesigned board, individual cheeses and a choice of actions.](/resources/rat-trap/screenshots/rat-trap-4.png)
+
+Try to explain to Inkscape that you would like to add an edge.
+
+I had drawn the original graphics in Gimp. By the time I got to version 1.0 I had learnt to use Inkscape and redrawn the whole thing, including the rat. I could now export the graphics for the different screen densities supported by Android. I had also written a parser for my very own level description language, and, after carefully reviewing the various level editors available for Linux, I had settled for Vim.
+
+There is a small inconvenience with using Vim as a level editor. It is quite difficult to tell, by looking at a text file, whether a level is fun to play.
+
+Suppose I move a piece of cheese one tile to the left. It takes me considerably less time to do that than it took me to write this sentence. Now I have to play the level. If I win, I would also like to know whether I won because I knew, from having just put the cheese there, where to place the first trap.
+
+I have yet to figure out how to forget where I put the cheese.
+
+## How long does it take to close a window?
+
+Now, if I wanted to make a game in a couple of days, I would certainly avoid having levels. I would also pick something which I already knew how to draw. Rectangles, for example.
+
+![WinSmash, with error windows appearing over a grassy desktop.](/resources/winsmash/feature.png)
+
+For those of you who haven't tried [WinSmash](https://smartdinogames.com/games/winsmash/), the game is a variation of Whac-A-Mole. You are sitting in front of a perfectly quiet Windows desktop, minding your own business, when, for some reason, a few applications start crashing. You have to close the error windows as quickly as possible. If you let more than ten windows accumulate, your computer crashes and you lose the game.
+
+That's pretty much it. If you are a programmer, you have probably already implemented the game in your head while reading the above paragraph.
+
+Out of curiosity, I went through the history of the project to see how long it had actually taken me to implement it.
+
+- July 13, 2014 — *basic config for sbt android*
+- July 14, 2014 — *drawing rectangles on the screen*
+- July 15, 2014 — *mini game prototype*
+- July 16, 2014 — *real graphics*
+
+On the 15th, a window was a red rectangle with a small green rectangle inside it. If you touched the green rectangle, the window would go away and the next one underneath would turn red. New rectangles would appear at random positions, faster and faster.
+
+I released the game on July 27th, 2016.
+
+Now, before you start feeling sorry for me, I should point out that I didn't spend two years of my life drawing rectangles. I'm doing a PhD, I work on my games in my spare time, and there are rather long periods of time during which I don't work on them at all. In the meantime I also finished and published version 1.0 of Rat Trap. So part of the answer to my question is that I was drawing cheese.
+
+Still, I spent a few hundred hours working on WinSmash. What on earth was I doing?
+
+Well, for one thing, I had to figure out how to close a window.
+
+## You missed
+
+Some of the windows in the game are parodies of those very annoying pop-up ads that used to be all over the Internet. I drew a little cross in a corner of the ad. If you click on the cross you close the window. If you click anywhere else on the ad, well, you just clicked on an ad.
+
+I have already written [at some length](/blog/the-murky-waters-of-the-google-play-app-review-process/) about how much Google appreciated this particular feature of my game.
+
+<WinSmashScreens />
+
+There is a small problem with the cross. By the time you are in a position to tell whether your finger is on it, you can't see it anymore.
+
+Suppose you miss the cross by one pixel. I can tell you with a very high degree of confidence that you missed it. I know exactly where I drew it and Android was kind enough to tell me where you put your finger. I could even show you a picture of the two rectangles and the point in question.
+
+Somehow, I don't think this would make you feel any better about losing the game.
+
+So I made the button bigger. I still draw exactly the same button, but I give you an additional four density-independent pixels on each side when testing whether you clicked on it.
+
+Ok, now suppose you aim at the cross, you put your finger right in the middle of it, and you lose the game.
+
+What happened?
+
+## An important update is available
+
+While your finger was on its way to the screen, another window popped up. This one is informing you that an important update is available and that you should reboot your computer. It gives you two options, *Ask later* and *Restart*.
+
+Guess which one happens to be right under your finger.
+
+If you read the message, decide that this is as good a time as any to restart your computer and click on *Restart*, I find it quite funny that you lose the game. In fact, I went through the trouble of programming this window for precisely that purpose.
+
+If you lose the game without having had a chance to read the message, I find it considerably less funny.
+
+From the point of view of my program, the two situations are remarkably similar.
+
+I ended up keeping track of how long ago the last window had popped up. For the first 300 milliseconds I ignore clicks on the new window. Of course, it is now perfectly possible for a sufficiently fast player to click on the right button and have absolutely nothing happen.
+
+You can probably think of a few other ways of solving this problem. You could, for example, pass the click on to the window underneath. I'll let you figure out what happens if the window underneath happens to be asking you whether you would like to restart your computer.
+
+## One more game
+
+I like games where, as soon as you lose, you can start playing again. So when you lose in WinSmash, you get a blue screen of death with your score on it, and you can touch the screen pretty much anywhere to start a new game.
+
+This works very well if you are testing the game. You let the windows pile up, you check that you get the game over screen, you touch it, and sure enough you get a new game.
+
+Now try very hard to beat your high score.
+
+Towards the end of the game you are frantically tapping all over the screen. By the time your brain has processed the information that your computer has just crashed, you have already started another game.
+
+What was your score?
+
+I even went through the trouble of displaying it under *Technical information*, with a little `0x` in front of it to make it look more like a proper error message. I would appreciate it if you could at least have a look at it.
+
+I had a delay of half a second during which I was ignoring input on that screen. In July I increased it to a full second.
+
+So far, in order to make my game more responsive, I have spent quite a bit of time figuring out when to ignore you.
+
+## A few small details
+
+The slightly depressing thing about all this is that if I do a good job, you will never notice any of it. You will close a window, lose a game, have a look at your score and start another game. Which, incidentally, is a fairly accurate description of what I thought I had implemented in the first place.
+
+There is another category of things which I have a much harder time justifying.
+
+For example, when you minimize a window, it goes into the taskbar. Suppose a few more windows pop up and you close them all. At some point the window you are supposed to close next might very well be minimized. How do you know which one it is?
+
+I made the corresponding entry in the taskbar blink.
+
+I'm quite happy with that one. I can explain to you why I spent time on it. I have a little bit more trouble with another commit I made the very same day.
+
+> clouds should be higher
+
+I checked the diff. I moved the clouds up.
+
+There is also an item in my TODO file about drawing a button in a slightly different way when it is pressed. It seems like a fairly obvious thing to do. There is, however, a small technical difficulty.
+
+When you touch a button in WinSmash, I close the window. I don't wait for you to lift your finger. I want you to be able to play as fast as possible. So, at the time I would like to draw the button in its pressed state, I no longer have a button.
+
+I could keep the window around for a fraction of a second, just so that you could see the button being pressed. I have just spent several paragraphs explaining to you the kind of problems I get into when I start playing with fractions of a second.
+
+I think I'll leave that one in the TODO file for a while.
+
+## When are you done?
+
+On October 12th, I made a commit to WinSmash with the following message.
+
+> no more todos
+
+I have just had a look at my TODO file. One of the things I have to do is to improve the grass.
+
+A little over a week ago I published version 1.3. Among other things, you can now open a treasure chest and collect coins. I'm aware that this is a somewhat unusual thing to find on a Windows desktop.
+
+One of the items in my new TODO file is about what should happen when two coins overlap. If you click where they overlap, you should pick up the one you see on top. This seems reasonable. It would also be nice if the part of the program that draws the coins and the part that decides which coin you clicked on agreed on which one that is.
+
+I have a very simple solution to the problem of overlapping coins. I could draw a whole pile of them as part of the background of the treasure chest. As far as my program would be concerned, there wouldn't be a single coin in it.
+
+I'm glad I published that first version of Rat Trap. Had I waited until I was happy with my drawings, I doubt very much that anybody would ever have played it. And I was rather proud of my rat at the time. I still am, a little bit.
+
+I think I made a reasonably good decision in July when I released WinSmash, too. There were still plenty of things I wanted to do, but at least, while I was busy doing them, other people could play it.
+
+Anyway, I have now written two Android games. In the first one, you have to prevent a rat from eating cheese. In the second one, you have to close windows.
+
+I would very much like to know how I managed to end up drawing grass twice.
+

@@ -1,0 +1,24 @@
+---
+const captions = [
+  'WinSmash gameplay with overlapping desktop dialogs.',
+  'The Rate it prompt behind the other game windows.',
+  'A parody pop-up ad that the player must close.',
+];
+---
+
+<div class="screens not-content">
+  {captions.map((alt, index) => {
+    const src = `/resources/winsmash/screenshots/winsmash${index + 1}.png`;
+    return <a href={src}><img src={src} width="1080" height="1920" alt={alt} loading="lazy" /></a>;
+  })}
+</div>
+
+<style>
+  .screens {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(.35rem, 1.5vw, 1rem);
+    margin-block: 1.5rem;
+  }
+  img { display: block; width: 100%; height: auto; border-radius: .35rem; }
+</style>

@@ -13,10 +13,20 @@ export const collections = {
       title: z.string(),
       description: z.string(),
       date: z.coerce.date(),
-      author: z.string().default('Régis Blanc'),
+      author: z.string().min(1),
+      cover: z.object({
+        src: z.string().startsWith('/'),
+        alt: z.string().min(1),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+      }).optional(),
       category: z.enum(['Releases', 'Engineering', 'Games']),
-      /** An old post about an API that is gone: shows a notice, and stays out of the site search. */
+      /** Keep historical pieces distinct from current guidance. */
       archived: z.boolean().default(false),
+      /** Use the original draft for archive order without backdating publication. */
+      draftedOn: z.coerce.date().optional(),
+      archiveNote: z.string().optional(),
+      archiveLinks: z.array(z.object({ label: z.string(), href: z.string() })).default([]),
     }),
   }),
 };
