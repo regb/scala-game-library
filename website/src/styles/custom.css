@@ -8,6 +8,7 @@
    --------------------------------------------------------------------------- */
 
 :root {
+  --sgl-site-width: 72rem;
   --sl-font: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
   --sgl-font-display: 'Space Grotesk Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
@@ -95,7 +96,7 @@ h1#_top {
 
 /* Wider canvas for splash pages (landing, showcase, community), which have no sidebar. */
 :root:not([data-has-sidebar]) {
-  --sl-content-width: 72rem;
+  --sl-content-width: var(--sgl-site-width);
 }
 
 :root:not([data-has-sidebar], [data-has-hero]) .sl-container {
@@ -146,7 +147,7 @@ h1#_top {
 
 .site-title img { height: 2.25rem; }
 
-:root:not([data-has-sidebar]) :is(header.header > .header, .hero-copy) {
+:root:not([data-has-sidebar]) .hero-copy {
   width: min(var(--sl-content-width), 100%);
   margin-inline: auto;
 }
