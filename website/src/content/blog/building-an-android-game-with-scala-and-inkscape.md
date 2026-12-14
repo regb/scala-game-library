@@ -6,6 +6,8 @@ category: Games
 author: Régis Blanc
 archived: true
 archiveLinks:
+  - label: Read Rat Trap, Rebuilt
+    href: /blog/rat-trap-rebuilt/
   - label: Rat Trap at Smart Dino Games
     href: https://smartdinogames.com/games/rat-trap/
 archiveNote: The code that became SGL was originally hardcoded into Rat Trap. I later extracted it into a separate library and used it to build WinSmash.

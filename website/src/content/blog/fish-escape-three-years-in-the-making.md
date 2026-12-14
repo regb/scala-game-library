@@ -6,6 +6,8 @@ category: Games
 author: Régis Blanc
 archived: true
 archiveLinks:
+  - label: Read Rat Trap, Rebuilt
+    href: /blog/rat-trap-rebuilt/
   - label: Rat Trap at Smart Dino Games
     href: https://smartdinogames.com/games/rat-trap/
 archiveNote: Fish Escape is no longer available. Rat Trap, the game it was inspired by, has been rebuilt and is now published by Smart Dino Games.
