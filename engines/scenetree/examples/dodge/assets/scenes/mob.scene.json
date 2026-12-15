@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "resources": [
+    {"id": 1, "type": "Texture", "path": "sprites/mobs.png"}
+  ],
+  "nodes": [
+    {"name": "Mob", "type": "sgl.examples.scenetree.dodge.core.Mob", "groups": ["mobs"], "props": {
+      "collisionLayer": 2,
+      "collisionMask": 0,
+      "monitoring": false
+    }},
+    {"name": "AnimatedSprite2D", "type": "AnimatedSprite2D", "parent": ".", "props": {
+      "scale": [1.25, 1.25],
+      "spriteFrames": {"animations": [
+        {"name": "fly", "fps": 3, "loop": true, "frames": [
+          {"texture": {"res": 1}, "region": [0, 0, 40, 40]},
+          {"texture": {"res": 1}, "region": [40, 0, 40, 40]}
+        ]},
+        {"name": "swim", "fps": 3, "loop": true, "frames": [
+          {"texture": {"res": 1}, "region": [0, 40, 40, 40]},
+          {"texture": {"res": 1}, "region": [40, 40, 40, 40]}
+        ]},
+        {"name": "walk", "fps": 3, "loop": true, "frames": [
+          {"texture": {"res": 1}, "region": [0, 80, 40, 40]},
+          {"texture": {"res": 1}, "region": [40, 80, 40, 40]}
+        ]}
+      ]},
+      "animation": "fly"
+    }},
+    {"name": "CollisionShape2D", "type": "CollisionShape2D", "parent": ".", "props": {
+      "shape": {"type": "RectangleShape2D", "size": [32, 24]}
+    }}
+  ],
+  "connections": []
+}

@@ -23,3 +23,6 @@ website/.astro
 
 # Local cache written by the Cloudflare CLI (account id and name)
 /.cloudflare/
+
+# Per-user editor session state (open scenes, dock layout)
+.sgl-editor/
