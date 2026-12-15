@@ -28,11 +28,16 @@ final class OpenGLRenderer(
   private type GLUniformLocation = GL.UniformLocation
 
   private sealed trait MeshState
-  private final case class MeshReady(vao: GLVertexArray, vertexBuffer: GLBuffer, indexBuffer: GLBuffer, indexCount: Int) extends MeshState
+  // The bounds are the least then the greatest corner of the box around the
+  // vertices, in the space of the mesh, and null for a mesh without vertices.
+  private final case class MeshReady(
+      vao: GLVertexArray, vertexBuffer: GLBuffer, indexBuffer: GLBuffer, indexCount: Int, bounds: Array[Float]
+  ) extends MeshState
   private final case class MeshFailed(cause: Throwable) extends MeshState
   private case object MeshLoading extends MeshState
   private case object MeshReleased extends MeshState
-  private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float])
+  // A cutout material has a positive alpha cutoff, also in its placement.
+  private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float], alphaCutoff: Float)
 
   /** One uploaded image: a standalone asset, a texture-atlas page, or an image held in memory. */
   private sealed trait PageKey
@@ -66,7 +71,8 @@ final class OpenGLRenderer(
 
   /** Where the image is in its texture and how to tint it, for the mesh
     * shader: offset and scale, the bounds coordinates are clamped to, then
-    * the linear RGB base color.
+    * the linear RGB base color with its alpha, then the alpha below which a
+    * cutout material draws nothing, 0 for the others.
     */
   private def meshPlacement(
       color: Color,
@@ -212,7 +218,26 @@ final class OpenGLRenderer(
     GL.vertexAttribPointer(uvLocation, 2, GL.FloatType, normalized = false, stride, 6L * 4L)
 
     GL.unbindVertexArray()
-    MeshReady(vertexArray, vbo, ibo, data.indices.length)
+    MeshReady(vertexArray, vbo, ibo, data.indices.length, boundsOf(data.vertices))
+  }
+
+  private def boundsOf(vertices: Array[Float]): Array[Float] = {
+    if(vertices.length < 8) return null
+    val bounds = Array(vertices(0), vertices(1), vertices(2), vertices(0), vertices(1), vertices(2))
+    var i = 8
+    while(i + 2 < vertices.length) {
+      var axis = 0
+      while(axis < 3) {
+        val value = vertices(i + axis)
+        // A position that is not a number leaves the mesh without bounds.
+        if(value.isNaN) return null
+        if(value < bounds(axis)) bounds(axis) = value
+        if(value > bounds(axis + 3)) bounds(axis + 3) = value
+        axis += 1
+      }
+      i += 8
+    }
+    if(bounds.exists(v => v.isNaN || v.isInfinite)) null else bounds
   }
 
   override def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D = loadView(viewOf(asset))
@@ -244,12 +269,19 @@ final class OpenGLRenderer(
   override def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material =
     createMaterial(Some(texture), emissive, Color.White)
 
-  override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using scope: Scope): Material = owned(scope) {
+  override def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): Material =
+    createMaterial(texture, emissive, baseColor, alphaCutoff = 0f)
+
+  override def createMaterial(
+      texture: Option[Texture2D], emissive: Float, baseColor: Color, alphaCutoff: Float
+  )(using scope: Scope): Material = owned(scope) {
+    require(alphaCutoff >= 0f && alphaCutoff.isFinite, "The alpha cutoff of a material must be non-negative and finite")
     val id = materials.size
     // The shader multiplies in linear space.
     val linear = Color(toLinear(baseColor.red), toLinear(baseColor.green), toLinear(baseColor.blue), baseColor.alpha)
     val placement = texture.flatMap(viewOf).fold(meshPlacement(linear))(_.materialPlacement(linear))
-    materials += Some(GLMaterial(texture, emissive, placement))
+    placement(12) = alphaCutoff
+    materials += Some(GLMaterial(texture, emissive, placement, alphaCutoff))
     new Material(id)
   }(releaseMaterial)
 
@@ -311,6 +343,14 @@ final class OpenGLRenderer(
     override def painted(at: Vec3)(draw: Painter3D => Unit): Unit =
       queue3D += Painted3D(at, draw)
   }
+
+  // Counted while a frame is drawn, and given out once it has ended.
+  private var shadowDraws = 0
+  private var shadowTriangles = 0
+  private var meshDraws = 0
+  private var meshTriangles = 0
+  private var lastStats = RenderStats3D.Empty
+  override def stats3D: RenderStats3D = lastStats
 
   private def clearQueues(): Unit = {
     queue2D.clear()
@@ -848,12 +888,17 @@ final class OpenGLRenderer(
   override def endFrame(world: World): Unit = {
     shownFrame += 1
     shadowMapDrawn = false
+    shadowDraws = 0
+    shadowTriangles = 0
+    meshDraws = 0
+    meshTriangles = 0
     try {
       if(!disposed) {
         if((queueMeshes.nonEmpty || queue3D.nonEmpty) && app.Window.width > 0 && app.Window.height > 0) draw3D(world)
         if(queue2D.nonEmpty) draw2D(world)
       }
     } finally {
+      lastStats = RenderStats3D(PassStats3D(shadowDraws, shadowTriangles), PassStats3D(meshDraws, meshTriangles))
       clearQueues()
       // A frame without shadows gives the shadow map back.
       if(!shadowMapDrawn) releaseShadowTarget()
@@ -1390,6 +1435,8 @@ final class OpenGLRenderer(
       GL.bindTexture(GL.Texture2D, image)
       GL.bindVertexArray(ready.vao)
       GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
+      meshDraws += 1
+      meshTriangles += ready.indexCount / 3
     }
 
   // Uniforms of the lit mesh shader, filled again every frame. The columns of
@@ -1513,23 +1560,95 @@ final class OpenGLRenderer(
       GL.deleteTexture(texture)
     }
   }
-  private final class ShadowProgram {
-    val program: GLProgram = linkProgram("Shadow", """
-      // Where the mesh program has its position, in the vertex arrays of meshes.
+  // Draws depth alone. With `cutout`, it leaves out what a cutout material
+  // does, from the image the mesh program draws it with.
+  private final class ShadowProgram(cutout: Boolean) {
+    val program: GLProgram = linkProgram(if(cutout) "Cutout shadow" else "Shadow", s"""
+      // Where the mesh program has them, in the vertex arrays of meshes.
       layout(location = 0) in vec3 a_position;
+      ${if(cutout) "layout(location = 2) in vec2 a_uv;\n      out vec2 v_uv;" else ""}
       uniform mat4 u_model;
       uniform mat4 u_lightViewProjection;
       void main() {
         gl_Position = u_lightViewProjection * (u_model * vec4(a_position, 1.0));
+        ${if(cutout) "v_uv = a_uv;" else ""}
       }
-    """, """
+    """, if(cutout) s"""
+      in vec2 v_uv;
+      uniform sampler2D u_texture;
+      uniform mat4 u_region;
+      void main() {
+        $CutoutSource
+      }
+    """ else """
       void main() {}
     """)
     val model: GLUniformLocation = requireUniform(program, "u_model")
     val lightViewProjection: GLUniformLocation = requireUniform(program, "u_lightViewProjection")
+    val region: Option[GLUniformLocation] = if(cutout) Some(requireUniform(program, "u_region")) else None
+    if(cutout) {
+      GL.useProgram(program)
+      GL.uniform1i(requireUniform(program, "u_texture"), 0)
+    }
   }
   private var shadowTarget: Option[ShadowTarget] = None
   private var shadowProgram: Option[ShadowProgram] = None
+  // Made by the first cutout material that casts a shadow.
+  private var cutoutShadowProgram: Option[ShadowProgram] = None
+
+  // The body shared by the programs that sample a material: the place of
+  // `v_uv` in its image, and nothing drawn where a cutout material has none.
+  private def CutoutSource: String = """
+        vec2 uv = clamp(u_region[0].xy + v_uv * u_region[0].zw, u_region[1].xy, u_region[1].zw);
+        vec4 texel = texture(u_texture, uv);
+        if (texel.a * u_region[2].w < u_region[3].x) discard;
+  """
+
+  // The product of the light's matrix and a mesh's, to cull by.
+  private val lightModel = new Array[Float](16)
+
+  /** Whether the box of a mesh placed by `model` is all on one side of the
+    * shadow cube, where nothing of it would be in the map.
+    */
+  private def outsideShadowCube(light: Array[Float], model: Array[Float], bounds: Array[Float]): Boolean = {
+    if(bounds == null) return false
+    var column = 0
+    while(column < 4) {
+      var row = 0
+      while(row < 4) {
+        lightModel(column * 4 + row) =
+          light(row) * model(column * 4) + light(4 + row) * model(column * 4 + 1) +
+          light(8 + row) * model(column * 4 + 2) + light(12 + row) * model(column * 4 + 3)
+        row += 1
+      }
+      column += 1
+    }
+    val m = lightModel
+    // A bit per face of the cube a corner is beyond: one shared by all eight
+    // corners has the whole box beyond that face.
+    var shared = 0x3f
+    var corner = 0
+    while(corner < 8 && shared != 0) {
+      val x = bounds(if((corner & 1) == 0) 0 else 3)
+      val y = bounds(if((corner & 2) == 0) 1 else 4)
+      val z = bounds(if((corner & 4) == 0) 2 else 5)
+      val cx = m(0) * x + m(4) * y + m(8) * z + m(12)
+      val cy = m(1) * x + m(5) * y + m(9) * z + m(13)
+      val cz = m(2) * x + m(6) * y + m(10) * z + m(14)
+      val cw = m(3) * x + m(7) * y + m(11) * z + m(15)
+      var beyond = 0
+      if(cx < -cw) beyond |= 1
+      if(cx > cw) beyond |= 2
+      if(cy < -cw) beyond |= 4
+      if(cy > cw) beyond |= 8
+      if(cz < -cw) beyond |= 16
+      if(cz > cw) beyond |= 32
+      // A corner that is not a number is beyond nothing: the mesh is drawn.
+      shared &= beyond
+      corner += 1
+    }
+    shared != 0
+  }
   private var shadowMapDrawn = false
   // A resolution the device could not make a shadow map of, not tried again.
   private var failedShadowResolution = 0
@@ -1568,25 +1687,54 @@ final class OpenGLRenderer(
         }
     }
     val shadow = shadowProgram.getOrElse {
-      val created = new ShadowProgram
+      val created = new ShadowProgram(cutout = false)
       shadowProgram = Some(created)
       created
     }
     shadowMapDrawn = true
+    val light = pass.lightViewProjection.values
+    def draw(program: ShadowProgram, drawing: QueuedMesh, ready: MeshReady): Unit = {
+      GL.uniformMatrix4fv(program.model, transpose = false, drawing.transform.values)
+      GL.bindVertexArray(ready.vao)
+      GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
+      shadowDraws += 1
+      shadowTriangles += ready.indexCount / 3
+    }
     GL.bindFramebuffer(target.framebuffer)
+    var cutouts = false
     try {
       GL.viewport(0, 0, pass.resolution, pass.resolution)
       GL.clear(GL.clearMask(GL.DepthBufferBit))
       GL.useProgram(shadow.program)
-      GL.uniformMatrix4fv(shadow.lightViewProjection, transpose = false, pass.lightViewProjection.values)
+      GL.uniformMatrix4fv(shadow.lightViewProjection, transpose = false, light)
       queueMeshes.foreach { drawing =>
-        if(drawing.castsShadow) withReadyMesh(drawing) { (ready, _, _) =>
-          GL.uniformMatrix4fv(shadow.model, transpose = false, drawing.transform.values)
-          GL.bindVertexArray(ready.vao)
-          GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
+        if(drawing.castsShadow) withReadyMesh(drawing) { (ready, material, _) =>
+          if(material.alphaCutoff > 0f) cutouts = true
+          else if(!outsideShadowCube(light, drawing.transform.values, ready.bounds)) draw(shadow, drawing, ready)
+        }
+      }
+      // The cutout materials after the others, with their images.
+      if(cutouts) {
+        val cutout = cutoutShadowProgram.getOrElse {
+          val created = new ShadowProgram(cutout = true)
+          cutoutShadowProgram = Some(created)
+          created
+        }
+        GL.useProgram(cutout.program)
+        GL.uniformMatrix4fv(cutout.lightViewProjection, transpose = false, light)
+        GL.activeTexture(GL.Texture0)
+        queueMeshes.foreach { drawing =>
+          if(drawing.castsShadow) withReadyMesh(drawing) { (ready, material, image) =>
+            if(material.alphaCutoff > 0f && !outsideShadowCube(light, drawing.transform.values, ready.bounds)) {
+              cutout.region.foreach(GL.uniformMatrix4fv(_, transpose = false, material.placement))
+              GL.bindTexture(GL.Texture2D, image)
+              draw(cutout, drawing, ready)
+            }
+          }
         }
       }
     } finally {
+      if(cutouts) GL.unbindTexture(GL.Texture2D)
       GL.unbindVertexArray()
       GL.useNoProgram()
       GL.unbindFramebuffer()
@@ -1636,6 +1784,7 @@ final class OpenGLRenderer(
     glowPrograms.foreach(_.delete())
     releaseShadowTarget()
     shadowProgram.foreach(shadow => GL.deleteProgram(shadow.program))
+    cutoutShadowProgram.foreach(shadow => GL.deleteProgram(shadow.program))
     bakedDrawings.foreach(deleteCompiled)
     bakedDrawings.clear()
 
@@ -1658,8 +1807,8 @@ final class OpenGLRenderer(
 
       // The shadow program finds the position there too.
       layout(location = 0) in vec3 a_position;
-      in vec3 a_normal;
-      in vec2 a_uv;
+      layout(location = 1) in vec3 a_normal;
+      layout(location = 2) in vec2 a_uv;
 
       uniform mat4 u_mvp;
       uniform mat4 u_model;
@@ -1688,8 +1837,8 @@ final class OpenGLRenderer(
       uniform sampler2D u_texture;
       uniform float u_emissive;
       // Where the image is in the texture: offset and scale, then the bounds
-      // its coordinates are clamped to, then the linear RGB base color, then
-      // the material's own offset and scale of the mesh coordinates.
+      // its coordinates are clamped to, then the linear RGB base color with
+      // its alpha, then the alpha below which a cutout material draws nothing.
       uniform mat4 u_region;
 
       // Whether the scene's lights shade the mesh, instead of the fixed light.
@@ -1763,8 +1912,8 @@ final class OpenGLRenderer(
 
       void main() {
         vec3 normal = normalize(v_normal);
-        vec2 uv = clamp(u_region[0].xy + v_uv * u_region[0].zw, u_region[1].xy, u_region[1].zw);
-        vec3 color = texture(u_texture, uv).rgb;
+        $CutoutSource
+        vec3 color = texel.rgb;
         vec3 tint = u_region[2].rgb;
         if (u_lit) {
           vec3 light = max(vec3(u_emissive), sceneLight(normal));

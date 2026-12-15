@@ -282,8 +282,15 @@ private object GlbParser {
     private def material(ref: Value): PrimitiveMaterial = materialCache.getOrElseUpdate(ref.int, {
       val m = ref.ref(materials)
       val pbr = m.optional("pbrMetallicRoughness")
-      m.optional("alphaMode").map(_.string).filter(_ != "OPAQUE").foreach { mode =>
-        warnings += s"${m.path}: alphaMode $mode ignored; the material draws opaque"
+      val cutoff = m.optional("alphaMode").map(_.string) match {
+        case Some("MASK") =>
+          val value = m.optional("alphaCutoff").fold(0.5f)(_.number)
+          check(value.isFinite && value >= 0f, s"${m.path}.alphaCutoff must be non-negative")
+          value
+        case Some(mode) if mode != "OPAQUE" =>
+          warnings += s"${m.path}: alphaMode $mode ignored; the material draws opaque"
+          0f
+        case _ => 0f
       }
       val ignored = Vector("normalTexture", "occlusionTexture", "emissiveTexture", "emissiveFactor").flatMap(m.optional) ++
         Vector("metallicRoughnessTexture", "metallicFactor", "roughnessFactor").flatMap(key => pbr.flatMap(_.optional(key)))
@@ -294,13 +301,13 @@ private object GlbParser {
         Color(a(0), a(1), a(2), a(3))
       }
       pbr.flatMap(_.optional("baseColorTexture")) match {
-        case None => PrimitiveMaterial(Surface(color, None))
+        case None => PrimitiveMaterial(Surface(color, None, cutoff))
         case Some(info) =>
-          texturedMaterial(color, info)
+          texturedMaterial(color, cutoff, info)
       }
     })
 
-    private def texturedMaterial(color: Color, info: Value): PrimitiveMaterial = {
+    private def texturedMaterial(color: Color, cutoff: Float, info: Value): PrimitiveMaterial = {
       val transform = info.extension(textureTransform)
       val uvSet = transform.flatMap(_.optional("texCoord")).fold(info.int("texCoord", 0))(_.int)
       check(uvSet == 0, s"${info.path}: only TEXCOORD_0 is supported")
@@ -312,7 +319,7 @@ private object GlbParser {
       val texture = info("index").ref(textures)
       val source = texture.optional("source").getOrElse(invalid(s"${texture.path}: unsupported texture without an image source"))
       val image = imageCache.getOrElseUpdate(source.int, readImage(source.ref(images)))
-      PrimitiveMaterial(Surface(color, Some(image)), uv)
+      PrimitiveMaterial(Surface(color, Some(image), cutoff), uv)
     }
 
     private def readImage(image: Value): Image = image.optional("uri") match {

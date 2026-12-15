@@ -27,8 +27,11 @@ object GlbModel {
   final case class ExternalImage(uri: String) extends Image
   final case class EmbeddedPng(bytes: Array[Byte]) extends Image
 
-  /** The base color factor is linear RGBA, as stored in glTF. */
-  final case class Surface(baseColorFactor: Color, image: Option[Image])
+  /** The base color factor is linear RGBA, as stored in glTF. A positive
+    * `alphaCutoff` is that of a material with the MASK alpha mode: where the
+    * alpha of the image times that of the factor is below it, nothing is drawn.
+    */
+  final case class Surface(baseColorFactor: Color, image: Option[Image], alphaCutoff: Float = 0f)
   final case class Primitive(mesh: MeshData, surface: Surface)
 
   /** A part of a loaded model: a mesh, its material, and its box in model space. */
@@ -119,7 +122,8 @@ object GlbModel {
         }.toMap
         // The color is linear in the file, and the renderer takes one as it is shown.
         val materials = primitives.map(_.surface).distinct.map { surface =>
-          surface -> renderer.createMaterial(surface.image.map(images(_)._1), emissive = 0f, Colors.toSrgb(surface.baseColorFactor))
+          surface -> renderer.createMaterial(
+            surface.image.map(images(_)._1), emissive = 0f, Colors.toSrgb(surface.baseColorFactor), surface.alphaCutoff)
         }.toMap
         val meshes = primitives.map(_.mesh).distinct.map(data => data -> renderer.createMesh(data)).toMap
         val parts = model.parts.map { part =>

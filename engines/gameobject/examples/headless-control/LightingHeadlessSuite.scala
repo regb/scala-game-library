@@ -227,6 +227,71 @@ class LightingHeadlessSuite extends AnyFunSuite {
     } finally scene.app.stop()
   }
 
+  test("a cutout material draws and shadows only where its image is opaque enough") {
+    // Two texels: red on the left, and nothing on the right.
+    val image = {
+      val pixels = new java.awt.image.BufferedImage(2, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+      pixels.setRGB(0, 0, 0xffff0000)
+      pixels.setRGB(1, 0, 0x00ff0000)
+      val out = new java.io.ByteArrayOutputStream
+      javax.imageio.ImageIO.write(pixels, "png", out)
+      out.toByteArray
+    }
+    var card: MeshRenderer = null
+    var floor: MeshRenderer = null
+    var whole: Material = null
+    var cut: Material = null
+    var renderer: Renderer = null
+    var ready: sgl.util.Loader[?] = null
+    val scene = lit(Transform3D.lookAt(Vec3(0f, 5f, 5f), Vec3.Zero)) { context => material =>
+      renderer = context.engine.renderer
+      val flat = renderer.createMesh(square)
+      val texture = renderer.loadTexture2D(image)
+      ready = renderer.whenReady(texture)
+      whole = renderer.createMaterial(Some(texture), 0f, Color.White)
+      cut = renderer.createMaterial(Some(texture), 0f, Color.White, alphaCutoff = 0.5f)
+      floor = place(context, flat, material, Transform3D(scale = Vec3(8f, 1f, 8f))).require[MeshRenderer]
+      // A unit above the floor, from -1 to 1: its left half is red.
+      card = place(context, flat, whole, Transform3D(position = Vec3(0f, 1f, 0f), scale = Vec3(2f, 1f, 2f))).require[MeshRenderer]
+      context.setGlobal(AmbientLight3D(intensity = 0.2f))
+      // Shining down and toward +X: shadows fall a unit to the right.
+      context.spawn3D("Sun", Transform3D.lookAt(Vec3.Zero, Vec3(1f, -1f, 0f)))
+        .attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 1024, halfExtent = 5f, bias = 0.02f))))
+    }
+    try {
+      var waited = 0
+      while(!ready.isLoaded && waited < 2000) { scene.app.step(1.0 / 60.0); Thread.sleep(2); waited += 1 }
+      assert(ready.value.exists(_.isSuccess), "the image should load")
+      val onLeft = Vec3(-0.5f, 1f, 0f)
+      val onRight = Vec3(0.5f, 1f, 0f)
+      // On the floor, under the shadow of each half, and seen past the card.
+      val underLeft = Vec3(0.5f, 0f, 0.5f)
+      val underRight = Vec3(1.5f, 0f, 0.5f)
+      def red(color: (Int, Int, Int)): Boolean = color._1 > color._2 + 100 && color._1 > color._3 + 100
+
+      val opaque = scene.capture()
+      assert(red(scene.at(opaque, onLeft)) && red(scene.at(opaque, onRight)), s"${scene.at(opaque, onLeft)}, ${scene.at(opaque, onRight)}")
+      val lit = brightness(scene.at(opaque, Vec3(-3f, 0f, 0.5f)))
+      assert(lit - brightness(scene.at(opaque, underLeft)) > 3 * 100 && lit - brightness(scene.at(opaque, underRight)) > 3 * 100)
+      assert(renderer.stats3D == RenderStats3D(PassStats3D(2, 4), PassStats3D(2, 4)))
+
+      card.material = cut
+      val masked = scene.capture()
+      assert(red(scene.at(masked, onLeft)), s"${scene.at(masked, onLeft)}")
+      // The floor shows through the right half, and the sun reaches under it.
+      assert(!red(scene.at(masked, onRight)) && brightness(scene.at(masked, onRight)) == lit, s"${scene.at(masked, onRight)}")
+      assert(scene.at(masked, underLeft) == scene.at(opaque, underLeft))
+      assert(brightness(scene.at(masked, underRight)) == lit, s"${scene.at(masked, underRight)}")
+      assert(renderer.stats3D == RenderStats3D(PassStats3D(2, 4), PassStats3D(2, 4)))
+
+      // Out of the shadow cube, a mesh is drawn on the screen alone.
+      floor.castsShadow = false
+      card.spatial.local = Transform3D(position = Vec3(0f, 1f, 8f), scale = Vec3(2f, 1f, 2f))
+      val _ = scene.capture()
+      assert(renderer.stats3D == RenderStats3D(PassStats3D(0, 0), PassStats3D(2, 4)))
+    } finally scene.app.stop()
+  }
+
   test("of more point lights than a frame uses, the ones closest to the camera light it") {
     val xs = Vector(-4f, -2f, 0f, 2f, 4f)
     var lamps = Vector.empty[PointLight3D]

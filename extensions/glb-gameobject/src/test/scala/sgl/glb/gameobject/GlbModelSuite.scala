@@ -49,6 +49,18 @@ class GlbModelSuite extends AnyFunSuite {
     }
   }
 
+  test("reads the cutoff of masked materials, a half unless the file has another") {
+    def cutoffs(material: String): Vector[Float] =
+      GlbModel.parse(triangle(textured = true, edit = _.replace("{\"pbrMetallicRoughness\":{\n", material + "\"pbrMetallicRoughness\":{\n")))
+        .primitives.map(_.surface.alphaCutoff)
+    assert(cutoffs("{\"alphaMode\":\"MASK\",").sorted == Vector(0f, 0.5f))
+    assert(cutoffs("{\"alphaMode\":\"MASK\",\"alphaCutoff\":0.25,").sorted == Vector(0f, 0.25f))
+    assert(cutoffs("{\"alphaMode\":\"OPAQUE\",\"alphaCutoff\":0.25,") == Vector(0f, 0f))
+    val masked = GlbModel.parse(triangle(textured = true, edit = _.replace("{\"pbrMetallicRoughness\":{\n", "{\"alphaMode\":\"MASK\",\"pbrMetallicRoughness\":{\n")))
+    assert(masked.warnings.isEmpty, masked.warnings)
+    intercept[GlbException](cutoffs("{\"alphaMode\":\"MASK\",\"alphaCutoff\":-1,"))
+  }
+
   test("reports ignored alpha, PBR and animation fields without rejecting the GLB") {
     val bytes = triangle(textured = true, edit = _.replace("\"scene\":1", "\"scene\":1,\"animations\":[{}]")
       .replace("{\"pbrMetallicRoughness\":{\n", "{\"alphaMode\":\"MASK\",\"normalTexture\":{\"index\":0},\"pbrMetallicRoughness\":{\"roughnessFactor\":0.4,\n")
@@ -56,8 +68,8 @@ class GlbModelSuite extends AnyFunSuite {
     val model = GlbModel.parse(bytes)
     assert(model.primitives.size == 2)
     val messages = model.warnings
-    assert(messages.size == 5)
-    for(field <- Vector("Animations", "alphaMode MASK", "alphaMode BLEND", "normalTexture", "roughnessFactor", "emissiveFactor")) {
+    assert(messages.size == 4)
+    for(field <- Vector("Animations", "alphaMode BLEND", "normalTexture", "roughnessFactor", "emissiveFactor")) {
       assert(messages.exists(_.contains(field)), s"No warning about $field: $messages")
     }
   }

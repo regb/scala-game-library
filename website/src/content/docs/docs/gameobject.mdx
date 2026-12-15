@@ -808,6 +808,16 @@ For a mesh of a single color, give a material a base color and no texture:
 With a texture, the base color multiplies the image's colors, and a white base color leaves the
 image as it is.
 
+For foliage, fences and other shapes cut out of an image, give a material an alpha cutoff:
+
+```scala
+val leaves = renderer.createMaterial(Some(leafTexture), emissive = 0f, baseColor = Color.White, alphaCutoff = 0.5f)
+```
+
+Where the alpha of the image times the alpha of the base color is below the cutoff, nothing is
+drawn, and nothing is there to cast a shadow either. The rest is opaque: there is no blending, so
+a cutout mesh needs no sorting. Edges are as sharp as the texels of the image.
+
 ### Load and place a GLB model
 
 Models are read by an extension: add `@sgl//extensions:sgl-glb-gameobject` to the `deps` of the game.
@@ -849,8 +859,9 @@ with its `MeshRenderer`, to give one part another material.
 The loader reads static triangle meshes with 16-bit indices and up to 65,535 vertices per
 primitive, with base colors and relative or embedded PNG images. The transforms of the nodes are
 applied to the meshes: the model is one rigid thing. `model.warnings` says what was ignored, such
-as alpha blending or masks, other PBR inputs, and animations: log it while developing. Materials
-draw opaque, and texture coordinates are clamped to the image. Skins, morph targets, sparse
+as alpha blending, other PBR inputs, and animations: log it while developing. A material with the
+`MASK` alpha mode is a cutout material, with the cutoff of the file or a half. The others draw
+opaque. Texture coordinates are clamped to the image. Skins, morph targets, sparse
 accessors, and compressed meshes fail to load. `GlbModel.parse(bytes)` reads the same data without
 a renderer.
 
@@ -1031,6 +1042,18 @@ once a frame instead of twice.
 context.spawn3D("Ridge", Transform3D(position = Vec3(0f, 0f, -80f)))
   .attach(new MeshRenderer(_, ridge, rock, castsShadow = false))
 ```
+
+A mesh whose box is entirely outside the cube is not drawn into the map at all. Check what a
+change saves with `renderer.stats3D`, which has the draw calls and triangles of the last frame for
+each pass:
+
+```scala
+val stats = context.engine.renderer.stats3D
+println(s"shadow map: ${stats.shadows.draws} draws, ${stats.shadows.triangles} triangles")
+println(s"screen: ${stats.meshes.draws} draws, ${stats.meshes.triangles} triangles")
+```
+
+Painted and 2D drawings are not counted.
 
 Not supported: shadows from point lights, more than one sun, a shadow volume fitted to the view
 or cascades over long distances, specular highlights and other physically based inputs,

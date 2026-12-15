@@ -18,6 +18,19 @@ final class Material private[gameobject] (private[gameobject] val id: Int) {
   override def toString: String = s"Material($id)"
 }
 
+/** What a pass of a frame drew: its draw calls and their triangles. */
+final case class PassStats3D(draws: Int, triangles: Int)
+
+/** The meshes drawn by a frame: into the shadow map of the sun, then on the
+  * screen. A mesh that casts no shadow, or that is outside of the shadow
+  * volume, is not in `shadows`. Painted and 2D drawings are not counted.
+  */
+final case class RenderStats3D(shadows: PassStats3D, meshes: PassStats3D)
+
+object RenderStats3D {
+  val Empty: RenderStats3D = RenderStats3D(PassStats3D(0, 0), PassStats3D(0, 0))
+}
+
 /** Interleaved position/normal/UV vertices with unsigned-short triangle indices. */
 final case class MeshData(vertices: Array[Float], indices: Array[Short])
 
@@ -128,6 +141,17 @@ trait Renderer {
     */
   def createMaterial(texture: Option[Texture2D], emissive: Float, baseColor: Color)(using Scope): Material
 
+  /** A cutout material, for foliage, fences and the like: where the alpha of
+    * the image times the alpha of the base color is below `alphaCutoff`,
+    * nothing is drawn, and nothing is there for the shadows of the sun
+    * either. The rest is opaque, as with the other materials. A cutoff of 0
+    * cuts nothing out, and 0.5 is the usual one. Edges are as sharp as the
+    * texels of the image. A renderer without cutouts draws the material whole.
+    */
+  def createMaterial(
+      texture: Option[Texture2D], emissive: Float, baseColor: Color, @scala.annotation.unused alphaCutoff: Float
+  )(using Scope): Material = createMaterial(texture, emissive, baseColor)
+
   /** Keeps a drawing on the GPU, to be drawn with `Painter2D.baked`. Its points
     * are in the space of the drawing it is drawn in, before the offset. It
     * cannot draw another baked drawing.
@@ -173,6 +197,12 @@ trait Renderer {
     * together when the frame ends, before the 2D ones.
     */
   def render3D: Render3D = Render3D.Discard
+
+  /** What the last frame that ended drew of its meshes, to measure what a
+    * change costs or saves. All zeros before the first frame, and from a
+    * renderer that does not count.
+    */
+  def stats3D: RenderStats3D = RenderStats3D.Empty
 
   def dispose(): Unit = {}
 }

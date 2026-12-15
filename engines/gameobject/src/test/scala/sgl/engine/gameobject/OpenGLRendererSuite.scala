@@ -9,7 +9,7 @@ import sgl.assets.{AssetChange, AssetFactory, AssetReloadHub, BinaryAsset, Drawa
 import sgl.engine.gameobject.opengl.OpenGLRenderer
 import sgl.engine.gameobject.spatial2d._
 import sgl.engine.gameobject.render2d.{Camera2D, Painter2D, Render2DModule, SpriteRenderSystem, SpriteRenderer, SpriteVisual, Text2D, Texture2D, TileQuad, Tilemap, TilemapRenderSystem}
-import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, Fog3D, MeshData, PointLight3D, Render3DModule, ShadowMap3D}
+import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, Fog3D, MeshData, PassStats3D, PointLight3D, Render3DModule, RenderStats3D, ShadowMap3D}
 import sgl.engine.gameobject.spatial3d._
 import sgl.geometry.{Mat4, Vec2, Vec3}
 import sgl.util.{DefaultLoader, Loader, LoggingProvider}
@@ -592,6 +592,72 @@ class OpenGLRendererSuite extends AnyFunSuite {
     val _ = frame()
     assert(app.depthTargets.size == 3 && app.deleted.contains(app.depthTargets.last._1))
     scene.renderer.dispose()
+  }
+
+  test("the meshes of a frame are counted, and those outside of the shadow cube are left out of the map") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    import world.given
+    // A square of side 1 facing +Z.
+    val square = renderer.createMesh(MeshData(Array(
+      -0.5f, -0.5f, 0f, 0f, 0f, 1f, 0f, 0f,
+      0.5f, -0.5f, 0f, 0f, 0f, 1f, 1f, 0f,
+      0.5f, 0.5f, 0f, 0f, 0f, 1f, 1f, 1f,
+      -0.5f, 0.5f, 0f, 0f, 0f, 1f, 0f, 1f
+    ), Array[Short](0, 1, 2, 0, 2, 3)))
+    val material = renderer.createMaterial(None, 0f, Color.White)
+    def frame(castsShadow: Boolean, at: Vec3*): RenderStats3D = {
+      renderer.beginFrame(world)
+      at.foreach(position => renderer.render3D.mesh(square, material, Mat4.translation(position.x, position.y, position.z), castsShadow))
+      renderer.endFrame(world)
+      renderer.stats3D
+    }
+    def stats(shadows: Int, meshes: Int): RenderStats3D =
+      RenderStats3D(PassStats3D(shadows, shadows * 2), PassStats3D(meshes, meshes * 2))
+    assert(renderer.stats3D == RenderStats3D.Empty)
+    assert(frame(castsShadow = true, Vec3(0f, 0f, -5f)) == stats(shadows = 0, meshes = 1))
+
+    // The sun shines along -Z, on a cube of 10 units around the origin.
+    world.spawn3D("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f))))
+    assert(frame(castsShadow = true, Vec3(0f, 0f, -5f), Vec3(3f, 0f, -5f)) == stats(shadows = 2, meshes = 2))
+    assert(frame(castsShadow = false, Vec3(0f, 0f, -5f)) == stats(shadows = 0, meshes = 1))
+    // Beside the cube, above it, and behind its far face: drawn on the screen alone.
+    assert(frame(castsShadow = true, Vec3(11f, 0f, -5f), Vec3(0f, -30f, -5f), Vec3(0f, 0f, -11f)) == stats(shadows = 0, meshes = 3))
+    // Across a face of the cube, it is still in the map.
+    assert(frame(castsShadow = true, Vec3(10.4f, 0f, -5f), Vec3(-10.4f, 10.4f, 0f)) == stats(shadows = 2, meshes = 2))
+    // A mesh without vertices has no box to tell by.
+    val empty = renderer.createMesh(MeshData(Array.empty, Array.empty))
+    renderer.beginFrame(world)
+    renderer.render3D.mesh(empty, material, Mat4.translation(50f, 0f, 0f))
+    renderer.endFrame(world)
+    assert(renderer.stats3D == RenderStats3D(PassStats3D(1, 0), PassStats3D(1, 0)))
+    // Nothing is carried over.
+    assert(frame(castsShadow = true) == RenderStats3D.Empty)
+  }
+
+  test("a cutout material gives its cutoff to the mesh shader and to its own pass of the shadow map") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    import world.given
+    val mesh = renderer.createMesh(MeshData(Array.empty, Array.empty))
+    val solid = renderer.createMaterial(None, 0f, Color.White)
+    val cutout = renderer.createMaterial(None, 0f, Color(1f, 1f, 1f, 0.5f), alphaCutoff = 0.25f)
+    intercept[IllegalArgumentException](renderer.createMaterial(None, 0f, Color.White, alphaCutoff = -0.1f))
+    world.spawn3D("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512))))
+    renderer.beginFrame(world)
+    renderer.render3D.mesh(mesh, cutout, Mat4.Identity)
+    renderer.render3D.mesh(mesh, solid, Mat4.Identity)
+    renderer.endFrame(world)
+    assert(renderer.stats3D.shadows.draws == 2 && renderer.stats3D.meshes.draws == 2)
+    // In the map the solid one first, then the cutout one with its placement:
+    // the alpha of the base color, then the cutoff.
+    val shadows = app.meshDraws.take(2).map(_._2)
+    assert(shadows(0).forall(matrix => matrix(11) != 0.5f || matrix(12) != 0.25f))
+    assert(shadows(1).exists(matrix => matrix(11) == 0.5f && matrix(12) == 0.25f))
+    val drawn = app.meshDraws.drop(2).map(_._2.last)
+    assert(drawn.map(matrix => (matrix(11), matrix(12))) == Seq((0.5f, 0.25f), (1f, 0f)))
   }
 
   test("a shadow map the device cannot make is a warning once, and meshes are drawn without shadows") {
