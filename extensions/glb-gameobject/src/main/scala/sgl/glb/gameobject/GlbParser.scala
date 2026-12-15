@@ -33,7 +33,12 @@ private object GlbParser {
   private def i32(bytes: Array[Byte], i: Int): Int = u16(bytes, i) | (u16(bytes, i + 2) << 16)
 
   final case class ParsedPart(primitive: Primitive, bounds: Box3)
-  final case class Parsed(parts: Vector[ParsedPart], warnings: Vector[String])
+  final case class Parsed(
+      parts: Vector[ParsedPart], warnings: Vector[String], nodes: Vector[Node] = Vector.empty, clips: Vector[Clip] = Vector.empty
+  )
+
+  // A channel of an animation as it is in the file, on a node of the file.
+  private final case class Channel(node: Int, property: Int, times: Array[Float], values: Array[Float], step: Boolean)
 
   def parse(bytes: Array[Byte]): Parsed = {
     check(bytes.length >= 12, "Truncated GLB header")
@@ -165,31 +170,130 @@ private object GlbParser {
         }
       }
 
-      val animations = root.children("animations").size
-      if(animations > 0) warnings += s"Animations ignored ($animations); only the static pose is loaded"
       usedExtensions.filterNot(_ == textureTransform).foreach { name =>
         warnings += s"Optional glTF extension $name ignored"
       }
 
       val scenes = root.children("scenes")
       val scene = root.optional("scene").map(_.ref(scenes)).orElse(scenes.headOption)
-      val parts = Vector.newBuilder[ParsedPart]
+      // The nodes of the scene, parents first, and the parent of each.
+      val order = mutable.ArrayBuffer.empty[Int]
+      val parentOf = mutable.HashMap.empty[Int, Int]
       val visited = mutable.BitSet.empty
-      var pending = scene.toList.flatMap(_.children("nodes")).map(link => (link, Mat4.Identity))
-      while(pending.nonEmpty) {
-        val (link, parentMatrix) = pending.head
+      var links = scene.toList.flatMap(_.children("nodes")).map(link => (link, -1))
+      while(links.nonEmpty) {
+        val (link, parent) = links.head
         val node = link.ref(nodes)
         check(visited.add(link.int), s"${node.path}: cycle or multiple parents in the scene hierarchy")
-        val world = parentMatrix * localMatrix(node)
+        order += link.int
+        if(parent >= 0) parentOf(link.int) = parent
+        links = node.children("children").map(child => (child, link.int)).toList ::: links.tail
+      }
+
+      // The nodes that clips move are kept, with their ancestors, which place
+      // them. The others are applied to the vertices of the meshes below them.
+      val animations = readAnimations(visited)
+      val kept = mutable.BitSet.empty
+      animations.foreach(_._2.foreach { channel =>
+        var node = channel.node
+        while(node >= 0 && kept.add(node)) node = parentOf.getOrElse(node, -1)
+      })
+      val indexOf = order.iterator.filter(kept).zipWithIndex.toMap
+      val keptNodes = order.iterator.filter(kept).map { i =>
+        val node = nodes(i)
+        check(node.optional("matrix").isEmpty, s"${node.path}: an animated node and its ancestors need a translation, rotation and scale instead of a matrix")
+        Node(node.optional("name").fold(s"Node $i")(_.string), parentOf.get(i).map(indexOf), localTransform(node))
+      }.toVector
+      val rest = keptNodes.map(_.rest)
+      val clips = animations.map { case (name, channels) =>
+        val tracks = channels.map(c => Track(indexOf(c.node), c.property, c.times, c.values, c.step))
+        new Clip(name, tracks.map(_.times.last).max, tracks, rest)
+      }
+
+      val parts = Vector.newBuilder[ParsedPart]
+      // Each with the matrix that takes it to the kept node above it, if any.
+      var pending = scene.toList.flatMap(_.children("nodes")).map(link => (link, Mat4.Identity, Option.empty[Int]))
+      while(pending.nonEmpty) {
+        val (link, parentMatrix, above) = pending.head
+        val node = link.ref(nodes)
+        val (world, owner) =
+          if(kept(link.int)) (Mat4.Identity, indexOf.get(link.int)) else (parentMatrix * localMatrix(node), above)
         node.optional("mesh").foreach { ref =>
           ref.ref(meshes)("primitives").array.foreach { p =>
-            val data = primitive(p, world)
+            val data = primitive(p, world).copy(node = owner)
             parts += ParsedPart(data, Bounds.fromMesh(data.mesh, p.path))
           }
         }
-        pending = node.children("children").map(child => (child, world)).toList ::: pending.tail
+        pending = node.children("children").map(child => (child, world, owner)).toList ::: pending.tail
       }
-      Parsed(parts.result(), warnings.toVector)
+      Parsed(parts.result(), warnings.toVector, keptNodes, clips)
+    }
+
+    /** The clips of the file with their channels on nodes of the scene. A clip
+      * that cannot be played as it is in the file is left out, with a warning.
+      */
+    private def readAnimations(inScene: collection.Set[Int]): Vector[(String, Vector[Channel])] =
+      root.children("animations").zipWithIndex.flatMap { case (animation, i) =>
+        val name = animation.optional("name").fold(s"Animation $i")(_.string)
+        def ignored(why: String): Option[(String, Vector[Channel])] = {
+          warnings += s"${animation.path}: animation $name ignored; $why"
+          None
+        }
+        val samplers = animation.children("samplers")
+        val targets = animation.children("channels").flatMap { channel =>
+          val target = channel("target")
+          val property = target("path").string match {
+            case "translation" => Some(Track.Translation)
+            case "rotation" => Some(Track.Rotation)
+            case "scale" => Some(Track.Scale)
+            case "weights" =>
+              warnings += s"${channel.path}: morph target weights ignored"
+              None
+            case other => invalid(s"${target.path}.path: unknown animation path $other")
+          }
+          for {
+            node <- target.optional("node")
+            _ = check(node.int < nodes.size, s"${node.path} refers to missing entry ${node.int}")
+            if inScene(node.int)
+            what <- property
+          } yield (node.int, what, channel("sampler").ref(samplers))
+        }
+        val interpolations = targets.map(_._3.optional("interpolation").fold("LINEAR")(_.string))
+        def floats(ref: Value): Boolean = ref.ref(accessors)("componentType").int == FloatComponent
+        if(targets.isEmpty) ignored("it moves no node of the scene")
+        else if(interpolations.contains("CUBICSPLINE")) ignored("cubic spline interpolation is not supported, export sampled keys instead")
+        else if(!targets.forall(t => floats(t._3("output")))) ignored("only float keys are supported")
+        else Some(name -> targets.zip(interpolations).map { case ((node, property, sampler), interpolation) =>
+          check(interpolation == "LINEAR" || interpolation == "STEP", s"${sampler.path}: unknown interpolation $interpolation")
+          val input = new Accessor(sampler("input"), "SCALAR", 1, Set(FloatComponent))
+          val size = if(property == Track.Rotation) 4 else 3
+          val output = new Accessor(sampler("output"), if(size == 4) "VEC4" else "VEC3", size, Set(FloatComponent))
+          check(output.count == input.count, s"${sampler.path}: as many values as times are needed")
+          val times = Array.tabulate(input.count)(input.value(_, 0))
+          check(times.head >= 0f && times.indices.drop(1).forall(k => times(k) >= times(k - 1)), s"${sampler.path}: times must not go back")
+          val values = Array.tabulate(input.count * size)(k => output.value(k / size, k % size))
+          if(size == 4) for(key <- 0 until input.count) {
+            val at = key * 4
+            val length = math.sqrt((0 until 4).map(c => values(at + c).toDouble * values(at + c)).sum)
+            check(length > 0, s"${sampler.path}: rotations must be non-zero quaternions")
+            for(c <- 0 until 4) values(at + c) = (values(at + c) / length).toFloat
+          }
+          Channel(node, property, times, values, interpolation == "STEP")
+        })
+      }
+
+    private def localTransform(node: Value): Transform3D = {
+      def vec3(key: String, default: Vec3): Vec3 = node.optional(key).fold(default) { v =>
+        val a = v.floats(3)
+        Vec3(a(0), a(1), a(2))
+      }
+      val q = node.optional("rotation").fold(Quaternion.Identity) { v =>
+        val a = v.floats(4)
+        val len = math.sqrt(a.map(x => x.toDouble * x).sum)
+        check(len > 0, s"${v.path} must be a non-zero quaternion")
+        Quaternion((a(0) / len).toFloat, (a(1) / len).toFloat, (a(2) / len).toFloat, (a(3) / len).toFloat)
+      }
+      Transform3D(vec3("translation", Vec3.Zero), q, vec3("scale", Vec3.One))
     }
 
     private def localMatrix(node: Value): Mat4 =
@@ -199,18 +303,7 @@ private object GlbParser {
           val a = m.floats(16).toArray
           check(a(3) == 0f && a(7) == 0f && a(11) == 0f && a(15) == 1f, s"${m.path} must be affine")
           Mat4(a)
-        case None =>
-          def vec3(key: String, default: Vec3): Vec3 = node.optional(key).fold(default) { v =>
-            val a = v.floats(3)
-            Vec3(a(0), a(1), a(2))
-          }
-          val q = node.optional("rotation").fold(Quaternion.Identity) { v =>
-            val a = v.floats(4)
-            val len = math.sqrt(a.map(x => x.toDouble * x).sum)
-            check(len > 0, s"${v.path} must be a non-zero quaternion")
-            Quaternion((a(0) / len).toFloat, (a(1) / len).toFloat, (a(2) / len).toFloat, (a(3) / len).toFloat)
-          }
-          Transform3D(vec3("translation", Vec3.Zero), q, vec3("scale", Vec3.One)).matrix
+        case None => localTransform(node).matrix
       }
 
     private def view(value: Value): View = {

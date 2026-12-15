@@ -6,6 +6,9 @@ import java.util.Base64
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import sgl.engine.gameobject.spatial3d.Transform3D
+import sgl.geometry.Vec3
+
 class GlbModelSuite extends AnyFunSuite {
   test("selects the default scene, bakes a parent TRS and child matrix, and fixes reflected winding") {
     val primitive = GlbModel.parse(triangle()).primitives.head
@@ -61,6 +64,126 @@ class GlbModelSuite extends AnyFunSuite {
     intercept[GlbException](cutoffs("{\"alphaMode\":\"MASK\",\"alphaCutoff\":-1,"))
   }
 
+  // A base with an arm that clips move, a tip below the arm, a side below the
+  // base, and a node of its own. Each has the same triangle at its origin.
+  private def animated(edit: String => String = identity): Array[Byte] = {
+    val half = math.sqrt(0.5).toFloat
+    val floats = Vector[Float](
+      0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, // the triangle, at 0
+      0f, 1f, 2f, // times, at 36
+      0f, 0f, 0f, 1f, 0f, 0f, half, half, 0f, 0f, 2f, 0f, // a quarter turn then a half turn about Z, the last not of unit length, at 48
+      0f, 1f, // times, at 96
+      2f, 0f, 0f, 4f, 0f, 0f // positions, at 104
+    )
+    val binary = ByteBuffer.allocate(floats.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+    floats.foreach(binary.putFloat)
+    val json = edit(s"""{
+      "asset":{"version":"2.0"},"scenes":[{"nodes":[0,4]}],
+      "nodes":[
+        {"name":"Base","translation":[0,1,0],"children":[1,3]},
+        {"name":"Arm","translation":[2,0,0],"mesh":0,"children":[2]},
+        {"name":"Tip","translation":[0,0,5],"mesh":0},
+        {"name":"Side","translation":[10,0,0],"mesh":0},
+        {"name":"Free","translation":[0,0,-3],"mesh":0},
+        {"name":"Elsewhere"}
+      ],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+      "animations":[
+        {"name":"Swing","channels":[
+          {"sampler":0,"target":{"node":1,"path":"rotation"}},
+          {"sampler":1,"target":{"node":1,"path":"translation"}},
+          {"sampler":1,"target":{"node":5,"path":"translation"}},
+          {"sampler":1,"target":{"path":"translation"}}
+        ],"samplers":[{"input":1,"output":2},{"input":3,"output":4,"interpolation":"STEP"}]},
+        {"name":"Curve","channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}}],
+          "samplers":[{"input":1,"output":2,"interpolation":"CUBICSPLINE"}]},
+        {"channels":[{"sampler":0,"target":{"node":1,"path":"weights"}}],"samplers":[{"input":1,"output":1}]},
+        {"name":"Off","channels":[{"sampler":0,"target":{"node":5,"path":"scale"}}],"samplers":[{"input":3,"output":4}]}
+      ],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+        {"bufferView":0,"byteOffset":36,"componentType":5126,"count":3,"type":"SCALAR"},
+        {"bufferView":0,"byteOffset":48,"componentType":5126,"count":3,"type":"VEC4"},
+        {"bufferView":0,"byteOffset":96,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":0,"byteOffset":104,"componentType":5126,"count":2,"type":"VEC3"}
+      ],
+      "bufferViews":[{"buffer":0,"byteLength":${binary.capacity()}}],
+      "buffers":[{"byteLength":${binary.capacity()}}]
+    }""").getBytes(StandardCharsets.UTF_8)
+    val paddedJson = (json.length + 3) / 4 * 4
+    val glb = ByteBuffer.allocate(28 + paddedJson + binary.capacity()).order(ByteOrder.LITTLE_ENDIAN)
+    glb.putInt(0x46546c67).putInt(2).putInt(glb.capacity())
+    glb.putInt(paddedJson).putInt(0x4e4f534a).put(json).put(Array.fill[Byte](paddedJson - json.length)(32))
+    glb.putInt(binary.capacity()).putInt(0x004e4942).put(binary.array()).array()
+  }
+
+  test("keeps the nodes that clips move and their ancestors, and applies the others to the meshes") {
+    val model = GlbModel.parse(animated())
+    assert(model.nodes == Vector(
+      GlbModel.Node("Base", None, Transform3D(position = Vec3(0f, 1f, 0f))),
+      GlbModel.Node("Arm", Some(0), Transform3D(position = Vec3(2f, 0f, 0f)))
+    ))
+    // The arm's own triangle, the tip in the space of the arm, the side in
+    // that of the base, and the free one in the space of the model.
+    assert(model.primitives.map(_.node) == Vector(Some(1), Some(1), Some(0), None))
+    assert(model.primitives.map(p => p.mesh.vertices.take(3).toVector) ==
+      Vector(Vector(0f, 0f, 0f), Vector(0f, 0f, 5f), Vector(10f, 0f, 0f), Vector(0f, 0f, -3f)))
+
+    // Without clips, the same file is all in the space of the model, as before.
+    val still = GlbModel.parse(animated(_.replace("\"animations\"", "\"extras\"")))
+    assert(still.nodes.isEmpty && still.clips.isEmpty && still.warnings.isEmpty && still.primitives.forall(_.node.isEmpty))
+    assert(still.primitives.map(p => p.mesh.vertices.take(3).toVector) ==
+      Vector(Vector(2f, 1f, 0f), Vector(2f, 1f, 5f), Vector(10f, 1f, 0f), Vector(0f, 0f, -3f)))
+  }
+
+  test("samples the clips it can play, and says which ones it cannot") {
+    val model = GlbModel.parse(animated())
+    assert(model.clips.map(clip => (clip.name, clip.duration)) == Vector(("Swing", 2f)))
+    assert(model.warnings.size == 4, model.warnings)
+    for(expected <- Vector("animation Curve ignored; cubic spline", "morph target weights ignored",
+        "animation Animation 2 ignored; it moves no node", "animation Off ignored; it moves no node")) {
+      assert(model.warnings.exists(_.contains(expected)), s"No warning about $expected: ${model.warnings}")
+    }
+
+    val swing = model.clips.head
+    assert(swing.rest == model.nodes.map(_.rest))
+    def turn(pose: Vector[Transform3D]): Float = {
+      val q = pose(1).rotation
+      approx(Vector(q.x, q.y), Vector(0f, 0f))
+      (2.0 * math.atan2(q.z.toDouble, q.w.toDouble)).toDegrees.toFloat
+    }
+    def at(seconds: Float, degrees: Float, x: Float): Unit = {
+      val pose = swing.sample(seconds)
+      assert(pose(0) == model.nodes(0).rest, "the base is not moved")
+      assert(math.abs(turn(pose) - degrees) < 0.01f && pose(1).position.x == x, s"${turn(pose)} degrees at ${pose(1).position.x} after $seconds s")
+      assert(pose(1).position.y == 0f && pose(1).scale == Vec3.One)
+    }
+    // The turn goes in a straight line between keys. The position holds its
+    // key until the next, and stays at its last one, which comes a second early.
+    at(0f, 0f, 2f)
+    at(0.5f, 45f, 2f)
+    at(0.999f, 89.91f, 2f)
+    at(1f, 90f, 4f)
+    at(1.5f, 135f, 4f)
+    at(2f, 180f, 4f)
+    // Outside of the clip, as at its ends.
+    at(-1f, 0f, 2f)
+    at(7f, 180f, 4f)
+  }
+
+  test("rejects clips that are malformed, or on nodes placed by a matrix") {
+    def edited(from: String, to: String): Array[Byte] = animated { json =>
+      assert(json.contains(from))
+      json.replace(from, to)
+    }
+    rejects(edited("\"path\":\"rotation\"}},\n", "\"path\":\"spin\"}},\n"), "unknown animation path spin")
+    rejects(edited("{\"input\":1,\"output\":2},", "{\"input\":3,\"output\":2},"), "as many values as times")
+    rejects(edited("\"interpolation\":\"STEP\"", "\"interpolation\":\"SMOOTH\""), "unknown interpolation SMOOTH")
+    rejects(edited("{\"name\":\"Base\",\"translation\":[0,1,0],", "{\"name\":\"Base\",\"matrix\":[1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,1],"),
+      "need a translation, rotation and scale instead of a matrix")
+    rejects(edited("\"target\":{\"node\":1,\"path\":\"translation\"}", "\"target\":{\"node\":9,\"path\":\"translation\"}"), "refers to missing entry 9")
+  }
+
   test("reports ignored alpha, PBR and animation fields without rejecting the GLB") {
     val bytes = triangle(textured = true, edit = _.replace("\"scene\":1", "\"scene\":1,\"animations\":[{}]")
       .replace("{\"pbrMetallicRoughness\":{\n", "{\"alphaMode\":\"MASK\",\"normalTexture\":{\"index\":0},\"pbrMetallicRoughness\":{\"roughnessFactor\":0.4,\n")
@@ -69,7 +192,7 @@ class GlbModelSuite extends AnyFunSuite {
     assert(model.primitives.size == 2)
     val messages = model.warnings
     assert(messages.size == 4)
-    for(field <- Vector("Animations", "alphaMode BLEND", "normalTexture", "roughnessFactor", "emissiveFactor")) {
+    for(field <- Vector("animation Animation 0 ignored", "alphaMode BLEND", "normalTexture", "roughnessFactor", "emissiveFactor")) {
       assert(messages.exists(_.contains(field)), s"No warning about $field: $messages")
     }
   }

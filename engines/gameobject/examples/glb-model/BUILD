@@ -20,7 +20,10 @@ sgl_raw_image_assets(
 
 sgl_binary_assets(
     name = "models",
-    srcs = ["assets/boxes.glb"],
+    srcs = [
+        "assets/boxes.glb",
+        "assets/pendulum.glb",
+    ],
     strip_prefix = "engines/gameobject/examples/glb-model/assets",
 )
 

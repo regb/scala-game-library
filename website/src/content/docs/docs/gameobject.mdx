@@ -874,15 +874,54 @@ nothing, and `model.parts(i).bounds` is the box of one part: use them to scale o
 that was not made at the size of the game. `instance.parts(i)` is the object of `model.parts(i)`,
 with its `MeshRenderer`, to give one part another material.
 
-The loader reads static triangle meshes, with base colors and relative or embedded PNG images. A
+The loader reads triangle meshes, with base colors and relative or embedded PNG images. A
 primitive of more than 65,535 vertices is loaded with 32-bit indices. The transforms of the nodes are
-applied to the meshes: the model is one rigid thing. `model.warnings` says what was ignored, such
-as alpha blending, other PBR inputs, and animations: log it while developing. A material with the
+applied to the meshes: a model without animations is one rigid thing. `model.warnings` says what
+was ignored, such as alpha blending, other PBR inputs, and clips that cannot be played: log it
+while developing. A material with the
 `MASK` alpha mode is a cutout material, with the cutoff of the file or a half. The others draw
 opaque. The samplers of the file are not read: pass a `sampling` to `GlbModel.load` for all the
 images of the model, and without one texture coordinates are clamped to the image. Skins, morph targets, sparse
 accessors, and compressed meshes fail to load. `GlbModel.parse(bytes)` reads the same data without
 a renderer.
+
+#### Animated models
+
+The animations of a file that move its nodes are the clips of the model: a door that opens, a
+wheel that turns, ski poles that swing. Install `GlbAnimationModule`, and attach a `GlbAnimation`
+to an instance to play them:
+
+```scala
+// In configure:
+builder.install(Render3DModule).install(GlbAnimationModule)
+
+// In load, with a loaded model:
+val pendulum = model.instantiate(scene)
+val animation = pendulum.root.attach(new GlbAnimation(_, pendulum)).get[GlbAnimation]
+animation.play(model.clip("Swing").get)               // again and again
+animation.play(model.clip("Drop").get, loop = false)  // once: it stays at its end, and isDone says so
+```
+
+`model.clips` has the clips in the order of the file, and `model.clip(name)` finds one. A
+`GlbAnimation` plays one clip at a time, from its start: `speed`, `paused`, `seek(seconds)` and
+`stop()`, which puts the model back at rest, control it. A game that keeps its own time does
+without the component and the module, and calls `instance.pose(clip, seconds)` whenever it
+wants; `clip.sample(seconds)` gives the same transforms without an instance.
+
+Only the nodes that a clip moves, and their ancestors, are kept apart: they are `model.nodes`,
+and each instance has an object for each in `instance.nodes`, in the same order, below its root
+as they are in the file. The parts that hang from one are its children, and `part.node` says
+which, with `part.bounds` in the space of that node. Everything else is applied to the meshes as
+in a model without clips, so a model costs objects only for what moves. `model.bounds` is the box
+of the model at rest. To attach something to a moving node, make it a child of
+`instance.nodes(i)`.
+
+Keys are held (`STEP`) or blended in a straight line (`LINEAR`), with rotations along the
+shortest turn. A clip with cubic spline keys is left out with a warning: export sampled keys
+instead, as Blender does with "Sampling Animations" on. A clip is also left out when it moves
+nothing in the scene. Skins and morph targets still fail to load, clips are not blended into one
+another, and a node that is animated, or above one that is, must have a translation, rotation and
+scale in the file instead of a matrix.
 
 Run the example, or its headless test:
 
