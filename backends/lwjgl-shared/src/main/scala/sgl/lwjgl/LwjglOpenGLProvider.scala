@@ -50,6 +50,7 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
     override val DepthBufferBit: Int = GL11C.GL_DEPTH_BUFFER_BIT
     override val FloatType: Int = GL11C.GL_FLOAT
     override val UnsignedShortType: Int = GL11C.GL_UNSIGNED_SHORT
+    override val UnsignedIntType: Int = GL11C.GL_UNSIGNED_INT
     override val Triangles: Int = GL11C.GL_TRIANGLES
     override val DepthTest: Int = GL11C.GL_DEPTH_TEST
     override val CullFace: Int = GL11C.GL_CULL_FACE
@@ -75,6 +76,9 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
     override val Linear: Int = GL11C.GL_LINEAR
     override val Nearest: Int = GL11C.GL_NEAREST
     override val ClampToEdge: Int = 0x812F
+    override val Repeat: Int = GL11C.GL_REPEAT
+    override val NearestMipmapLinear: Int = GL11C.GL_NEAREST_MIPMAP_LINEAR
+    override val LinearMipmapLinear: Int = GL11C.GL_LINEAR_MIPMAP_LINEAR
 
     override def clearMask(mask: ClearMask, masks: ClearMask*): ClearMask = masks.foldLeft(mask)(_ | _)
 
@@ -125,6 +129,7 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
       GL15C.glBufferData(target, uploadBuffer, usage)
     }
     override def bufferDataShort(target: Int, data: Array[Short], usage: Int): Unit = GL15C.glBufferData(target, data, usage)
+    override def bufferDataInt(target: Int, data: Array[Int], usage: Int): Unit = GL15C.glBufferData(target, data, usage)
 
     override def getAttribLocation(program: Program, name: String): Option[AttributeLocation] = {
       val location = GL20C.glGetAttribLocation(program, name)

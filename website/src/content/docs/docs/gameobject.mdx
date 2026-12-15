@@ -803,6 +803,24 @@ of them, a drawable packed in an atlas included. Texture coordinates outside of 
 to the edge of the image. `releaseMesh`, `releaseTexture`, and `releaseMaterial` free one before its scope ends,
 and `scope.onDestroy(action)` registers anything else a scene needs to release.
 
+A raw image, or one held in memory, can be loaded with a `TextureSampling` that says how it is
+read. Without one, each texel is a square and the image ends at its edges:
+
+```scala
+val snow = renderer.loadTexture2D(Assets.rawImage.snow, TextureSampling(smooth = true, mipmaps = true, repeat = true))
+```
+
+- `smooth` blends neighbouring texels instead of showing each as a square.
+- `mipmaps` draws the image from smaller copies of it where it is seen small or at a slant, such
+  as the ground far away, which keeps it from shimmering as the camera moves.
+- `repeat` tiles the image for the texture coordinates of a mesh outside of 0 to 1.
+
+The same image with another sampling is another upload. Drawables have no sampling, as they can
+be packed in an atlas, whose pages have no mipmaps and cannot repeat a region.
+
+`MeshData` has its indices as unsigned shorts, for up to 65,535 vertices. For a larger mesh, such
+as static scenery merged into one, `MeshData.wide(vertices, indices)` takes them as ints.
+
 For a mesh of a single color, give a material a base color and no texture:
 `renderer.createMaterial(None, emissive = 0f, baseColor = Color.hex(0x3380cc))`. Alpha is ignored.
 With a texture, the base color multiplies the image's colors, and a white base color leaves the
@@ -856,12 +874,13 @@ nothing, and `model.parts(i).bounds` is the box of one part: use them to scale o
 that was not made at the size of the game. `instance.parts(i)` is the object of `model.parts(i)`,
 with its `MeshRenderer`, to give one part another material.
 
-The loader reads static triangle meshes with 16-bit indices and up to 65,535 vertices per
-primitive, with base colors and relative or embedded PNG images. The transforms of the nodes are
+The loader reads static triangle meshes, with base colors and relative or embedded PNG images. A
+primitive of more than 65,535 vertices is loaded with 32-bit indices. The transforms of the nodes are
 applied to the meshes: the model is one rigid thing. `model.warnings` says what was ignored, such
 as alpha blending, other PBR inputs, and animations: log it while developing. A material with the
 `MASK` alpha mode is a cutout material, with the cutoff of the file or a half. The others draw
-opaque. Texture coordinates are clamped to the image. Skins, morph targets, sparse
+opaque. The samplers of the file are not read: pass a `sampling` to `GlbModel.load` for all the
+images of the model, and without one texture coordinates are clamped to the image. Skins, morph targets, sparse
 accessors, and compressed meshes fail to load. `GlbModel.parse(bytes)` reads the same data without
 a renderer.
 
@@ -1053,6 +1072,8 @@ println(s"shadow map: ${stats.shadows.draws} draws, ${stats.shadows.triangles} t
 println(s"screen: ${stats.meshes.draws} draws, ${stats.meshes.triangles} triangles")
 ```
 
+A mesh whose box is entirely out of the camera's view is not drawn on the screen, and is not in
+`stats.meshes`: it can still be in the shadow map, for the shadow it casts on what is seen.
 Painted and 2D drawings are not counted.
 
 Not supported: shadows from point lights, more than one sun, a shadow volume fitted to the view

@@ -8,7 +8,7 @@ import scala.util.control.NonFatal
 import sgl.SystemProvider
 import sgl.assets.{AssetFactory, BinaryAsset}
 import sgl.engine.gameobject.{Color, CompositionError, GameContext, Scope, TypedObject}
-import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, MeshRenderer}
+import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, MeshRenderer, TextureSampling}
 import sgl.engine.gameobject.spatial3d.*
 import sgl.geometry.{Box3, Vec3}
 import sgl.util.{DefaultLoader, Loader}
@@ -97,8 +97,15 @@ object GlbModel {
     * Package the GLB with `sgl_binary_assets` and any external images with
     * `sgl_raw_image_assets`, using the same `strip_prefix` for both. URIs must
     * point to bundled images relative to the GLB.
+    *
+    * The images of the model are read as `sampling` says, whatever samplers
+    * the file has: by default each texel is a square and coordinates are
+    * clamped to the image.
     */
-  def load(context: GameContext, system: SystemProvider#System, asset: BinaryAsset)(using scope: Scope): Loader[Loaded] = {
+  def load(
+      context: GameContext, system: SystemProvider#System, asset: BinaryAsset,
+      sampling: TextureSampling = TextureSampling.Default
+  )(using scope: Scope): Loader[Loaded] = {
     val result = new DefaultLoader[Loaded]
     val parsed = system.loadBinary(asset).map(GlbParser.parse)
     def fail(cause: Throwable): Unit = {
@@ -115,8 +122,8 @@ object GlbModel {
           val (texture, label) = image match {
             case ExternalImage(uri) =>
               val path = s"raw-image/${resolveImage(asset.resourceName.stripPrefix("binary/"), uri)}"
-              (renderer.loadTexture2D(AssetFactory.rawImage(path)), path)
-            case EmbeddedPng(bytes) => (renderer.loadTexture2D(bytes), "embedded PNG")
+              (renderer.loadTexture2D(AssetFactory.rawImage(path), sampling), path)
+            case EmbeddedPng(bytes) => (renderer.loadTexture2D(bytes, sampling), "embedded PNG")
           }
           image -> (texture, label)
         }.toMap
@@ -177,7 +184,7 @@ private[gameobject] object Bounds {
     var box: Option[Box3] = None
     // Scan the vertices once even when many faces share the same vertex.
     val used = new Array[Boolean](v.length / 8)
-    mesh.indices.foreach(i => used(i & 0xffff) = true)
+    for(i <- 0 until mesh.indexCount) used(mesh.index(i)) = true
     for(i <- used.indices if used(i)) {
       val j = i * 8
       val p = Vec3(v(j), v(j + 1), v(j + 2))

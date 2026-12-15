@@ -116,6 +116,7 @@ trait NativeOpenGLProvider extends OpenGLProvider {
 
     override val FloatType: Int = 0x1406
     override val UnsignedShortType: Int = 0x1403
+    override val UnsignedIntType: Int = 0x1405
     override val Triangles: Int = 0x0004
 
     override val DepthTest: Int = 0x0B71
@@ -145,6 +146,9 @@ trait NativeOpenGLProvider extends OpenGLProvider {
     override val Linear: Int = 0x2601
     override val Nearest: Int = 0x2600
     override val ClampToEdge: Int = 0x812F
+    override val Repeat: Int = 0x2901
+    override val NearestMipmapLinear: Int = 0x2702
+    override val LinearMipmapLinear: Int = 0x2703
 
     override def clearMask(mask: ClearMask, masks: ClearMask*): ClearMask = masks.foldLeft(mask)(_ | _)
 

@@ -31,7 +31,8 @@ final class OpenGLRenderer(
   // The bounds are the least then the greatest corner of the box around the
   // vertices, in the space of the mesh, and null for a mesh without vertices.
   private final case class MeshReady(
-      vao: GLVertexArray, vertexBuffer: GLBuffer, indexBuffer: GLBuffer, indexCount: Int, bounds: Array[Float]
+      vao: GLVertexArray, vertexBuffer: GLBuffer, indexBuffer: GLBuffer, indexCount: Int, indexType: GL.DataType,
+      bounds: Array[Float]
   ) extends MeshState
   private final case class MeshFailed(cause: Throwable) extends MeshState
   private case object MeshLoading extends MeshState
@@ -40,10 +41,20 @@ final class OpenGLRenderer(
   private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float], alphaCutoff: Float)
 
   /** One uploaded image: a standalone asset, a texture-atlas page, or an image held in memory. */
-  private sealed trait PageKey
-  private final case class ResourcePage(resourceName: String, filter: TextureFilter, atlasPage: Boolean) extends PageKey
+  private sealed trait PageKey {
+    def filter: TextureFilter
+    /** Whether the image is drawn from its mipmaps when seen small. */
+    def mipmaps: Boolean
+    /** Whether the image tiles beyond its edges. */
+    def repeat: Boolean
+  }
+  private final case class ResourcePage(
+      resourceName: String, filter: TextureFilter, atlasPage: Boolean, mipmaps: Boolean = false, repeat: Boolean = false
+  ) extends PageKey
   // Arrays compare by identity: loading the same array again shares its upload.
-  private final case class EmbeddedPage(image: Array[Byte]) extends PageKey
+  private final case class EmbeddedPage(
+      image: Array[Byte], filter: TextureFilter = TextureFilter.Nearest, mipmaps: Boolean = false, repeat: Boolean = false
+  ) extends PageKey
   private sealed trait PageState
   private final case class PageLoading(loader: Loader[GLTexture]) extends PageState
   private final case class PageReady(texture: GLTexture) extends PageState
@@ -64,15 +75,19 @@ final class OpenGLRenderer(
     def u(local: Float): Float = uOffset + local * uScale
     def v(local: Float): Float = vOffset + local * vScale
 
-    def materialPlacement(baseColor: Color): Array[Float] =
-      meshPlacement(baseColor, uOffset, vOffset, uScale, vScale, uMin, vMin, uMax, vMax)
+    def materialPlacement(baseColor: Color): Array[Float] = {
+      val placement = meshPlacement(baseColor, uOffset, vOffset, uScale, vScale, uMin, vMin, uMax, vMax)
+      if(page.repeat) placement(13) = 1f
+      placement
+    }
   }
   private final case class ResolvedTexture(texture: GLTexture, view: ImageView)
 
   /** Where the image is in its texture and how to tint it, for the mesh
     * shader: offset and scale, the bounds coordinates are clamped to, then
     * the linear RGB base color with its alpha, then the alpha below which a
-    * cutout material draws nothing, 0 for the others.
+    * cutout material draws nothing, 0 for the others, and 1 for an image that
+    * repeats instead of being clamped.
     */
   private def meshPlacement(
       color: Color,
@@ -202,7 +217,8 @@ final class OpenGLRenderer(
 
     val ibo = GL.genBuffer()
     GL.bindBuffer(GL.ElementArrayBuffer, ibo)
-    GL.bufferDataShort(GL.ElementArrayBuffer, data.indices, GL.StaticDraw)
+    if(data.isWide) GL.bufferDataInt(GL.ElementArrayBuffer, data.wideIndices, GL.StaticDraw)
+    else GL.bufferDataShort(GL.ElementArrayBuffer, data.indices, GL.StaticDraw)
 
     val stride = 8 * 4
     val positionLocation = requireAttribute(program, "a_position")
@@ -218,7 +234,8 @@ final class OpenGLRenderer(
     GL.vertexAttribPointer(uvLocation, 2, GL.FloatType, normalized = false, stride, 6L * 4L)
 
     GL.unbindVertexArray()
-    MeshReady(vertexArray, vbo, ibo, data.indices.length, boundsOf(data.vertices))
+    val indexType = if(data.isWide) GL.UnsignedIntType else GL.UnsignedShortType
+    MeshReady(vertexArray, vbo, ibo, data.indexCount, indexType, boundsOf(data.vertices))
   }
 
   private def boundsOf(vertices: Array[Float]): Array[Float] = {
@@ -246,6 +263,15 @@ final class OpenGLRenderer(
 
   override def loadTexture2D(image: Array[Byte])(using Scope): Texture2D =
     loadView(ImageView(EmbeddedPage(image)))
+
+  private def filterOf(sampling: TextureSampling): TextureFilter =
+    if(sampling.smooth) TextureFilter.Linear else TextureFilter.Nearest
+
+  override def loadTexture2D(asset: RawImageAsset, sampling: TextureSampling)(using Scope): Texture2D =
+    loadView(ImageView(ResourcePage(asset.resourceName, filterOf(sampling), atlasPage = false, sampling.mipmaps, sampling.repeat)))
+
+  override def loadTexture2D(image: Array[Byte], sampling: TextureSampling)(using Scope): Texture2D =
+    loadView(ImageView(EmbeddedPage(image, filterOf(sampling), sampling.mipmaps, sampling.repeat)))
 
   private def loadView(view: ImageView)(using scope: Scope): Texture2D = owned(scope) {
     val id = textures.size
@@ -1264,8 +1290,8 @@ final class OpenGLRenderer(
     val loader =
       try {
         val image = key match {
-          case ResourcePage(name, filter, atlas) => GL.loadTexture2DResource(name, filter, generateMipmaps = !atlas)
-          case EmbeddedPage(image) => GL.loadTexture2DImage(image, TextureFilter.Nearest, generateMipmaps = true)
+          case page: ResourcePage => GL.loadTexture2DResource(page.resourceName, page.filter, generateMipmaps = !page.atlasPage)
+          case page: EmbeddedPage => GL.loadTexture2DImage(page.image, page.filter, generateMipmaps = true)
         }
         image.map(_.texture)
       }
@@ -1288,6 +1314,7 @@ final class OpenGLRenderer(
                 case Some(PageReady(previous)) => GL.deleteTexture(previous)
                 case _ => ()
               }
+              sample(key, texture)
               pages(key) = PageReady(texture)
             }
           case Failure(cause) =>
@@ -1303,6 +1330,21 @@ final class OpenGLRenderer(
       }
     }
     updated.loader
+  }
+
+  // Backends upload an image clamped and read at its full size alone: what a
+  // page asks for beyond that is set here, on the mipmaps they made.
+  private def sample(key: PageKey, texture: GLTexture): Unit = if(key.mipmaps || key.repeat) {
+    GL.bindTexture(GL.Texture2D, texture)
+    if(key.mipmaps) {
+      val smallest = if(key.filter == TextureFilter.Linear) GL.LinearMipmapLinear else GL.NearestMipmapLinear
+      GL.texParameteri(GL.Texture2D, GL.TextureMinFilter, smallest)
+    }
+    if(key.repeat) {
+      GL.texParameteri(GL.Texture2D, GL.TextureWrapS, GL.Repeat)
+      GL.texParameteri(GL.Texture2D, GL.TextureWrapT, GL.Repeat)
+    }
+    GL.unbindTexture(GL.Texture2D)
   }
 
   // Runs on the game thread, at the start of a frame.
@@ -1428,16 +1470,21 @@ final class OpenGLRenderer(
     withReadyMesh(drawing) { (ready, material, image) =>
       val model = drawing.transform
       val mvp = viewProjection * model
-      GL.uniformMatrix4fv(mvpLocation, transpose = false, mvp.values)
-      GL.uniformMatrix4fv(modelLocation, transpose = false, model.values)
-      GL.uniformMatrix4fv(regionLocation, transpose = false, material.placement)
-      GL.uniform1f(emissiveLocation, material.emissive)
-      GL.bindTexture(GL.Texture2D, image)
-      GL.bindVertexArray(ready.vao)
-      GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
-      meshDraws += 1
-      meshTriangles += ready.indexCount / 3
+      // Nothing of a mesh whose box is beyond a side of the view is seen.
+      if(!outsideClip(mvp.values, ready.bounds)) drawSeen(ready, material, image, model, mvp)
     }
+
+  private def drawSeen(ready: MeshReady, material: GLMaterial, image: GLTexture, model: Mat4, mvp: Mat4): Unit = {
+    GL.uniformMatrix4fv(mvpLocation, transpose = false, mvp.values)
+    GL.uniformMatrix4fv(modelLocation, transpose = false, model.values)
+    GL.uniformMatrix4fv(regionLocation, transpose = false, material.placement)
+    GL.uniform1f(emissiveLocation, material.emissive)
+    GL.bindTexture(GL.Texture2D, image)
+    GL.bindVertexArray(ready.vao)
+    GL.drawElements(GL.Triangles, ready.indexCount, ready.indexType, 0L)
+    meshDraws += 1
+    meshTriangles += ready.indexCount / 3
+  }
 
   // Uniforms of the lit mesh shader, filled again every frame. The columns of
   // `lightValues` are the ambient color; the direction toward the sun; the
@@ -1599,7 +1646,8 @@ final class OpenGLRenderer(
   // The body shared by the programs that sample a material: the place of
   // `v_uv` in its image, and nothing drawn where a cutout material has none.
   private def CutoutSource: String = """
-        vec2 uv = clamp(u_region[0].xy + v_uv * u_region[0].zw, u_region[1].xy, u_region[1].zw);
+        vec2 uv = u_region[0].xy + v_uv * u_region[0].zw;
+        if (u_region[3].y == 0.0) uv = clamp(uv, u_region[1].xy, u_region[1].zw);
         vec4 texel = texture(u_texture, uv);
         if (texel.a * u_region[2].w < u_region[3].x) discard;
   """
@@ -1611,7 +1659,6 @@ final class OpenGLRenderer(
     * shadow cube, where nothing of it would be in the map.
     */
   private def outsideShadowCube(light: Array[Float], model: Array[Float], bounds: Array[Float]): Boolean = {
-    if(bounds == null) return false
     var column = 0
     while(column < 4) {
       var row = 0
@@ -1623,9 +1670,16 @@ final class OpenGLRenderer(
       }
       column += 1
     }
-    val m = lightModel
-    // A bit per face of the cube a corner is beyond: one shared by all eight
-    // corners has the whole box beyond that face.
+    outsideClip(lightModel, bounds)
+  }
+
+  /** Whether a box is all beyond one side of what `m` shows of its space:
+    * the view of a camera, or the cube of a shadow map.
+    */
+  private def outsideClip(m: Array[Float], bounds: Array[Float]): Boolean = {
+    if(bounds == null) return false
+    // A bit per side a corner is beyond: one shared by all eight corners has
+    // the whole box beyond that side.
     var shared = 0x3f
     var corner = 0
     while(corner < 8 && shared != 0) {
@@ -1696,7 +1750,7 @@ final class OpenGLRenderer(
     def draw(program: ShadowProgram, drawing: QueuedMesh, ready: MeshReady): Unit = {
       GL.uniformMatrix4fv(program.model, transpose = false, drawing.transform.values)
       GL.bindVertexArray(ready.vao)
-      GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
+      GL.drawElements(GL.Triangles, ready.indexCount, ready.indexType, 0L)
       shadowDraws += 1
       shadowTriangles += ready.indexCount / 3
     }
@@ -1838,7 +1892,8 @@ final class OpenGLRenderer(
       uniform float u_emissive;
       // Where the image is in the texture: offset and scale, then the bounds
       // its coordinates are clamped to, then the linear RGB base color with
-      // its alpha, then the alpha below which a cutout material draws nothing.
+      // its alpha, then the alpha below which a cutout material draws nothing
+      // and 1 for an image that repeats.
       uniform mat4 u_region;
 
       // Whether the scene's lights shade the mesh, instead of the fixed light.

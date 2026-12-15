@@ -342,7 +342,6 @@ private object GlbParser {
       if(attributes.optional("COLOR_0").nonEmpty) warnings += s"${attributes.path}.COLOR_0 ignored"
       val position = new Accessor(attributes("POSITION"), "VEC3", 3, Set(FloatComponent))
       val count = position.count
-      check(count <= MaxVertices, s"${p.path}: more than 65,535 vertices in one primitive")
       val normal = attributes.optional("NORMAL").map(new Accessor(_, "VEC3", 3, Set(FloatComponent)))
       val uv = attributes.optional("TEXCOORD_0").map(new Accessor(_, "VEC2", 2, Set(FloatComponent, UnsignedByte, UnsignedShort)))
       check(normal.forall(_.count == count) && uv.forall(_.count == count), s"${p.path}: attribute counts must match POSITION")
@@ -352,7 +351,6 @@ private object GlbParser {
       val indices = p.optional("indices").map(new Accessor(_, "SCALAR", 1, Set(UnsignedByte, UnsignedShort, UnsignedInt)))
       val indexCount = indices.fold(count)(_.count)
       check(indexCount % 3 == 0, s"${p.path}: triangle index count must be a multiple of three")
-      check(normal.nonEmpty || indexCount <= MaxVertices, s"${p.path}: flat normals would expand the primitive past 65,535 vertices")
 
       val m = world.values
       val x = Vec3(m(0), m(1), m(2))
@@ -395,26 +393,28 @@ private object GlbParser {
           vertices(offset + 7) = outV
         }
       }
-      val triangles = Array.tabulate[Short](indexCount) { i =>
+      val triangles = Array.tabulate[Int](indexCount) { i =>
         val source = if(!mirrored || i % 3 == 0) i else if(i % 3 == 1) i + 1 else i - 1
         val index = indices.fold(source.toLong)(_.index(source))
-        check(index <= MaxVertices, s"${p.path}: index $index does not fit in 16 bits")
         check(index < count, s"${p.path}: index $index is outside the $count vertices")
-        index.toShort
+        index.toInt
       }
-      val mesh = if(normal.nonEmpty) MeshData(vertices, triangles) else {
+      // Shorts while they can number the vertices, and ints beyond.
+      def indexed(data: Array[Float], order: Array[Int]): MeshData =
+        if(data.length / 8 <= MaxVertices) MeshData(data, order.map(_.toShort)) else MeshData.wide(data, order)
+      val mesh = if(normal.nonEmpty) indexed(vertices, triangles) else {
         val flat = new Array[Float](indexCount * 8)
         def point(i: Int): Vec3 = Vec3(flat(i), flat(i + 1), flat(i + 2))
         var i = 0
         while(i < indexCount) {
           val start = i * 8
-          for(j <- 0 until 3) Array.copy(vertices, (triangles(i + j) & 0xffff) * 8, flat, start + j * 8, 8)
+          for(j <- 0 until 3) Array.copy(vertices, triangles(i + j) * 8, flat, start + j * 8, 8)
           val a = point(start)
           val n = unit(Mat4.cross(point(start + 8) - a, point(start + 16) - a))
           for(j <- 0 until 3) writePoint(flat, start + j * 8 + 3, n)
           i += 3
         }
-        MeshData(flat, Array.tabulate(indexCount)(_.toShort))
+        indexed(flat, Array.tabulate(indexCount)(identity))
       }
       Primitive(mesh, surface)
     }

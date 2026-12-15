@@ -61,6 +61,7 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override val DepthBufferBit: Int = WebGLRenderingContext.DEPTH_BUFFER_BIT
     override val FloatType: Int = WebGLRenderingContext.FLOAT
     override val UnsignedShortType: Int = WebGLRenderingContext.UNSIGNED_SHORT
+    override val UnsignedIntType: Int = WebGLRenderingContext.UNSIGNED_INT
     override val Triangles: Int = WebGLRenderingContext.TRIANGLES
     override val DepthTest: Int = WebGLRenderingContext.DEPTH_TEST
     override val CullFace: Int = WebGLRenderingContext.CULL_FACE
@@ -86,6 +87,9 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override val Linear: Int = WebGLRenderingContext.LINEAR
     override val Nearest: Int = WebGLRenderingContext.NEAREST
     override val ClampToEdge: Int = WebGLRenderingContext.CLAMP_TO_EDGE
+    override val Repeat: Int = WebGLRenderingContext.REPEAT
+    override val NearestMipmapLinear: Int = WebGLRenderingContext.NEAREST_MIPMAP_LINEAR
+    override val LinearMipmapLinear: Int = WebGLRenderingContext.LINEAR_MIPMAP_LINEAR
 
     override def clearMask(mask: ClearMask, masks: ClearMask*): ClearMask = masks.foldLeft(mask)(_ | _)
 
@@ -129,6 +133,7 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override def bufferDataFloat(target: BufferTarget, data: Array[Float], length: Int, usage: BufferUsage): Unit =
       webgl.bufferData(target, js.typedarray.floatArray2Float32Array(data).subarray(0, length), usage)
     override def bufferDataShort(target: BufferTarget, data: Array[Short], usage: BufferUsage): Unit = webgl.bufferData(target, new Uint16Array(data.map(s => s.toInt & 0xffff).toJSArray), usage)
+    override def bufferDataInt(target: BufferTarget, data: Array[Int], usage: BufferUsage): Unit = webgl.bufferData(target, js.typedarray.intArray2Int32Array(data), usage)
 
     override def getAttribLocation(program: Program, name: String): Option[AttributeLocation] = {
       val location = webgl.getAttribLocation(program, name).asInstanceOf[Int]

@@ -23,7 +23,8 @@ final case class PassStats3D(draws: Int, triangles: Int)
 
 /** The meshes drawn by a frame: into the shadow map of the sun, then on the
   * screen. A mesh that casts no shadow, or that is outside of the shadow
-  * volume, is not in `shadows`. Painted and 2D drawings are not counted.
+  * volume, is not in `shadows`, and one that is out of the camera's view is
+  * not in `meshes`. Painted and 2D drawings are not counted.
   */
 final case class RenderStats3D(shadows: PassStats3D, meshes: PassStats3D)
 
@@ -31,8 +32,44 @@ object RenderStats3D {
   val Empty: RenderStats3D = RenderStats3D(PassStats3D(0, 0), PassStats3D(0, 0))
 }
 
-/** Interleaved position/normal/UV vertices with unsigned-short triangle indices. */
-final case class MeshData(vertices: Array[Float], indices: Array[Short])
+/** Interleaved position/normal/UV vertices with triangle indices. The indices
+  * are unsigned shorts, for a mesh of up to 65,535 vertices. A larger one has
+  * them as ints in `wideIndices` instead, and is made with [[MeshData.wide]].
+  */
+final case class MeshData(vertices: Array[Float], indices: Array[Short], wideIndices: Array[Int] = MeshData.NoWideIndices) {
+  require(indices.isEmpty || wideIndices.isEmpty, "A mesh has its indices either as shorts or as ints")
+
+  /** Whether the indices are the ints of `wideIndices`. */
+  def isWide: Boolean = wideIndices.nonEmpty
+
+  def indexCount: Int = if(isWide) wideIndices.length else indices.length
+
+  /** The vertex of the i-th index, whichever way the indices are held. */
+  def index(i: Int): Int = if(isWide) wideIndices(i) else indices(i) & 0xffff
+}
+
+object MeshData {
+  private val NoWideIndices = Array.empty[Int]
+
+  /** A mesh with 32-bit indices, for more vertices than 16 bits can number. */
+  def wide(vertices: Array[Float], indices: Array[Int]): MeshData = MeshData(vertices, Array.empty, indices)
+}
+
+/** How the image of a texture is read where it is drawn larger, smaller or
+  * beyond its edges, for the images that are not packed in an atlas.
+  *
+  * `smooth` blends neighbouring texels instead of showing each as a square.
+  * `mipmaps` draws an image seen small or at a slant, such as the ground far
+  * away, from smaller copies of it, which keeps it from shimmering as the
+  * camera moves. `repeat` tiles the image for the texture coordinates of a
+  * mesh outside of 0 to 1, instead of stretching its edge.
+  */
+final case class TextureSampling(smooth: Boolean = false, mipmaps: Boolean = false, repeat: Boolean = false)
+
+object TextureSampling {
+  /** Each texel a square, as textures are without a sampling. */
+  val Default: TextureSampling = TextureSampling()
+}
 
 /** A perspective camera placed by its object's transform, like anything else
   * in the scene: move, rotate or parent the object to move the camera.
@@ -117,6 +154,15 @@ trait Renderer {
     */
   def loadTexture2D(image: Array[Byte])(using Scope): Texture2D
 
+  /** Loads the image of a raw image asset, or one held in memory, to be read
+    * as `sampling` says. The same image with another sampling is another
+    * upload. A renderer without samplings loads it as the others.
+    */
+  def loadTexture2D(asset: RawImageAsset, @scala.annotation.unused sampling: TextureSampling)(using Scope): Texture2D =
+    loadTexture2D(asset)
+  def loadTexture2D(image: Array[Byte], @scala.annotation.unused sampling: TextureSampling)(using Scope): Texture2D =
+    loadTexture2D(image)
+
   /** Completes with the texture once its image is loaded and usable, or fails
     * with what went wrong. A scene waits on it in `preload` to appear with its
     * images already there, and to hear about the ones that could not load.
@@ -130,7 +176,8 @@ trait Renderer {
   def loadFont(asset: FontAsset)(using Scope): Loader[FontFace]
 
   /** A material from any texture. Coordinates of a mesh outside of 0 to 1 are
-    * clamped to the edge of the image, an atlas region included.
+    * clamped to the edge of the image, an atlas region included, unless the
+    * texture was loaded with a [[TextureSampling]] that repeats.
     */
   def createMaterial(texture: Texture2D, emissive: Float)(using Scope): Material
 

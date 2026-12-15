@@ -58,6 +58,7 @@ trait OpenGLProvider {
 
     val FloatType: DataType
     val UnsignedShortType: DataType
+    val UnsignedIntType: DataType
     val Triangles: DrawMode
 
     val DepthTest: Capability
@@ -87,6 +88,10 @@ trait OpenGLProvider {
     val Linear: TextureParameterValue
     val Nearest: TextureParameterValue
     val ClampToEdge: TextureParameterValue
+    val Repeat: TextureParameterValue
+    // Minification filters that read the mipmaps of a texture that has them.
+    val NearestMipmapLinear: TextureParameterValue
+    val LinearMipmapLinear: TextureParameterValue
 
     def clearMask(mask: ClearMask, masks: ClearMask*): ClearMask
 
@@ -150,6 +155,23 @@ trait OpenGLProvider {
     def bufferDataFloat(target: BufferTarget, data: Array[Float], length: Int, usage: BufferUsage): Unit =
       bufferDataFloat(target, java.util.Arrays.copyOf(data, length), usage)
     def bufferDataShort(target: BufferTarget, data: Array[Short], usage: BufferUsage): Unit
+
+    /** Uploads 32-bit values, such as the indices of a mesh of more vertices
+      * than 16 bits can number. By default they go as pairs of shorts, low
+      * half first, which are the same bytes on the little-endian platforms
+      * SGL runs on.
+      */
+    def bufferDataInt(target: BufferTarget, data: Array[Int], usage: BufferUsage): Unit = {
+      require(java.nio.ByteOrder.nativeOrder == java.nio.ByteOrder.LITTLE_ENDIAN, "32-bit buffers need a little-endian platform")
+      val halves = new Array[Short](data.length * 2)
+      var i = 0
+      while(i < data.length) {
+        halves(i * 2) = data(i).toShort
+        halves(i * 2 + 1) = (data(i) >>> 16).toShort
+        i += 1
+      }
+      bufferDataShort(target, halves, usage)
+    }
 
     def getAttribLocation(program: Program, name: String): Option[AttributeLocation]
     def getUniformLocation(program: Program, name: String): Option[UniformLocation]

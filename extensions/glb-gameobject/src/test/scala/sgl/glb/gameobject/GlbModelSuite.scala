@@ -88,10 +88,38 @@ class GlbModelSuite extends AnyFunSuite {
     assert(model.primitives.head.mesh.indices.toVector == Vector[Short](0, 2, 1))
   }
 
-  test("rejects uint indices that overflow 16 bits or the vertex array") {
-    rejects(triangle(indexType = 5125, lastIndex = 65536), "65536 does not fit in 16 bits")
-    rejects(triangle(indexType = 5125, lastIndex = -1), "4294967295 does not fit in 16 bits")
+  test("rejects indices outside the vertex array") {
+    rejects(triangle(indexType = 5125, lastIndex = 65536), "index 65536 is outside the 3 vertices")
+    rejects(triangle(indexType = 5125, lastIndex = -1), "index 4294967295 is outside the 3 vertices")
     rejects(triangle(lastIndex = 3), "outside the 3 vertices")
+  }
+
+  test("a primitive of more vertices than 16 bits can number has 32-bit indices") {
+    // Triangles side by side along X, without indices or normals.
+    def strip(triangles: Int): Array[Byte] = {
+      val binary = ByteBuffer.allocate(triangles * 36).order(ByteOrder.LITTLE_ENDIAN)
+      for(i <- 0 until triangles; (x, y) <- Vector((0f, 0f), (1f, 0f), (0f, 1f))) binary.putFloat(i + x).putFloat(y).putFloat(0f)
+      val json = s"""{
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":${triangles * 3},"type":"VEC3"}],
+        "bufferViews":[{"buffer":0,"byteLength":${binary.capacity()}}],
+        "buffers":[{"byteLength":${binary.capacity()}}]
+      }""".getBytes(StandardCharsets.UTF_8)
+      val paddedJson = (json.length + 3) / 4 * 4
+      val glb = ByteBuffer.allocate(28 + paddedJson + binary.capacity()).order(ByteOrder.LITTLE_ENDIAN)
+      glb.putInt(0x46546c67).putInt(2).putInt(glb.capacity())
+      glb.putInt(paddedJson).putInt(0x4e4f534a).put(json).put(Array.fill[Byte](paddedJson - json.length)(32))
+      glb.putInt(binary.capacity()).putInt(0x004e4942).put(binary.array()).array()
+    }
+    // 65,535 vertices still fit in shorts.
+    val narrow = GlbModel.parse(strip(21845)).primitives.head.mesh
+    assert(!narrow.isWide && narrow.indexCount == 65535 && narrow.index(65534) == 65534)
+    val model = GlbModel.parse(strip(21846))
+    val wide = model.primitives.head.mesh
+    assert(wide.isWide && wide.indices.isEmpty && wide.indexCount == 65538 && wide.vertices.length == 65538 * 8)
+    assert(wide.index(65537) == 65537)
+    approx(wide.vertices.slice(65537 * 8, 65537 * 8 + 6).toVector, Vector(21845f, 1f, 0f, 0f, 0f, 1f))
   }
 
   test("reports truncated chunks and out of bounds accessors") {
@@ -111,9 +139,6 @@ class GlbModelSuite extends AnyFunSuite {
     rejects(triangle(edit = _.replace("\"indices\":3", "\"indices\":3,\"extensions\":{\"KHR_draco_mesh_compression\":{}}")), "Draco compression")
     rejects(triangle(edit = _.replace("\"byteStride\":28", "\"byteStride\":28,\"extensions\":{\"EXT_meshopt_compression\":{}}")), "meshopt compression")
     rejects(triangle(edit = _.replace("\"children\":[1]", "\"children\":[0]")), "cycle or multiple parents")
-    rejects(triangle(edit = _.replace("\"POSITION\":0", "\"POSITION\":4")
-      .replace("\"type\":\"SCALAR\"}", "\"type\":\"SCALAR\"},{\"componentType\":5126,\"count\":65536,\"type\":\"VEC3\"}")),
-      "more than 65,535 vertices")
   }
 
   test("resolves relative image URIs without escaping the resource root") {

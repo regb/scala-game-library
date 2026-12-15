@@ -9,7 +9,7 @@ import sgl.assets.{AssetChange, AssetFactory, AssetReloadHub, BinaryAsset, Drawa
 import sgl.engine.gameobject.opengl.OpenGLRenderer
 import sgl.engine.gameobject.spatial2d._
 import sgl.engine.gameobject.render2d.{Camera2D, Painter2D, Render2DModule, SpriteRenderSystem, SpriteRenderer, SpriteVisual, Text2D, Texture2D, TileQuad, Tilemap, TilemapRenderSystem}
-import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, Fog3D, MeshData, PassStats3D, PointLight3D, Render3DModule, RenderStats3D, ShadowMap3D}
+import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, Fog3D, MeshData, PassStats3D, PointLight3D, Render3DModule, RenderStats3D, ShadowMap3D, TextureSampling}
 import sgl.engine.gameobject.spatial3d._
 import sgl.geometry.{Mat4, Vec2, Vec3}
 import sgl.util.{DefaultLoader, Loader, LoggingProvider}
@@ -49,6 +49,10 @@ class OpenGLRendererSuite extends AnyFunSuite {
     var depthWrites = true
     /** One entry per mesh drawn: the bound texture and the matrices set for it. */
     val meshDraws = mutable.ArrayBuffer.empty[(Int, Vector[Vector[Float]])]
+    /** The type of the indices of each mesh drawn. */
+    val indexTypes = mutable.ArrayBuffer.empty[Int]
+    /** Parameters set on textures: the texture, the parameter and its value. */
+    val sampled = mutable.ArrayBuffer.empty[(Int, Int, Int)]
     private var matrices = Vector.empty[Vector[Float]]
     /** Depth targets made: the handle of both the framebuffer and the texture, then the size. */
     val depthTargets = mutable.ArrayBuffer.empty[(Int, Int, Int)]
@@ -97,12 +101,19 @@ class OpenGLRendererSuite extends AnyFunSuite {
 
       override val ShaderHeader: String = ""
       override val ColorBufferBit, DepthBufferBit, FloatType, UnsignedShortType, Triangles = 0
+      override val UnsignedIntType = 7
       override val ScissorTest = 1
       override val DepthTest, CullFace, Back, Blend, One, SrcAlpha, OneMinusSrcAlpha = 0
       override val VertexShader, FragmentShader, CompileStatus, LinkStatus = 0
       override val ArrayBuffer, ElementArrayBuffer, StaticDraw = 0
-      override val Texture2D, Texture0, TextureMinFilter, TextureMagFilter, TextureWrapS, TextureWrapT = 0
+      override val Texture2D, Texture0, TextureMagFilter = 0
+      override val TextureMinFilter = 21
+      override val TextureWrapS = 22
+      override val TextureWrapT = 23
       override val Linear, Nearest, ClampToEdge = 0
+      override val Repeat = 31
+      override val NearestMipmapLinear = 32
+      override val LinearMipmapLinear = 33
 
       override def clearMask(mask: Int, masks: Int*): Int = mask
       override def viewport(x: Int, y: Int, width: Int, height: Int): Unit = ()
@@ -162,7 +173,7 @@ class OpenGLRendererSuite extends AnyFunSuite {
       }
       override def unbindTexture(target: Int): Unit = bindTexture(target, 0)
       override def deleteTexture(texture: Int): Unit = deleted += texture
-      override def texParameteri(target: Int, parameter: Int, value: Int): Unit = ()
+      override def texParameteri(target: Int, parameter: Int, value: Int): Unit = sampled += ((units(unit), parameter, value))
       override def createTextureImage2D(width: Int, height: Int, rgba: Array[Byte]): TextureImage = {
         nextTexture += 1
         created += ((nextTexture, width, height))
@@ -202,6 +213,7 @@ class OpenGLRendererSuite extends AnyFunSuite {
         }
       }
       override def drawElements(mode: Int, count: Int, dataType: Int, offset: Long): Unit = {
+        indexTypes += dataType
         meshDraws += ((bound, matrices))
         matrices = Vector.empty
       }
@@ -616,7 +628,13 @@ class OpenGLRendererSuite extends AnyFunSuite {
     def stats(shadows: Int, meshes: Int): RenderStats3D =
       RenderStats3D(PassStats3D(shadows, shadows * 2), PassStats3D(meshes, meshes * 2))
     assert(renderer.stats3D == RenderStats3D.Empty)
+    // From far enough to see all of what follows: 71 units to each side at the origin.
+    world.index[Camera3D].foreach(_.spatial.local = Transform3D(position = Vec3(0f, 0f, 60f)))
     assert(frame(castsShadow = true, Vec3(0f, 0f, -5f)) == stats(shadows = 0, meshes = 1))
+    // Beside the view, behind the camera and beyond its far plane: not drawn.
+    assert(frame(castsShadow = true, Vec3(80f, 0f, -5f), Vec3(0f, 0f, 61f), Vec3(0f, 0f, -45f), Vec3(0f, 40f, 0f)) == stats(shadows = 0, meshes = 0))
+    // Across a side of the view, it is.
+    assert(frame(castsShadow = true, Vec3(71f, 0f, -5f)) == stats(shadows = 0, meshes = 1))
 
     // The sun shines along -Z, on a cube of 10 units around the origin.
     world.spawn3D("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f))))
@@ -634,6 +652,62 @@ class OpenGLRendererSuite extends AnyFunSuite {
     assert(renderer.stats3D == RenderStats3D(PassStats3D(1, 0), PassStats3D(1, 0)))
     // Nothing is carried over.
     assert(frame(castsShadow = true) == RenderStats3D.Empty)
+  }
+
+  test("a mesh with 32-bit indices is drawn with them") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    import world.given
+    val vertices = Array.fill(3 * 8)(0f)
+    val narrow = renderer.createMesh(MeshData(vertices, Array[Short](0, 1, 2)))
+    val wide = renderer.createMesh(MeshData.wide(vertices, Array(0, 1, 2, 2, 1, 0)))
+    val material = renderer.createMaterial(None, 0f, Color.White)
+    renderer.beginFrame(world)
+    renderer.render3D.mesh(narrow, material, Mat4.translation(0f, 0f, -5f))
+    renderer.render3D.mesh(wide, material, Mat4.translation(0f, 0f, -5f))
+    renderer.endFrame(world)
+    assert(app.indexTypes == Seq(app.FakeGL.UnsignedShortType, app.FakeGL.UnsignedIntType))
+    assert(renderer.stats3D.meshes == PassStats3D(2, 3))
+
+    val data = MeshData.wide(vertices, Array(0, 70000))
+    assert(data.isWide && data.indexCount == 2 && data.index(1) == 70000)
+    assert(MeshData(vertices, Array[Short](-1)).index(0) == 65535)
+    intercept[IllegalArgumentException](MeshData(vertices, Array[Short](0), Array(0)))
+  }
+
+  test("a sampling is another upload of an image, read from its mipmaps and repeated as asked") {
+    val app = new FakeGLApp
+    val renderer = new OpenGLRenderer(app)
+    val world = world3D()
+    import world.given
+    import app.FakeGL
+    val wood = AssetFactory.rawImage("images/wood.png")
+    val plain = renderer.loadTexture2D(wood)
+    val same = renderer.loadTexture2D(wood, TextureSampling.Default)
+    val tiled = renderer.loadTexture2D(wood, TextureSampling(smooth = true, mipmaps = true, repeat = true))
+    val sharp = renderer.loadTexture2D(Array[Byte](1, 2, 3), TextureSampling(mipmaps = true))
+    assert(app.uploads.map(upload => (upload.resourceName, upload.filter, upload.mipmaps)) == Seq(
+      ("images/wood.png", TextureFilter.Nearest, true),
+      ("images/wood.png", TextureFilter.Linear, true),
+      ("image in memory", TextureFilter.Nearest, true)
+    ))
+    app.uploads.foreach(_.complete())
+    val Seq(_, smooth, embedded) = app.uploads.map(_.texture).toSeq
+    assert(app.sampled == Seq(
+      (smooth, FakeGL.TextureMinFilter, FakeGL.LinearMipmapLinear),
+      (smooth, FakeGL.TextureWrapS, FakeGL.Repeat),
+      (smooth, FakeGL.TextureWrapT, FakeGL.Repeat),
+      (embedded, FakeGL.TextureMinFilter, FakeGL.NearestMipmapLinear)
+    ))
+
+    // A material tells the shader not to clamp the coordinates of an image that repeats.
+    val mesh = renderer.createMesh(MeshData(Array.empty, Array.empty))
+    val materials = Vector(plain, same, tiled, sharp).map(renderer.createMaterial(_, emissive = 0f))
+    renderer.beginFrame(world)
+    materials.foreach(renderer.render3D.mesh(mesh, _, Mat4.Identity))
+    renderer.endFrame(world)
+    assert(app.meshDraws.map(_._2.last(13)) == Seq(0f, 0f, 1f, 0f))
   }
 
   test("a cutout material gives its cutoff to the mesh shader and to its own pass of the shadow map") {

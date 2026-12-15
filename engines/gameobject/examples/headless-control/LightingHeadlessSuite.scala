@@ -227,16 +227,106 @@ class LightingHeadlessSuite extends AnyFunSuite {
     } finally scene.app.stop()
   }
 
+  /** A PNG of the ARGB colors `color` gives for each texel. */
+  private def png(width: Int, height: Int)(color: (Int, Int) => Int): Array[Byte] = {
+    val pixels = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    for(y <- 0 until height; x <- 0 until width) pixels.setRGB(x, y, color(x, y))
+    val out = new java.io.ByteArrayOutputStream
+    javax.imageio.ImageIO.write(pixels, "png", out)
+    out.toByteArray
+  }
+
+  /** Steps the scene until the loader is done. */
+  private def await(scene: Lit, loader: sgl.util.Loader[?]): Unit = {
+    var waited = 0
+    while(!loader.isLoaded && waited < 2000) { scene.app.step(1.0 / 60.0); Thread.sleep(2); waited += 1 }
+    assert(loader.value.exists(_.isSuccess), "the image should load")
+  }
+
+  /** The color of the pixel `dx` and `dy` away from the middle of the frame. */
+  private def pixel(frame: CapturedFrame, dx: Int, dy: Int): (Int, Int, Int) = {
+    val i = ((frame.height / 2 + dy) * frame.width + frame.width / 2 + dx) * CapturedFrame.BytesPerPixel
+    (frame.rgba(i) & 0xff, frame.rgba(i + 1) & 0xff, frame.rgba(i + 2) & 0xff)
+  }
+
+  // A square of side 2 facing +Z, with texture coordinates from 0 to `tiles`.
+  private def facing(tiles: Float): Array[Float] = Array(
+    -1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f,
+    1f, 1f, 0f, 0f, 0f, 1f, tiles, 0f,
+    1f, -1f, 0f, 0f, 0f, 1f, tiles, tiles,
+    -1f, -1f, 0f, 0f, 0f, 1f, 0f, tiles
+  )
+
+  test("an image is tiled by a texture that repeats, and stretched from its edge by the others") {
+    // Two texels: red, then green.
+    val image = png(2, 1)((x, _) => if(x == 0) 0xffff0000 else 0xff00ff00)
+    var card: MeshRenderer = null
+    var materials = Vector.empty[Material]
+    var ready = Vector.empty[sgl.util.Loader[?]]
+    var renderer: Renderer = null
+    val scene = lit(Transform3D(position = Vec3(0f, 0f, 2f))) { context => _ =>
+      renderer = context.engine.renderer
+      val textures = Vector(renderer.loadTexture2D(image), renderer.loadTexture2D(image, TextureSampling(repeat = true)))
+      ready = textures.map(renderer.whenReady)
+      materials = textures.map(renderer.createMaterial(_, emissive = 1f))
+      // Four times the image across: with 32-bit indices, which draw the same.
+      val mesh = renderer.createMesh(MeshData.wide(facing(tiles = 4f), Array(0, 1, 2, 0, 2, 3)))
+      card = place(context, mesh, materials(0), Transform3D.Identity).require[MeshRenderer]
+      // Behind the camera, and so not drawn.
+      place(context, mesh, materials(0), Transform3D(position = Vec3(0f, 0f, 8f)))
+    }
+    try {
+      ready.foreach(await(scene, _))
+      val (red, green) = ((255, 0, 0), (0, 255, 0))
+      // In the middle of the first and second texels of the third tile, then
+      // of the first texel of all.
+      val at = Vector(Vec3(0.125f, 0f, 0f), Vec3(0.375f, 0f, 0f), Vec3(-0.875f, 0f, 0f))
+      val clamped = scene.capture()
+      assert(at.map(scene.at(clamped, _)) == Vector(green, green, red))
+      assert(renderer.stats3D.meshes == PassStats3D(1, 2))
+      card.material = materials(1)
+      val tiled = scene.capture()
+      assert(at.map(scene.at(tiled, _)) == Vector(red, green, red))
+    } finally scene.app.stop()
+  }
+
+  test("an image seen small is averaged from its mipmaps, by a texture that reads them") {
+    // A checkerboard of black and white texels.
+    val image = png(64, 64)((x, y) => if((x + y) % 2 == 0) 0xffffffff else 0xff000000)
+    var card: MeshRenderer = null
+    var materials = Vector.empty[Material]
+    var ready = Vector.empty[sgl.util.Loader[?]]
+    // The square is about 18 pixels across: more than three texels to a pixel.
+    val scene = lit(Transform3D(position = Vec3(0f, 0f, 12f))) { context => _ =>
+      val renderer = context.engine.renderer
+      val textures = Vector(
+        renderer.loadTexture2D(image),
+        renderer.loadTexture2D(image, TextureSampling(mipmaps = true)),
+        renderer.loadTexture2D(image, TextureSampling(smooth = true, mipmaps = true)))
+      ready = textures.map(renderer.whenReady)
+      materials = textures.map(renderer.createMaterial(_, emissive = 1f))
+      card = place(context, renderer.createMesh(MeshData(facing(tiles = 1f), Array[Short](0, 1, 2, 0, 2, 3))), materials(0),
+        Transform3D.Identity).require[MeshRenderer]
+    }
+    try {
+      ready.foreach(await(scene, _))
+      def middle(material: Material): Seq[Int] = {
+        card.material = material
+        val frame = scene.capture()
+        for(dy <- -3 to 3; dx <- -3 to 3) yield pixel(frame, dx, dy)._1
+      }
+      val texels = middle(materials(0))
+      assert(texels.forall(c => c == 0 || c == 255) && texels.distinct.size == 2, texels)
+      for(material <- materials.drop(1)) {
+        val averaged = middle(material)
+        assert(averaged.forall(c => (c - 128).abs <= 8), averaged)
+      }
+    } finally scene.app.stop()
+  }
+
   test("a cutout material draws and shadows only where its image is opaque enough") {
     // Two texels: red on the left, and nothing on the right.
-    val image = {
-      val pixels = new java.awt.image.BufferedImage(2, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-      pixels.setRGB(0, 0, 0xffff0000)
-      pixels.setRGB(1, 0, 0x00ff0000)
-      val out = new java.io.ByteArrayOutputStream
-      javax.imageio.ImageIO.write(pixels, "png", out)
-      out.toByteArray
-    }
+    val image = png(2, 1)((x, _) => if(x == 0) 0xffff0000 else 0x00ff0000)
     var card: MeshRenderer = null
     var floor: MeshRenderer = null
     var whole: Material = null
@@ -259,9 +349,7 @@ class LightingHeadlessSuite extends AnyFunSuite {
         .attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 1024, halfExtent = 5f, bias = 0.02f))))
     }
     try {
-      var waited = 0
-      while(!ready.isLoaded && waited < 2000) { scene.app.step(1.0 / 60.0); Thread.sleep(2); waited += 1 }
-      assert(ready.value.exists(_.isSuccess), "the image should load")
+      await(scene, ready)
       val onLeft = Vec3(-0.5f, 1f, 0f)
       val onRight = Vec3(0.5f, 1f, 0f)
       // On the floor, under the shadow of each half, and seen past the card.
@@ -286,7 +374,7 @@ class LightingHeadlessSuite extends AnyFunSuite {
 
       // Out of the shadow cube, a mesh is drawn on the screen alone.
       floor.castsShadow = false
-      card.spatial.local = Transform3D(position = Vec3(0f, 1f, 8f), scale = Vec3(2f, 1f, 2f))
+      card.spatial.local = Transform3D(position = Vec3(0f, 1f, -7f), scale = Vec3(2f, 1f, 2f))
       val _ = scene.capture()
       assert(renderer.stats3D == RenderStats3D(PassStats3D(0, 0), PassStats3D(2, 4)))
     } finally scene.app.stop()
