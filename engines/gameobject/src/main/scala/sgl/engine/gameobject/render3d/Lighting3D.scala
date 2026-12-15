@@ -15,15 +15,16 @@ import sgl.engine.gameobject.spatial3d.GameObject3D
   */
 final case class AmbientLight3D(color: Color = Color.White, intensity: Float = 0.2f)
 
-/** Fog that meshes fade into with their distance from the camera: none up to
+/** Fog that what is drawn in 3D fades into with its distance from the camera: none up to
   * `start` world units away, then more and more of `color` up to `end`, from
-  * where a mesh has that color alone. It is a global of the world, like
+  * where it has that color alone. It is a global of the world, like
   * [[AmbientLight3D]], set the same way, and there is no fog without it.
   *
   * The color is the one seen on the screen, not a light: give it the color of
   * the sky, or of `ClearColor`, for what is far to fade into the background.
   * Its alpha is ignored. The fog works with or without lights. Billboards
-  * and painted drawings are not fogged.
+  * and painted drawings are fogged too, each pixel by its own distance, and
+  * keep how translucent they are.
   */
 final case class Fog3D(color: Color, start: Float, end: Float) {
   require(start.isFinite && start >= 0f, "Fog start must be non-negative and finite")

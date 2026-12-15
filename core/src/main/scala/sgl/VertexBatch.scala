@@ -157,8 +157,15 @@ private[sgl] object VertexBatch {
     * An effect is the source of a function `vec4 effect(vec4 color, vec2 uv, vec2
     * position, vec4 params)` that changes the color. It takes `v_position`, and
     * the parameters in the second column of `u_effect`.
+    *
+    * With `fog`, colors fade into one with the distance of `v_world` from a
+    * point. `u_fog` has the color with, in w, how much of it a unit of distance
+    * adds, then the point with, in w, the distance where it starts. Shapes
+    * that add fade away instead.
     */
-  def fragmentShader(header: String, slots: Int, additive: Boolean = false, effect: Option[String] = None): String = {
+  def fragmentShader(
+      header: String, slots: Int, additive: Boolean = false, effect: Option[String] = None, fog: Boolean = false
+  ): String = {
     // Textures have no mipmaps in use, so naming the level changes nothing, and
     // it lets them be read in a branch.
     val samplers = (0 until slots).map(i => s"uniform sampler2D u_texture$i;").mkString("\n      ")
@@ -171,6 +178,7 @@ private[sgl] object VertexBatch {
       flat in float v_slot;
       $samplers
       ${if(effect.isEmpty) "" else "in vec2 v_position;\n      uniform mat4 u_effect;"}
+      ${if(fog) "in highp vec3 v_world;\n      uniform highp mat4 u_fog;" else ""}
       out vec4 out_color;
       ${effect.getOrElse("")}
 
@@ -181,6 +189,9 @@ private[sgl] object VertexBatch {
         $branches
         vec4 color = texel * v_color;
         ${if(effect.isEmpty) "" else "color = effect(color, v_uv, v_position, u_effect[1]);"}
+        ${if(!fog) "" else s"""highp float fog = clamp((distance(v_world, u_fog[1].xyz) - u_fog[1].w) * u_fog[0].w, 0.0, 1.0);
+        ${if(additive) "color = vec4(mix(color.rgb, u_fog[0].rgb, fog * covers), color.a * (1.0 - fog * (1.0 - covers)));"
+          else "color.rgb = mix(color.rgb, u_fog[0].rgb, fog);"}"""}
         out_color = ${if(additive) "vec4(color.rgb * color.a, color.a * covers)" else "color"};
       }
     """

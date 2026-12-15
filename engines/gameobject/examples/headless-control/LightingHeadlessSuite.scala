@@ -202,6 +202,44 @@ class LightingHeadlessSuite extends AnyFunSuite {
     } finally scene.app.stop()
   }
 
+  test("painted drawings and billboards fade into the fog too, as translucent as they are") {
+    val fog = Color(0.2f, 0.6f, 1f)
+    // Before the fog, halfway into it, and beyond its end, then a translucent one beyond too.
+    val quads = Vector((Vec3(-0.5f, 0f, -2f), Color(1f, 0f, 0f)), (Vec3(0f, 0f, -8f), Color(1f, 0f, 0f)),
+      (Vec3(3f, 0f, -14f), Color(1f, 0f, 0f)), (Vec3(-6.5f, 0f, -14f), Color(1f, 1f, 1f, 0.5f)))
+    var world: World = null
+    val scene = lit(Transform3D.Identity) { context => _ =>
+      world = context.world
+      context.addSystem(Stage.Render, GameSystem("paint") {
+        val draw = summon[GameContext].global[Render3D]
+        for((center, color) <- quads) draw.painted(center) { painter =>
+          val size = 0.1f * -center.z
+          val (r, u) = (painter.right * size, painter.up * size)
+          painter.quad(center - r + u, center + r + u, center + r - u, center - r - u, color)
+        }
+      })
+    }
+    try {
+      def colors(): Vector[(Int, Int, Int)] = {
+        val frame = scene.capture()
+        quads.map(quad => scene.at(frame, quad._1))
+      }
+      def near(a: (Int, Int, Int), b: (Int, Int, Int)): Boolean =
+        (a._1 - b._1).abs <= 3 && (a._2 - b._2).abs <= 3 && (a._3 - b._3).abs <= 3
+      val clear = colors()
+      assert(clear == Vector((255, 0, 0), (255, 0, 0), (255, 0, 0), (128, 128, 128)), clear)
+      world.globals.set(Fog3D(fog, start = 4f, end = 12f))
+      val fogged = colors()
+      assert(fogged(0) == (255, 0, 0), fogged(0))
+      assert(near(fogged(1), (153, 77, 128)), fogged(1))
+      assert(near(fogged(2), (51, 153, 255)), fogged(2))
+      // Half of the fog's color over the black behind it.
+      assert(near(fogged(3), (26, 77, 128)), fogged(3))
+      world.globals.remove[Fog3D]
+      assert(colors() == clear, "the fog should go with its global")
+    } finally scene.app.stop()
+  }
+
   test("a mesh that casts no shadow still receives the shadows of the others") {
     var ball: MeshRenderer = null
     var floor: MeshRenderer = null

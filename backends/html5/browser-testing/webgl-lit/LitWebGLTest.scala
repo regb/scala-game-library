@@ -34,8 +34,10 @@ class LitWebGLTest extends BrowserSuite {
       // The image repeats along the strip instead of ending with its last texel.
       assert(isRed(color("tile-0")) && isRed(color("tile-1-red")) && isGreen(color("tile-1-green")),
         (color("tile-0"), color("tile-1-red"), color("tile-1-green")))
-      val (r, g, b) = color("wall")
-      assert((r - 51).abs <= 2 && (g - 153).abs <= 2 && (b - 255).abs <= 2, (r, g, b))
+      for(inFog <- Vector("wall", "painted")) {
+        val (r, g, b) = color(inFog)
+        assert((r - 51).abs <= 2 && (g - 153).abs <= 2 && (b - 255).abs <= 2, (inFog, r, g, b))
+      }
       // The card alone in the shadow map, and all but the mesh behind the camera on the screen.
       assert(page.console.contains("stats 1 2 4 8"), page.console)
       assert(page.errors.isEmpty, page.errors)

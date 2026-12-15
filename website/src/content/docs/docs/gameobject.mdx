@@ -1130,7 +1130,7 @@ bazel test //engines/gameobject/examples/lit-tabletop:headless-test
 
 #### Fog
 
-A `Fog3D` global fades meshes into a color with their distance from the active camera. There is
+A `Fog3D` global fades what is drawn in 3D into a color with their distance from the active camera. There is
 none up to `start` world units away, then more and more up to `end`, from where a mesh has the
 color of the fog alone. Without the global there is no fog.
 
@@ -1145,7 +1145,8 @@ Set it like `AmbientLight3D`: with `builder.setGlobal` for the whole game, or wi
 colors of lights, so the color of the sky or of `ClearColor` makes what is far fade into the
 background. Alpha is ignored. Fog needs no light and works with the fixed shading too. The
 distance is from the camera's position, so turning the camera changes nothing. Billboards and
-`draw.painted` drawings are not fogged: fade their own colors if they reach into it.
+`draw.painted` drawings are fogged the same way, each pixel by its own distance, and stay as
+translucent as they are.
 
 ### Drawing your own 3D components
 

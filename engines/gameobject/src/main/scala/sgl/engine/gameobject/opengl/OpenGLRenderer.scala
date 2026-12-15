@@ -127,9 +127,11 @@ final class OpenGLRenderer(
   ), positionSize = 2)
   private val paint3D = new PaintProgram(createPaintProgram(
     "3D", "vec3",
-    "uniform mat4 u_viewProjection;",
-    "u_viewProjection * vec4(a_position, 1.0)",
-    "a_color"
+    // The fog of the scene is by the distance of each fragment.
+    "uniform mat4 u_viewProjection;\n      out highp vec3 v_world;",
+    "u_viewProjection * vec4(a_position, 1.0);\n        v_world = a_position",
+    "a_color",
+    fog = true
   ), positionSize = 3)
   private val mvpLocation: GLUniformLocation = requireUniform(program, "u_mvp")
   private val modelLocation: GLUniformLocation = requireUniform(program, "u_model")
@@ -144,6 +146,7 @@ final class OpenGLRenderer(
   private val shadowMapLocation: GLUniformLocation = requireUniform(program, "u_shadowMap")
   private val fogLocation: GLUniformLocation = requireUniform(program, "u_fog")
   private val viewProjection3DLocation: GLUniformLocation = requireUniform(paint3D.program, "u_viewProjection")
+  private val fog3DLocation: GLUniformLocation = requireUniform(paint3D.program, "u_fog")
   private val placementLocation: GLUniformLocation = requireUniform(paint2D.program, "u_placement")
   // An effect is another program over the same vertices.
   private final class EffectProgram(val program: GLProgram) {
@@ -953,7 +956,7 @@ final class OpenGLRenderer(
         GL.uniformMatrix4fv(pointPositionsLocation, transpose = false, pointPositions)
         GL.uniformMatrix4fv(pointColorsLocation, transpose = false, pointColors)
       }
-      setFog(world.globals.getOption[Fog3D], placed)
+      meshFogSet = setFog(fogLocation, meshFogSet, world.globals.getOption[Fog3D], placed)
       shadowMap.foreach { case (target, pass) =>
         GL.uniformMatrix4fv(lightViewProjectionLocation, transpose = false, pass.lightViewProjection.values)
         bindUnit(ShadowMapUnit, target.texture)
@@ -992,6 +995,7 @@ final class OpenGLRenderer(
       try {
         paintWith(paint3D, vertexArray, buffer) { batch =>
           GL.uniformMatrix4fv(viewProjection3DLocation, transpose = false, viewProjection.values)
+          paintFogSet = setFog(fog3DLocation, paintFogSet, world.globals.getOption[Fog3D], placed)
           val painter = new WorldPainter(batch, position, column(0).normalized, column(1).normalized)
           farthestFirst.foreach(_.draw(painter))
         }
@@ -1418,15 +1422,18 @@ final class OpenGLRenderer(
     result
   }
 
-  // The fog of the mesh shader: its color with, in w, how much of it a unit of
-  // distance adds, then the camera's position with, in w, where it starts.
-  // The program starts with zeros, which is no fog.
+  // The fog of the programs that draw in 3D: its color with, in w, how much of
+  // it a unit of distance adds, then the camera's position with, in w, where
+  // it starts. A program starts with zeros, which is no fog.
   private val fogValues = new Array[Float](16)
-  private var fogSet = false
+  // Whether the mesh program, and the one of painted drawings, have a fog.
+  private var meshFogSet = false
+  private var paintFogSet = false
 
-  // Called with the mesh program in use. Without fog, nothing is sent again
-  // once the program knows.
-  private def setFog(fog: Option[Fog3D], camera: Array[Float]): Unit = fog match {
+  // Called with the program of `location` in use: gives it the fog, and
+  // returns whether it has one. Without fog, nothing is sent again once the
+  // program knows.
+  private def setFog(location: GLUniformLocation, wasSet: Boolean, fog: Option[Fog3D], camera: Array[Float]): Boolean = fog match {
     case Some(Fog3D(color, start, end)) =>
       fogValues(0) = color.red
       fogValues(1) = color.green
@@ -1436,14 +1443,14 @@ final class OpenGLRenderer(
       fogValues(5) = camera(13)
       fogValues(6) = camera(14)
       fogValues(7) = start
-      GL.uniformMatrix4fv(fogLocation, transpose = false, fogValues)
-      fogSet = true
+      GL.uniformMatrix4fv(location, transpose = false, fogValues)
+      true
     case None =>
-      if(fogSet) {
+      if(wasSet) {
         java.util.Arrays.fill(fogValues, 0f)
-        GL.uniformMatrix4fv(fogLocation, transpose = false, fogValues)
-        fogSet = false
+        GL.uniformMatrix4fv(location, transpose = false, fogValues)
       }
+      false
   }
 
   // Runs `draw` with the mesh, its material and its texture once they are
@@ -2004,7 +2011,10 @@ final class OpenGLRenderer(
   }
 
   // Colored or textured shapes, in 2D or 3D depending on their positions.
-  private def createPaintProgram(name: String, positionType: String, uniforms: String, projected: String, color: String, effect: Option[String] = None): GLProgram = {
+  private def createPaintProgram(
+      name: String, positionType: String, uniforms: String, projected: String, color: String,
+      effect: Option[String] = None, fog: Boolean = false
+  ): GLProgram = {
     val vertexShaderSource = GL.ShaderHeader + s"""
 
       // In fixed places, since effects share the vertex arrays.
@@ -2025,7 +2035,7 @@ final class OpenGLRenderer(
       }
     """
 
-    val fragmentShaderSource = VertexBatch.fragmentShader(GL.ShaderHeader, textureSlots, additive = true, effect)
+    val fragmentShaderSource = VertexBatch.fragmentShader(GL.ShaderHeader, textureSlots, additive = true, effect, fog)
 
     val vertexShader = compileShader(GL.VertexShader, vertexShaderSource)
     val fragmentShader = compileShader(GL.FragmentShader, fragmentShaderSource)

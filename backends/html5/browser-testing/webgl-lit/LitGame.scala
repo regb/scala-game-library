@@ -10,7 +10,7 @@ import _root_.sgl.util.Loader
 
 /** A floor under a tilted sun, seen from above. Over it, a card whose right
   * half is cut out of its image, and a strip that tiles its image twice.
-  * Far behind, a wall that is all in the fog.
+  * Far behind, a wall and a painted quad that are all in the fog.
   *
   * Once drawn, it writes to the console where the points of `Points` are on
   * the canvas, then what the frame drew.
@@ -31,7 +31,8 @@ trait LitGame extends OpenGLGameObjectApp {
     "tile-0" -> Vec3(-2.875f, 1f, 0f),
     "tile-1-red" -> Vec3(-2.375f, 1f, 0f),
     "tile-1-green" -> Vec3(-2.125f, 1f, 0f),
-    "wall" -> Vec3(0f, -11.9f, -31.2f)
+    "wall" -> Vec3(0f, -11.9f, -31.2f),
+    "painted" -> Vec3(9f, -11.9f, -31.2f)
   )
 
   // A square in the XZ plane facing +Y, with texture coordinates up to `tiles`.
@@ -81,6 +82,12 @@ trait LitGame extends OpenGLGameObjectApp {
 
       var frames = 0
       context.addSystem(Stage.Render, GameSystem("report") {
+        // A red quad facing the screen, as far in the fog as the wall beside it.
+        val center = Vec3(9f, -11.9f, -31.2f)
+        summon[GameContext].global[Render3D].painted(center) { painter =>
+          val (r, u) = (painter.right * 3f, painter.up * 3f)
+          painter.quad(center - r + u, center + r + u, center + r - u, center - r - u, Color(1f, 0f, 0f))
+        }
         frames += 1
         if(frames == 3) {
           val view = camera.view(summon[GameContext].global[ScreenSize].size)
