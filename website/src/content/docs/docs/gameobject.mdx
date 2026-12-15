@@ -1022,6 +1022,16 @@ with shadows draws every mesh twice, so measure on the slowest device you target
 resolution of 512 or 1024, and let players switch shadows off. Setting `shadows` to `None`, or
 switching the sun off, frees the map.
 
+A mesh can be left out of the map and still receive the shadows of the others: set `castsShadow`
+to false on its `MeshRenderer`, or pass `castsShadow = false` to `draw.mesh`. Do so for what
+shadows nothing that is seen, such as the ground, a backdrop or distant scenery: it is then drawn
+once a frame instead of twice.
+
+```scala
+context.spawn3D("Ridge", Transform3D(position = Vec3(0f, 0f, -80f)))
+  .attach(new MeshRenderer(_, ridge, rock, castsShadow = false))
+```
+
 Not supported: shadows from point lights, more than one sun, a shadow volume fitted to the view
 or cascades over long distances, specular highlights and other physically based inputs,
 translucent meshes, and lighting of `draw.painted` drawings, which are never lit. A surface lit
@@ -1034,6 +1044,25 @@ The lit tabletop example toggles its shadows with S, its lamps with L and its su
 bazel run //engines/gameobject/examples/lit-tabletop:desktop-lwjgl
 bazel test //engines/gameobject/examples/lit-tabletop:headless-test
 ```
+
+#### Fog
+
+A `Fog3D` global fades meshes into a color with their distance from the active camera. There is
+none up to `start` world units away, then more and more up to `end`, from where a mesh has the
+color of the fog alone. Without the global there is no fog.
+
+```scala
+val sky = Color(0.98f, 0.82f, 0.7f)
+context.setGlobal(ClearColor(sky))
+context.setGlobal(Fog3D(sky, start = 40f, end = 160f))
+```
+
+Set it like `AmbientLight3D`: with `builder.setGlobal` for the whole game, or with
+`context.setGlobal` for a scene. The color is the one shown on the screen, unlike the linear
+colors of lights, so the color of the sky or of `ClearColor` makes what is far fade into the
+background. Alpha is ignored. Fog needs no light and works with the fixed shading too. The
+distance is from the camera's position, so turning the camera changes nothing. Billboards and
+`draw.painted` drawings are not fogged: fade their own colors if they reach into it.
 
 ### Drawing your own 3D components
 

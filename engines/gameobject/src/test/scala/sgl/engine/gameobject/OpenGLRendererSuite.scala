@@ -9,7 +9,7 @@ import sgl.assets.{AssetChange, AssetFactory, AssetReloadHub, BinaryAsset, Drawa
 import sgl.engine.gameobject.opengl.OpenGLRenderer
 import sgl.engine.gameobject.spatial2d._
 import sgl.engine.gameobject.render2d.{Camera2D, Painter2D, Render2DModule, SpriteRenderSystem, SpriteRenderer, SpriteVisual, Text2D, Texture2D, TileQuad, Tilemap, TilemapRenderSystem}
-import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, MeshData, PointLight3D, Render3DModule, ShadowMap3D}
+import sgl.engine.gameobject.render3d.{AmbientLight3D, Camera3D, DirectionalLight3D, Fog3D, MeshData, PointLight3D, Render3DModule, ShadowMap3D}
 import sgl.engine.gameobject.spatial3d._
 import sgl.geometry.{Mat4, Vec2, Vec3}
 import sgl.util.{DefaultLoader, Loader, LoggingProvider}
@@ -480,13 +480,45 @@ class OpenGLRendererSuite extends AnyFunSuite {
     /** The matrices set for the mesh on the screen, since the draw before it,
       * into the shadow map if any.
       */
-    def frame(): Vector[Vector[Float]] = {
+    def frame(castsShadow: Boolean = true): Vector[Vector[Float]] = {
       app.meshDraws.clear()
       renderer.beginFrame(world)
-      renderer.render3D.mesh(mesh, material, Mat4.translation(0f, 0f, -5f))
+      renderer.render3D.mesh(mesh, material, Mat4.translation(0f, 0f, -5f), castsShadow)
       renderer.endFrame(world)
       app.meshDraws.last._2
     }
+  }
+
+  test("fog is given to the mesh shader with the camera's position, and taken back once when it goes") {
+    val scene = new MeshScene
+    import scene.{frame, world}
+    assert(frame().size == 3)
+    world.index[Camera3D].foreach(_.spatial.local = Transform3D(position = Vec3(1f, 2f, 3f)))
+    world.globals.set(Fog3D(Color(0.5f, 0.25f, 1f), start = 10f, end = 30f))
+    val fogged = frame()
+    assert(fogged.size == 4)
+    // The color and the fog added by a unit of distance, then the camera and the start.
+    assert(fogged(0).take(8) == Vector(0.5f, 0.25f, 1f, 1f / 20f, 1f, 2f, 3f, 10f))
+    world.globals.remove[Fog3D]
+    val cleared = frame()
+    assert(cleared.size == 4 && cleared(0).forall(_ == 0f))
+    assert(frame().size == 3)
+
+    intercept[IllegalArgumentException](Fog3D(Color.White, start = 5f, end = 5f))
+    intercept[IllegalArgumentException](Fog3D(Color.White, start = -1f, end = 5f))
+  }
+
+  test("a mesh that casts no shadow is left out of the shadow map and still drawn with it") {
+    val scene = new MeshScene
+    import scene.{app, frame, spawn}
+    spawn("sun").attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 10f, bias = 0.2f))))
+    val _ = frame()
+    assert(app.meshDraws.size == 2)
+    val lit = frame(castsShadow = false)
+    // Drawn on the screen alone, with the bias of the map it receives from:
+    // the lights come after the matrix of the map, which nothing was drawn into.
+    assert(app.meshDraws.size == 1 && scala.math.abs(lit(1)(11) - 0.01f) < 1e-6f)
+    assert(app.depthTargets.size == 1)
   }
 
   test("meshes are lit by the scene while it has an active light, by the point lights closest to the camera") {

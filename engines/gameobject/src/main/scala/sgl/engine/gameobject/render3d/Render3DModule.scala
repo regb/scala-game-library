@@ -19,7 +19,7 @@ object MeshRenderSystem extends GameSystem {
 
   def submit(world: World, draw: Render3D): Unit =
     world.index[MeshRenderer].foreach { renderer =>
-      draw.mesh(renderer.mesh, renderer.material, renderer.spatial.globalMatrix)
+      draw.mesh(renderer.mesh, renderer.material, renderer.spatial.globalMatrix, renderer.castsShadow)
     }
 }
 

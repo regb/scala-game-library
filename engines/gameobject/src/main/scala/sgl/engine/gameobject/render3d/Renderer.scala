@@ -57,10 +57,16 @@ final class Camera3D(
 }
 
 
+/** Draws a mesh where its object is. With `castsShadow` off it is left out of
+  * the shadow map of the sun: it casts no shadow and still receives those of
+  * the others. Turn it off for what is too far or too flat to shadow anything
+  * seen, such as a backdrop or the ground.
+  */
 final class MeshRenderer(
     obj: GameObject3D,
     var mesh: Mesh,
-    var material: Material
+    var material: Material,
+    var castsShadow: Boolean = true
 ) extends ComponentOf(obj) with Rendered3D {
   val spatial: Spatial3D = obj.spatial
 }

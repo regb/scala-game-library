@@ -121,6 +121,7 @@ final class OpenGLRenderer(
   private val pointColorsLocation: GLUniformLocation = requireUniform(program, "u_pointColors")
   private val lightViewProjectionLocation: GLUniformLocation = requireUniform(program, "u_lightViewProjection")
   private val shadowMapLocation: GLUniformLocation = requireUniform(program, "u_shadowMap")
+  private val fogLocation: GLUniformLocation = requireUniform(program, "u_fog")
   private val viewProjection3DLocation: GLUniformLocation = requireUniform(paint3D.program, "u_viewProjection")
   private val placementLocation: GLUniformLocation = requireUniform(paint2D.program, "u_placement")
   // An effect is another program over the same vertices.
@@ -299,14 +300,14 @@ final class OpenGLRenderer(
       queue2D += Queued2D(screen = true, order.toFloat, draw)
   }
 
-  private final case class QueuedMesh(mesh: Mesh, material: Material, transform: Mat4)
+  private final case class QueuedMesh(mesh: Mesh, material: Material, transform: Mat4, castsShadow: Boolean)
   private final case class Painted3D(at: Vec3, draw: Painter3D => Unit)
   private val queueMeshes = mutable.ArrayBuffer.empty[QueuedMesh]
   private val queue3D = mutable.ArrayBuffer.empty[Painted3D]
 
   override val render3D: Render3D = new Render3D {
-    override def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit =
-      queueMeshes += QueuedMesh(mesh, material, transform)
+    override def mesh(mesh: Mesh, material: Material, transform: Mat4, castsShadow: Boolean): Unit =
+      queueMeshes += QueuedMesh(mesh, material, transform, castsShadow)
     override def painted(at: Vec3)(draw: Painter3D => Unit): Unit =
       queue3D += Painted3D(at, draw)
   }
@@ -881,6 +882,7 @@ final class OpenGLRenderer(
         GL.uniformMatrix4fv(pointPositionsLocation, transpose = false, pointPositions)
         GL.uniformMatrix4fv(pointColorsLocation, transpose = false, pointColors)
       }
+      setFog(world.globals.getOption[Fog3D], placed)
       shadowMap.foreach { case (target, pass) =>
         GL.uniformMatrix4fv(lightViewProjectionLocation, transpose = false, pass.lightViewProjection.values)
         bindUnit(ShadowMapUnit, target.texture)
@@ -1329,10 +1331,38 @@ final class OpenGLRenderer(
     result
   }
 
+  // The fog of the mesh shader: its color with, in w, how much of it a unit of
+  // distance adds, then the camera's position with, in w, where it starts.
+  // The program starts with zeros, which is no fog.
+  private val fogValues = new Array[Float](16)
+  private var fogSet = false
+
+  // Called with the mesh program in use. Without fog, nothing is sent again
+  // once the program knows.
+  private def setFog(fog: Option[Fog3D], camera: Array[Float]): Unit = fog match {
+    case Some(Fog3D(color, start, end)) =>
+      fogValues(0) = color.red
+      fogValues(1) = color.green
+      fogValues(2) = color.blue
+      fogValues(3) = 1f / (end - start)
+      fogValues(4) = camera(12)
+      fogValues(5) = camera(13)
+      fogValues(6) = camera(14)
+      fogValues(7) = start
+      GL.uniformMatrix4fv(fogLocation, transpose = false, fogValues)
+      fogSet = true
+    case None =>
+      if(fogSet) {
+        java.util.Arrays.fill(fogValues, 0f)
+        GL.uniformMatrix4fv(fogLocation, transpose = false, fogValues)
+        fogSet = false
+      }
+  }
+
   // Runs `draw` with the mesh, its material and its texture once they are
   // ready. A texture that is still loading, or was released, draws nothing.
   private def withReadyMesh(drawing: QueuedMesh)(draw: (MeshReady, GLMaterial, GLTexture) => Unit): Unit = {
-    val QueuedMesh(mesh, materialHandle, _) = drawing
+    val QueuedMesh(mesh, materialHandle, _, _) = drawing
     if(mesh.id < 0 || mesh.id >= meshes.size) return
     if(materialHandle.id < 0 || materialHandle.id >= materials.size) return
 
@@ -1550,7 +1580,7 @@ final class OpenGLRenderer(
       GL.useProgram(shadow.program)
       GL.uniformMatrix4fv(shadow.lightViewProjection, transpose = false, pass.lightViewProjection.values)
       queueMeshes.foreach { drawing =>
-        withReadyMesh(drawing) { (ready, _, _) =>
+        if(drawing.castsShadow) withReadyMesh(drawing) { (ready, _, _) =>
           GL.uniformMatrix4fv(shadow.model, transpose = false, drawing.transform.values)
           GL.bindVertexArray(ready.vao)
           GL.drawElements(GL.Triangles, ready.indexCount, GL.UnsignedShortType, 0L)
@@ -1671,6 +1701,9 @@ final class OpenGLRenderer(
       uniform highp mat4 u_pointPositions;
       uniform mat4 u_pointColors;
       uniform highp sampler2D u_shadowMap;
+      // The fog's color with, in w, how much of it a unit of distance adds,
+      // 0 without fog; the camera's position with, in w, where the fog starts.
+      uniform highp mat4 u_fog;
 
       // The slope of a surface to the sun beyond which its depth bias stops
       // growing, about 84 degrees, where the sun lights it at a tenth.
@@ -1735,7 +1768,7 @@ final class OpenGLRenderer(
         vec3 tint = u_region[2].rgb;
         if (u_lit) {
           vec3 light = max(vec3(u_emissive), sceneLight(normal));
-          out_color = vec4(toSrgb(toLinear(color) * tint * light), 1.0);
+          color = toSrgb(toLinear(color) * tint * light);
         } else {
           vec3 light_dir = normalize(vec3(-0.5, 0.4, 1.0));
           float diffuse = max(dot(normal, light_dir), 0.0);
@@ -1743,8 +1776,11 @@ final class OpenGLRenderer(
           // Images are sRGB and the base color was made linear. A white base
           // color leaves the image as it is.
           if (any(notEqual(tint, vec3(1.0)))) color = toSrgb(toLinear(color) * tint);
-          out_color = vec4(color * light, 1.0);
+          color *= light;
         }
+        // Over the color as it is shown, so that all of the fog is its color.
+        highp float fog = clamp((distance(v_world, u_fog[1].xyz) - u_fog[1].w) * u_fog[0].w, 0.0, 1.0);
+        out_color = vec4(mix(color, u_fog[0].rgb, fog), 1.0);
       }
     """)
 

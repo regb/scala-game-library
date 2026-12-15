@@ -152,6 +152,81 @@ class LightingHeadlessSuite extends AnyFunSuite {
     } finally scene.app.stop()
   }
 
+  test("fog takes meshes over with their distance from the camera, with and without lights") {
+    val fog = Color(0.2f, 0.6f, 1f)
+    val depths = Vector(2f, 6f, 10f, 14f)
+    var world: World = null
+    val scene = lit(Transform3D.Identity) { context => material =>
+      world = context.world
+      val mesh = context.engine.renderer.createMesh(square)
+      // Facing the camera, side by side around its axis, farther and farther.
+      depths.zipWithIndex.foreach { case (depth, i) =>
+        val x = (i - 1.5f) * 0.25f * depth
+        place(context, mesh, material, Transform3D(position = Vec3(x, 0f, -depth),
+          rotation = Quaternion.rotationX(scala.math.Pi.toFloat / 2f), scale = Vec3.One * (0.2f * depth)))
+      }
+    }
+    try {
+      def colors(): Vector[(Int, Int, Int)] = {
+        val frame = scene.capture()
+        depths.zipWithIndex.map { case (depth, i) => scene.at(frame, Vec3((i - 1.5f) * 0.25f * depth, 0f, -depth)) }
+      }
+      def near(a: (Int, Int, Int), b: (Int, Int, Int), by: Int = 3): Boolean =
+        (a._1 - b._1).abs <= by && (a._2 - b._2).abs <= by && (a._3 - b._3).abs <= by
+      val shown = (51, 153, 255)
+      def check(): Unit = {
+        world.globals.remove[Fog3D]
+        val clear = colors()
+        world.globals.set(Fog3D(fog, start = 4f, end = 12f))
+        val fogged = colors()
+        // Before the start as without fog, and past the end the fog alone.
+        assert(near(fogged(0), clear(0), by = 0), s"${fogged(0)} instead of ${clear(0)}")
+        assert(near(fogged(3), shown), s"${fogged(3)}")
+        // A quarter and three quarters of the way between the two.
+        def mixed(color: (Int, Int, Int), amount: Float): (Int, Int, Int) = {
+          def channel(from: Int, to: Int): Int = (from + (to - from) * amount).round
+          (channel(color._1, shown._1), channel(color._2, shown._2), channel(color._3, shown._3))
+        }
+        // The squares are off the camera's axis, a little farther than deep.
+        def amount(i: Int): Float = {
+          val depth = depths(i)
+          val away = Vec3((i - 1.5f) * 0.25f * depth, 0f, -depth).length
+          scala.math.min(1f, scala.math.max(0f, (away - 4f) / 8f))
+        }
+        assert(near(fogged(1), mixed(clear(1), amount(1))), s"${fogged(1)} from ${clear(1)}")
+        assert(near(fogged(2), mixed(clear(2), amount(2))), s"${fogged(2)} from ${clear(2)}")
+      }
+      check()
+      world.globals.set(AmbientLight3D(Color(1f, 0.8f, 0.6f), intensity = 0.5f))
+      check()
+    } finally scene.app.stop()
+  }
+
+  test("a mesh that casts no shadow still receives the shadows of the others") {
+    var ball: MeshRenderer = null
+    var floor: MeshRenderer = null
+    val scene = lit(Transform3D.lookAt(Vec3(0f, 5f, 5f), Vec3.Zero)) { context => material =>
+      val renderer = context.engine.renderer
+      floor = place(context, renderer.createMesh(square), material, Transform3D(scale = Vec3(6f, 1f, 6f))).require[MeshRenderer]
+      ball = place(context, renderer.createMesh(MeshPrimitives.sphere(24, 12)), material,
+        Transform3D(position = Vec3(0f, 1f, 0f), scale = Vec3(0.5f, 0.5f, 0.5f))).require[MeshRenderer]
+      context.setGlobal(AmbientLight3D(intensity = 0.2f))
+      context.spawn3D("Sun", overhead)
+        .attach(new DirectionalLight3D(_, shadows = Some(ShadowMap3D(resolution = 512, halfExtent = 4f, bias = 0.02f))))
+    }
+    try {
+      val below = Vec3.Zero
+      val shadowed = scene.capture()
+      // The floor shadows nothing seen: without it in the map, the frame is the same.
+      floor.castsShadow = false
+      assert(scene.capture().rgba.sameElements(shadowed.rgba), "a floor that casts no shadow should still receive the ball's")
+      ball.castsShadow = false
+      val open = scene.capture()
+      assert(brightness(scene.at(open, below)) - brightness(scene.at(shadowed, below)) > 3 * 100,
+        s"${scene.at(shadowed, below)} in the shadow, ${scene.at(open, below)} without")
+    } finally scene.app.stop()
+  }
+
   test("of more point lights than a frame uses, the ones closest to the camera light it") {
     val xs = Vector(-4f, -2f, 0f, 2f, 4f)
     var lamps = Vector.empty[PointLight3D]

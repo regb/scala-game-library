@@ -16,9 +16,10 @@ import sgl.geometry.{Mat4, Vec2, Vec3}
   */
 trait Render3D {
   /** Submits a mesh, placed in the world by `transform`. This is how to draw
-    * many meshes without an object for each.
+    * many meshes without an object for each. Without `castsShadow`, it is
+    * left out of the shadow map and still receives shadows.
     */
-  def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit
+  def mesh(mesh: Mesh, material: Material, transform: Mat4, castsShadow: Boolean = true): Unit
 
   /** Submits a drawing made of points in world units, such as particles, a
     * trail or a marker. Drawings can be translucent: they are drawn from the
@@ -39,7 +40,7 @@ trait Render3D {
 object Render3D {
   /** Accepts drawings and drops them, for an engine that draws nothing. */
   object Discard extends Render3D {
-    override def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit = ()
+    override def mesh(mesh: Mesh, material: Material, transform: Mat4, castsShadow: Boolean): Unit = ()
     override def painted(at: Vec3)(draw: Painter3D => Unit): Unit = ()
   }
 }

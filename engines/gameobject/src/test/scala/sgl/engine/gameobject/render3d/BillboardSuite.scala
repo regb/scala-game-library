@@ -70,7 +70,7 @@ class BillboardSuite extends AnyFunSuite {
     standee.color = Color(1f, 0f, 0f)
     var submitted = Vector.empty[(Vec3, Texture2D, Vec2, Color, Billboard.Frame)]
     BillboardRenderSystem.submit(scene.world, new Render3D {
-      override def mesh(mesh: Mesh, material: Material, transform: Mat4): Unit = ()
+      override def mesh(mesh: Mesh, material: Material, transform: Mat4, castsShadow: Boolean): Unit = ()
       override def painted(at: Vec3)(draw: Painter3D => Unit): Unit = ()
       override def billboard(at: Vec3, texture: Texture2D, size: Vec2, color: Color, frame: Billboard.Frame): Unit =
         submitted :+= ((at, texture, size, color, frame))

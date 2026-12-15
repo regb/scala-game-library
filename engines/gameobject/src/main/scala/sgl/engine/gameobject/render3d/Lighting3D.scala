@@ -15,6 +15,21 @@ import sgl.engine.gameobject.spatial3d.GameObject3D
   */
 final case class AmbientLight3D(color: Color = Color.White, intensity: Float = 0.2f)
 
+/** Fog that meshes fade into with their distance from the camera: none up to
+  * `start` world units away, then more and more of `color` up to `end`, from
+  * where a mesh has that color alone. It is a global of the world, like
+  * [[AmbientLight3D]], set the same way, and there is no fog without it.
+  *
+  * The color is the one seen on the screen, not a light: give it the color of
+  * the sky, or of `ClearColor`, for what is far to fade into the background.
+  * Its alpha is ignored. The fog works with or without lights. Billboards
+  * and painted drawings are not fogged.
+  */
+final case class Fog3D(color: Color, start: Float, end: Float) {
+  require(start.isFinite && start >= 0f, "Fog start must be non-negative and finite")
+  require(end.isFinite && end > start, "Fog end must be finite and beyond its start")
+}
+
 /** A sun: light from far away along its object's local -Z, like the view of a
   * [[Camera3D]], which parents rotate too. Its position only places the shadow
   * volume.
@@ -51,7 +66,9 @@ object PointLight3D {
   val MaxActive: Int = 4
 }
 
-/** Shadows of a [[DirectionalLight3D]], cast and received by the meshes.
+/** Shadows of a [[DirectionalLight3D]], cast and received by the meshes. A
+  * mesh drawn with `castsShadow` off, as a [[MeshRenderer]] can be, still
+  * receives them.
   *
   * Only what is inside a cube around the light's object takes part: a cube of
   * `halfExtent` world units from its middle to each face, with a face toward
