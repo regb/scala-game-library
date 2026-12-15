@@ -16,6 +16,7 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import sgl.ads.AdObserver
 import sgl.ads.AdsProvider
 import sgl.ads.ConsentAds
+import sgl.ads.ConsentProbe
 import sgl.ads.ObservableAds
 import com.google.android.ump.ConsentForm
 import com.google.android.ump.ConsentInformation
@@ -119,6 +120,13 @@ class AndroidAdMobAds(
         if (!destroyed && !activity.isDestroyed) {
             UserMessagingPlatform.showPrivacyOptionsForm(activity) { onClosed.apply(it?.errorCode ?: 0) }
         }
+    }
+
+    override fun probeConsentRequest(onResult: Function1<ConsentProbe, BoxedUnit>): Boolean {
+        if (destroyed) return false
+        val context = activity.applicationContext
+        Thread({ onResult.apply(ConsentProbeRequest(context).run()) }, "sgl-consent-probe").start()
+        return true
     }
 
     /** Automatic on Activity destruction; may also be called earlier by the owner. */
