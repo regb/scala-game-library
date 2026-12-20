@@ -25,6 +25,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://libsgl.com/og-image.png' } },
       ],
       customCss: ['./src/styles/custom.css'],
+      routeMiddleware: './src/routeData.ts',
       // /llms.txt, /llms-full.txt, /llms-small.txt, and /_llms-txt/<set>.txt for coding agents.
       plugins: [
         starlightLlmsTxt({

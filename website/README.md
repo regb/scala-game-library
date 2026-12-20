@@ -23,7 +23,11 @@ To generate Scaladoc locally (published at `/api/` by CI):
 bazel build //website:scaladoc
 cp -rL bazel-bin/website/scaladoc website/dist/api
 chmod -R u+w website/dist/api
+(cd website && node scripts/scaladoc-seo.mjs dist/api https://libsgl.com/api)
 ```
+
+The last step gives each Scaladoc page a canonical URL, a title, and a description, and
+writes `dist/api/sitemap.xml`, which `public/robots.txt` lists next to the Astro sitemap.
 
 The site is static. `.github/workflows/website.yml` deploys it to the `libsgl`
 Cloudflare Pages project: `master` goes to https://libsgl.com, and pull requests

@@ -86,6 +86,9 @@ jobs:
           cp -rL bazel-bin/website/scaladoc website/dist/api
           chmod -R u+w website/dist/api
 
+      - name: Add search metadata and a sitemap to the Scaladoc
+        run: node scripts/scaladoc-seo.mjs dist/api https://libsgl.com/api
+
       # master deploys to production; other branches get a preview URL.
       # Pull requests from forks have no access to the secrets and skip this.
       - name: Deploy to Cloudflare Pages
