@@ -56,7 +56,11 @@ class GameLoop(val app: BaseMainActivity, val gameApp: ProxiedGameApp): Runnable
                     val frameCanvas = captureBitmap?.let(::Canvas) ?: canvas
 
                     try {
-                        gameApp.update(dt, AndroidCanvasProxy(frameCanvas))
+                        // Input from the UI thread first, then the frame, never alongside each other.
+                        synchronized(app.frameLock) {
+                            app.runFrameTasks()
+                            gameApp.update(dt, AndroidCanvasProxy(frameCanvas))
+                        }
                         if(captureBitmap != null) {
                             canvas.drawBitmap(captureBitmap, 0f, 0f, null)
                             gameApp.completeFrameCaptureForPlatform(

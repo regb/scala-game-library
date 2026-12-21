@@ -91,6 +91,16 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
     var gameLoop: GameLoop? = null
     var gameLoopThread: Thread? = null
 
+    /** Canvas mode: the game loop updates the game holding frameLock, and runs frameTasks (the
+     *  input that came on the UI thread) first, so input and update never overlap. */
+    internal val frameLock = Any()
+    private val frameTasks = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+
+    /** Runs the queued input; the caller holds frameLock, the game is started. */
+    internal fun runFrameTasks() {
+        while (true) (frameTasks.poll() ?: return).run()
+    }
+
     var gameView: GameView? = null
 
     var gameApp: ProxiedGameApp? = null
@@ -120,7 +130,9 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
 
         if (useOpenGL) glLoop = OpenGLLoop(this)
         gameView = GameView(this, null)
-        touches = AndroidInputListener(this, glLoop)
+        val gl = glLoop
+        val dispatch: (Runnable) -> Unit = if (gl != null) gl::dispatch else { task -> frameTasks.add(task) }
+        touches = AndroidInputListener(this, dispatch)
         gameView?.setOnTouchListener(touches)
         setGameContentView(gameView!!)
 
@@ -283,7 +295,7 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
 
         // TODO: maybe the lifecycle resume event should be more precise and take into account
         //       things like surfaceReady and focus flags.
-        if (!useOpenGL && applicationStarted) gameApp?.resume()
+        if (!useOpenGL && applicationStarted) synchronized(frameLock) { gameApp?.resume() }
     }
 
     override fun onPause() {
@@ -304,9 +316,14 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
         }
 
         stopGameLoop()
+        if (!useOpenGL) synchronized(frameLock) {
+            // The input that came after the last frame, then up for the fingers still down.
+            if (applicationStarted) runFrameTasks() else frameTasks.clear()
+            touches.releaseTouches()
+        }
         (platformProxy?.schedulerProxy() as? AndroidSchedulerProxy)?.pause()
 
-        if (useOpenGL) glLoop!!.pause() else if (applicationStarted) gameApp?.pause()
+        if (useOpenGL) glLoop!!.pause() else if (applicationStarted) synchronized(frameLock) { gameApp?.pause() }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -329,7 +346,7 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
 
     private fun dispatchBackToGame(): Boolean =
         glLoop?.sync { `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back) }
-            ?: `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back)
+            ?: synchronized(frameLock) { `Input$`.`MODULE$`.inputProcessor().systemAction(AndroidSystemActions.Back) }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {

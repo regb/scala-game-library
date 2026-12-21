@@ -51,4 +51,30 @@ class AndroidTouchTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun withADispatcherTouchesReachTheGameOnlyWhenTheQueueRuns() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val view = View(controller.get())
+        val queue = ArrayList<Runnable>()
+        val listener = AndroidInputListener(controller.get()) { task -> queue.add(task) }
+        val input = `Input$`.`MODULE$`
+        val event = MotionEvent.obtain(0L, 5L, MotionEvent.ACTION_DOWN, 7f, 9f, 0)
+        try {
+            assertTrue(listener.onTouch(view, event))
+        } finally {
+            event.recycle()
+        }
+        try {
+            // Canvas mode: the game loop runs the queue at its next frame, not the UI thread now.
+            assertFalse(input.isTouched(0))
+            assertEquals(1, queue.size)
+            queue.forEach { it.run() }
+            assertTrue(input.isTouched(0))
+            assertEquals(7, input.touchX(0))
+        } finally {
+            listener.releaseTouches()
+            controller.pause().stop().destroy()
+        }
+    }
 }

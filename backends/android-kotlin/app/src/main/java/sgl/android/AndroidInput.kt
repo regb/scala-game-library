@@ -18,7 +18,10 @@ internal fun gameKey(code: Int): ProxyKey? = when (code) {
     else -> null
 }
 
-class AndroidInputListener internal constructor(context: Context, private val loop: OpenGLLoop?): View.OnTouchListener {
+/** Touches come on the UI thread; `dispatch` runs their delivery on the game's thread (the GLES
+ *  thread, or the canvas game loop at its next frame), so the game never sees input while it
+ *  updates. Without one (tests), they are delivered at once. */
+class AndroidInputListener internal constructor(context: Context, private val dispatch: ((Runnable) -> Unit)?): View.OnTouchListener {
     constructor(context: Context) : this(context, null)
 
     // Android pointer IDs may be sparse. SGL tracks ten simultaneous touches.
@@ -36,13 +39,13 @@ class AndroidInputListener internal constructor(context: Context, private val lo
 
         gestureDetector.onTouchEvent(event)
 
-        if (loop == null) {
+        if (dispatch == null) {
             deliver(event)
         } else {
             val copy = MotionEvent.obtain(event)
-            loop.dispatch {
+            dispatch(Runnable {
                 try { deliver(copy) } finally { copy.recycle() }
-            }
+            })
         }
         return true
     }
