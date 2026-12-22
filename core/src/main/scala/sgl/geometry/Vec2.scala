@@ -22,9 +22,10 @@ final case class Vec2(x: Float, y: Float) {
 
   def normal: Vec2 = Vec2(-y, x)
 
+  /** The vector of length 1 in the same direction, and `Zero` for a zero vector. */
   def normalized: Vec2 = {
-    val n = this.norm
-    Vec2(x/n, y/n)
+    val n = this.length
+    if(n == 0f) Vec2.Zero else Vec2(x/n, y/n)
   }
 
   /** Linear interpolation: this when `t` is 0, `to` when it is 1. */

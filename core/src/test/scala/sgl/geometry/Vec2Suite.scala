@@ -31,6 +31,12 @@ class Vec2Suite extends AnyFunSuite {
     assert(Vec2(1, 2).dot(Vec2.Zero) === 0f)
   }
 
+  test("normalized has length 1, and a zero vector stays zero") {
+    assert(Vec2(3, 4).normalized === Vec2(0.6f, 0.8f))
+    assert(Vec2(0, -2).normalized === Vec2(0, -1))
+    assert(Vec2.Zero.normalized === Vec2.Zero)
+  }
+
   test("Zero is the origin") {
     assert(Vec2.Zero === Vec2(0, 0))
     assert(Vec2.Zero.isZero)
