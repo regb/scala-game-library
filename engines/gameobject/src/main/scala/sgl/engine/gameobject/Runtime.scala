@@ -292,20 +292,21 @@ final class GameContext private[gameobject] (
 
 object GameContext {
   // Being in this companion, spawn2D and spawn3D are found on a context without
-  // an import. They are extensions and not members so that one in scope, such
-  // as those of spatial2d and spatial3d or of a game, still comes first.
+  // an import. They are extensions and not members so that one of a game, in
+  // scope, comes first. Only one overload of a name may declare default
+  // arguments, hence the explicit pairs.
   extension (context: GameContext) {
     def spawn2D(name: String)(using Scope): GameObject2D =
-      spatial2d.spawn2D(context)(name)
+      World.spawn2D(context.world)(name)
 
     def spawn2D(name: String, transform: Transform2D)(using Scope): GameObject2D =
-      spatial2d.spawn2D(context)(name, transform)
+      World.spawn2D(context.world)(name, transform)
 
     def spawn3D(name: String)(using Scope): GameObject3D =
-      spatial3d.spawn3D(context)(name)
+      World.spawn3D(context.world)(name)
 
     def spawn3D(name: String, transform: Transform3D)(using Scope): GameObject3D =
-      spatial3d.spawn3D(context)(name, transform)
+      World.spawn3D(context.world)(name, transform)
   }
 }
 

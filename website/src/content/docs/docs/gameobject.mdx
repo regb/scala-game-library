@@ -483,7 +483,7 @@ backends those callbacks run on a loading thread, and they still run after the s
 and children) and `GameObject2D`. Extensions on `GameObject2D` give direct access to `spatial`,
 `local`, `global`, `parent`, `children`, `setParent`, `clearParent`, `childOf`, and
 `transformPoint`. They are defined in the `Spatial2D` companion, so they need no import.
-`context.spawn2D` needs none either, but `Transform2D` and `world.spawn2D` do.
+`context.spawn2D` and `world.spawn2D` need none either, but `Transform2D` does.
 `childOf` sets the parent and returns the object, so it fits in a chain:
 
 ```scala

@@ -83,6 +83,10 @@ final class Spatial2D private[spatial2d] (override val owner: GameObject, var lo
 }
 
 object Spatial2D {
+  /** What `spawn2D` of a world or of a context makes. */
+  private[gameobject] def spawn(world: World, name: String, transform: Transform2D)(using Scope): GameObject2D =
+    TypedObject(world.createObject(name)).attachPlain(new Spatial2D(_, transform))
+
   // Spatial operations for any object known to have a Spatial2D. Being in this
   // companion, they are found without an import wherever such an object is used.
   extension [Has <: Spatial2D](obj: TypedObject[Has]) {
@@ -115,18 +119,3 @@ object Spatial2D {
   * that needs a spatial asks for a `GameObject2D` in its constructor.
   */
 type GameObject2D = TypedObject[Spatial2D]
-
-extension (world: World) {
-  def spawn2D(name: String, transform: Transform2D = Transform2D.Identity)(using scope: Scope): GameObject2D =
-    TypedObject(world.createObject(name)).attachPlain(new Spatial2D(_, transform))
-}
-
-// Creation helpers for code that holds a GameContext. Only one overload of a
-// name may declare default arguments, hence the explicit pair.
-extension (context: GameContext) {
-  def spawn2D(name: String)(using Scope): GameObject2D =
-    context.world.spawn2D(name)
-
-  def spawn2D(name: String, transform: Transform2D)(using Scope): GameObject2D =
-    context.world.spawn2D(name, transform)
-}

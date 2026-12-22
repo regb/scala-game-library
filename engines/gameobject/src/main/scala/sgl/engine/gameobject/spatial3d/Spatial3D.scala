@@ -34,6 +34,10 @@ final class Spatial3D private[spatial3d] (override val owner: GameObject, var lo
 }
 
 object Spatial3D {
+  /** What `spawn3D` of a world or of a context makes. */
+  private[gameobject] def spawn(world: World, name: String, transform: Transform3D)(using Scope): GameObject3D =
+    TypedObject(world.createObject(name)).attachPlain(new Spatial3D(_, transform))
+
   // Spatial operations for any object known to have a Spatial3D. Being in this
   // companion, they are found without an import wherever such an object is used.
   extension [Has <: Spatial3D](obj: TypedObject[Has]) {
@@ -65,18 +69,3 @@ object Spatial3D {
   * that needs a spatial asks for a `GameObject3D` in its constructor.
   */
 type GameObject3D = TypedObject[Spatial3D]
-
-extension (world: World) {
-  def spawn3D(name: String, transform: Transform3D = Transform3D.Identity)(using scope: Scope): GameObject3D =
-    TypedObject(world.createObject(name)).attachPlain(new Spatial3D(_, transform))
-}
-
-// Creation helpers for code that holds a GameContext. Only one overload of a
-// name may declare default arguments, hence the explicit pair.
-extension (context: GameContext) {
-  def spawn3D(name: String)(using Scope): GameObject3D =
-    context.world.spawn3D(name)
-
-  def spawn3D(name: String, transform: Transform3D)(using Scope): GameObject3D =
-    context.world.spawn3D(name, transform)
-}

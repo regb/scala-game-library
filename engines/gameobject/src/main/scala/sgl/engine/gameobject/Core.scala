@@ -3,6 +3,8 @@ package sgl.engine.gameobject
 import scala.collection.mutable
 import scala.reflect.ClassTag
 
+import sgl.engine.gameobject.spatial2d.{GameObject2D, Spatial2D, Transform2D}
+import sgl.engine.gameobject.spatial3d.{GameObject3D, Spatial3D, Transform3D}
 import sgl.util.Loader
 
 /** Stable identity for a game object. */
@@ -627,6 +629,16 @@ final class World {
 
 object World {
   private val MaxDestroyRounds = 64
+
+  // Being in this companion, spawn2D and spawn3D are found on a world without
+  // an import, like those of a GameContext in its own companion.
+  extension (world: World) {
+    def spawn2D(name: String, transform: Transform2D = Transform2D.Identity)(using scope: Scope): GameObject2D =
+      Spatial2D.spawn(world, name, transform)
+
+    def spawn3D(name: String, transform: Transform3D = Transform3D.Identity)(using scope: Scope): GameObject3D =
+      Spatial3D.spawn(world, name, transform)
+  }
 
   private[gameobject] def rejectSupertypeLookup(key: Class[?], found: Component): Nothing =
     throw new CompositionError(
