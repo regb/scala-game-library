@@ -609,7 +609,9 @@ builder.addSystem(Stage.Render, SparkRenderSystem)
 takes screen pixels from the top left and goes over every world drawing. The painter has
 `triangle`, `quad`, `image` for a textured quad, `text` for a line of text, and `clip` to only show
 what is inside of a rectangle, plus the `camera` position, the `viewport` size, and the
-`screenSize`. `Text2D` measures and wraps text. `TextOverlay` and `CircleMaskTransition` are written
+`screenSize`. For plain shapes there are `rect` and `rectOutline`, `circle` and `ring`, `ellipse`,
+and `line`. Outlines and rings are drawn inside of the size they are given, and a large circle is
+rounder with more `segments` than the default 32. `Text2D` measures and wraps text. `TextOverlay` and `CircleMaskTransition` are written
 this way and are short examples to read.
 
 Text is written with the font built into SGL, Noto Sans, unless it is given another one.
