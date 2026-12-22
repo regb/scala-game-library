@@ -10,6 +10,8 @@ import sgl.assets.{AssetChange, AssetReloads, AssetRuntime, DrawableAsset}
 import sgl.engine.gameobject.render2d.Render2D
 import sgl.engine.gameobject.opengl.OpenGLEngine
 import sgl.engine.gameobject.render3d.{Render3D, Renderer}
+import sgl.engine.gameobject.spatial2d.{GameObject2D, Transform2D}
+import sgl.engine.gameobject.spatial3d.{GameObject3D, Transform3D}
 import sgl.util.{Loader, LoggingProvider}
 
 /** Color the renderer clears the frame with. */
@@ -285,6 +287,25 @@ final class GameContext private[gameobject] (
       }
       scope.onDestroy(unsubscribe)
     }
+  }
+}
+
+object GameContext {
+  // Being in this companion, spawn2D and spawn3D are found on a context without
+  // an import. They are extensions and not members so that one in scope, such
+  // as those of spatial2d and spatial3d or of a game, still comes first.
+  extension (context: GameContext) {
+    def spawn2D(name: String)(using Scope): GameObject2D =
+      spatial2d.spawn2D(context)(name)
+
+    def spawn2D(name: String, transform: Transform2D)(using Scope): GameObject2D =
+      spatial2d.spawn2D(context)(name, transform)
+
+    def spawn3D(name: String)(using Scope): GameObject3D =
+      spatial3d.spawn3D(context)(name)
+
+    def spawn3D(name: String, transform: Transform3D)(using Scope): GameObject3D =
+      spatial3d.spawn3D(context)(name, transform)
   }
 }
 
