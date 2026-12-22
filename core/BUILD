@@ -14,6 +14,7 @@ scala_library(
     name = "sgl-core",
     srcs = glob(["src/main/scala/**/*.scala"]),
     visibility = ["//visibility:public"],
+    deps = ["//verification:stainless-shim"],
 )
 
 scala_library(

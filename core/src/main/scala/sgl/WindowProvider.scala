@@ -2,27 +2,6 @@ package sgl
 
 import sgl.util.Loader
 
-/** Immutable distances from the edges of a region, in pixels.
-  *
-  * Unlike the mutable geometry types in sgl.geometry, Insets never change after
-  * construction, so passing an instance across the provider boundary or
-  * caching it is always safe.
-  */
-final case class Insets(left: Int, top: Int, right: Int, bottom: Int) {
-
-  /** Total space reserved along the horizontal axis. */
-  def horizontal: Int = left + right
-
-  /** Total space reserved along the vertical axis. */
-  def vertical: Int = top + bottom
-}
-
-object Insets {
-
-  /** Insets reserving no space at all. */
-  val Zero: Insets = Insets(0, 0, 0, 0)
-}
-
 /** Provides the Window abstraction, essentially a screen.
   *
   * A window is essentially the same as a screen as far as we are concerned for

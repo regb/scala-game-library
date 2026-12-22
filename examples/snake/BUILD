@@ -1,10 +1,28 @@
 load("@rules_java//java:java_test.bzl", "java_test")
+load("@rules_scala//scala:scala.bzl", "scala_test")
+load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_awt_app", "sgl_desktop_native_app", "sgl_html5_app")
 
 sgl_core_library(
     name = "core",
-    srcs = ["App.scala"],
+    srcs = [
+        "App.scala",
+        "Snake.scala",
+        "SnakeView.scala",
+    ],
     include_default_modules = False,
+    deps = ["//verification:stainless-shim"],
+)
+
+scala_test(
+    name = "snake-test",
+    srcs = ["SnakeSuite.scala"],
+    scalacopts = SGL_SCALACOPTS,
+    deps = [
+        ":core",
+        "//verification:stainless-shim",
+        "@maven//:org_scalatest_scalatest_3",
+    ],
 )
 
 sgl_desktop_awt_app(
