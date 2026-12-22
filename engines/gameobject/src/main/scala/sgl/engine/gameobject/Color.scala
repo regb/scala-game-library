@@ -2,6 +2,12 @@ package sgl.engine.gameobject
 
 /** A color as four components between 0 and 1, alpha not premultiplied. */
 final case class Color(red: Float, green: Float, blue: Float, alpha: Float = 1f) {
+  /** Short names of the components. */
+  def r: Float = red
+  def g: Float = green
+  def b: Float = blue
+  def a: Float = alpha
+
   def withAlpha(alpha: Float): Color = copy(alpha = alpha)
 
   /** Each component multiplied: white times a color is that color. */
