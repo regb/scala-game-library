@@ -4,7 +4,20 @@ final case class Vec3(x: Float, y: Float, z: Float) {
   def +(that: Vec3): Vec3 = Vec3(x + that.x, y + that.y, z + that.z)
   def -(that: Vec3): Vec3 = Vec3(x - that.x, y - that.y, z - that.z)
   def *(scalar: Float): Vec3 = Vec3(x * scalar, y * scalar, z * scalar)
+  def unary_- : Vec3 = Vec3(-x, -y, -z)
+
+  def dot(that: Vec3): Float = x * that.x + y * that.y + z * that.z
+
+  /** The vector perpendicular to both, by the right-hand rule: X cross Y is Z. */
+  def cross(that: Vec3): Vec3 = Vec3(
+    y * that.z - z * that.y,
+    z * that.x - x * that.z,
+    x * that.y - y * that.x,
+  )
+
   def length: Float = scala.math.sqrt(x * x + y * y + z * z).toFloat
+  /** Same as `length`. */
+  def norm: Float = length
   def normalized: Vec3 = {
     val len = length
     if(len == 0f) Vec3.Zero else this * (1f / len)

@@ -16,7 +16,9 @@ final case class Vec2(x: Float, y: Float) {
   
   def unary_- : Vec2 = Vec2(-x, -y)
 
-  def norm: Float = scala.math.sqrt(x*x + y*y).toFloat
+  def length: Float = scala.math.sqrt(x*x + y*y).toFloat
+  /** Same as `length`. */
+  def norm: Float = length
 
   def normal: Vec2 = Vec2(-y, x)
 
@@ -41,8 +43,11 @@ final case class Vec2(x: Float, y: Float) {
   def pmax(that: Vec2): Vec2 = Vec2(x max that.x, y max that.y)
   def pmin(that: Vec2): Vec2 = Vec2(x min that.x, y min that.y)
 
-  def dotProduct(that: Vec2): Float = this.x*that.x + this.y*that.y
-  def *(that: Vec2): Float = this.dotProduct(that)
+  def dot(that: Vec2): Float = this.x*that.x + this.y*that.y
+  /** Same as `dot`. */
+  def dotProduct(that: Vec2): Float = this.dot(that)
+  /** Same as `dot`. */
+  def *(that: Vec2): Float = this.dot(that)
 
   //clockwise as the standard mathematical interpetation (with y pointing up),
   //so might be reversed in the game engine world
@@ -53,4 +58,8 @@ final case class Vec2(x: Float, y: Float) {
 
   def withX(nx: Float): Vec2 = Vec2(nx, y)
   def withY(ny: Float): Vec2 = Vec2(x, ny)
+}
+
+object Vec2 {
+  val Zero: Vec2 = Vec2(0f, 0f)
 }
