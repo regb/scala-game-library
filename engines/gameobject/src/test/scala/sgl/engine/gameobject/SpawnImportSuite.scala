@@ -9,6 +9,8 @@ package spawnimports {
       context.spawn2D("b", sgl.engine.gameobject.spatial2d.Transform2D.Identity)
       context.spawn3D("c")
       context.spawn3D("d", transform = sgl.engine.gameobject.spatial3d.Transform3D.Identity)
+      context.world.spawn2D("e")
+      context.world.spawn3D("f", transform = sgl.engine.gameobject.spatial3d.Transform3D.Identity)
     }
   }
 
@@ -67,8 +69,8 @@ package sgl.engine.gameobject {
       (world.index[Spatial2D].toVector.map(_.owner.name), world.index[Spatial3D].toVector.map(_.owner.name))
     }
 
-    test("a context spawns 2D and 3D objects without an import") {
-      assert(spawned(spawnimports.WithoutImport.load(_)) === (Vector("a", "b"), Vector("c", "d")))
+    test("a context and a world spawn 2D and 3D objects without an import") {
+      assert(spawned(spawnimports.WithoutImport.load(_)) === (Vector("a", "b", "e"), Vector("c", "d", "f")))
     }
 
     test("and with the import of one package, or of both") {
