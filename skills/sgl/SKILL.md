@@ -75,6 +75,11 @@ Follow this loop on every change rather than guessing whether rendering or gamep
    bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
    ```
 
+## Vectors
+
+`sgl.geometry.Vec2` and `Vec3` are immutable and share `+`, `-`, `*` by a `Float`, `length`, `dot`,
+`normalized`, `lerp`, `moveTowards` and `Zero`. `Vec3` also has `cross` (right-handed: X cross Y is Z).
+
 ## GameObject 3D
 
 ### Load and place GLB models
