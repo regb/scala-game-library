@@ -121,6 +121,80 @@ trait Painter2D {
   /** A line of some thickness. */
   def line(x0: Float, y0: Float, x1: Float, y1: Float, thickness: Float, color: Color): Unit
 
+  /** The border of the rectangle that [[rect]] fills, drawn inside of it. A
+    * border too thick to leave a hole fills the rectangle.
+    */
+  def rectOutline(x: Float, y: Float, width: Float, height: Float, thickness: Float, color: Color): Unit = {
+    if(thickness * 2f >= scala.math.min(scala.math.abs(width), scala.math.abs(height)))
+      rect(x, y, width, height, color)
+    else if(thickness > 0f) {
+      // The sides share their corners, to the bit, so no pixel is left out or
+      // painted twice between them. A negative size goes the other way.
+      val dx = if(width < 0f) -thickness else thickness
+      val dy = if(height < 0f) -thickness else thickness
+      val right = x + width
+      val bottom = y + height
+      val a = Vec2(x, y)
+      val b = Vec2(right, y)
+      val c = Vec2(right, bottom)
+      val d = Vec2(x, bottom)
+      val innerA = Vec2(x + dx, y + dy)
+      val innerB = Vec2(right - dx, y + dy)
+      val innerC = Vec2(right - dx, bottom - dy)
+      val innerD = Vec2(x + dx, bottom - dy)
+      quad(a, b, innerB, innerA, color)
+      quad(b, c, innerC, innerB, color)
+      quad(c, d, innerD, innerC, color)
+      quad(d, a, innerA, innerD, color)
+    }
+  }
+
+  /** A filled circle around a center. It is a polygon of that many `segments`,
+    * at least 3: more of them make a large circle rounder.
+    */
+  def circle(x: Float, y: Float, radius: Float, color: Color, segments: Int = 32): Unit =
+    ellipse(x, y, radius, radius, color, segments)
+
+  /** A filled ellipse around a center, made of `segments` like a [[circle]]. */
+  def ellipse(x: Float, y: Float, radiusX: Float, radiusY: Float, color: Color, segments: Int = 32): Unit =
+    if(radiusX > 0f && radiusY > 0f) {
+      val count = scala.math.max(3, segments)
+      val center = Vec2(x, y)
+      // Each point is made once: the triangles around it share it, to the bit.
+      val first = Vec2(x + radiusX, y)
+      var from = first
+      var i = 1
+      while(i <= count) {
+        val to = if(i == count) first else Painter2D.around(x, y, radiusX, radiusY, i, count)
+        triangle(center, from, to, color)
+        from = to
+        i += 1
+      }
+    }
+
+  /** The border of the [[circle]] of that radius, drawn inside of it. A border
+    * too thick to leave a hole fills the circle.
+    */
+  def ring(x: Float, y: Float, radius: Float, thickness: Float, color: Color, segments: Int = 32): Unit =
+    if(thickness >= radius) circle(x, y, radius, color, segments)
+    else if(thickness > 0f) {
+      val count = scala.math.max(3, segments)
+      val inner = radius - thickness
+      val firstOuter = Vec2(x + radius, y)
+      val firstInner = Vec2(x + inner, y)
+      var fromOuter = firstOuter
+      var fromInner = firstInner
+      var i = 1
+      while(i <= count) {
+        val toOuter = if(i == count) firstOuter else Painter2D.around(x, y, radius, radius, i, count)
+        val toInner = if(i == count) firstInner else Painter2D.around(x, y, inner, inner, i, count)
+        quad(fromOuter, toOuter, toInner, fromInner, color)
+        fromOuter = toOuter
+        fromInner = toInner
+        i += 1
+      }
+    }
+
   /** Adds what `draw` paints to what is below, instead of covering it: for
     * light, sparks and glows. Additive drawings share draw calls with others.
     */
@@ -133,6 +207,14 @@ trait Painter2D {
     * color.
     */
   def baked(baked: Baked2D, x: Float = 0f, y: Float = 0f, scale: Float = 1f, tint: Color = Color.White): Unit
+}
+
+private object Painter2D {
+  /** The point `i` of the `count` ones around an ellipse. */
+  def around(x: Float, y: Float, radiusX: Float, radiusY: Float, i: Int, count: Int): Vec2 = {
+    val angle = 2.0 * scala.math.Pi * i / count
+    Vec2(x + radiusX * scala.math.cos(angle).toFloat, y + radiusY * scala.math.sin(angle).toFloat)
+  }
 }
 
 /** A change to the colors of drawings, worked out on the GPU for each pixel: for

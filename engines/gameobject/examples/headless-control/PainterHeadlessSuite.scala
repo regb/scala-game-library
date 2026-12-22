@@ -51,6 +51,34 @@ class PainterHeadlessSuite extends AnyFunSuite {
     } finally app.stop()
   }
 
+  test("shapes cover what they should, and paint no pixel twice") {
+    val color = Color(1f, 0f, 0f, 0.5f)
+    val (app, capture, _) = drawing { _ => painter =>
+      painter.circle(12f, 12f, 10f, color)
+      painter.ellipse(44f, 12f, 16f, 8f, color, segments = 7)
+      painter.ring(12.3f, 44.7f, 10.1f, 3.3f, color)
+      painter.rectOutline(30.5f, 30.5f, 12f, 20f, 2f, color)
+      // From the other corner, and with sides that no pixel is aligned with.
+      painter.rectOutline(61.7f, 50.3f, -14.9f, -20.1f, 3.3f, color)
+      painter.rectOutline(30f, 54f, 20f, 6f, 9f, color)
+    }
+    try {
+      val frame = capture()
+      for(y <- 0 until 64; x <- 0 until 64) {
+        val (r, g, b) = pixel(frame, x, y)
+        assert(r == 0 || (r - 128).abs <= 1, s"at ($x, $y)")
+        assert(g == 0 && b == 0)
+      }
+      def painted(x: Int, y: Int): Boolean = pixel(frame, x, y)._1 > 0
+      assert(painted(12, 12) && painted(12, 3) && painted(20, 12) && !painted(4, 4) && !painted(23, 12))
+      assert(painted(44, 12) && painted(58, 12) && painted(44, 5) && !painted(44, 21) && !painted(31, 5))
+      assert(painted(12, 36) && painted(3, 44) && !painted(12, 44) && !painted(4, 36))
+      assert(painted(31, 40) && painted(41, 40) && painted(36, 31) && painted(36, 49) && !painted(36, 40))
+      assert(painted(48, 40) && painted(60, 40) && painted(54, 32) && painted(54, 48) && !painted(54, 40))
+      assert(painted(40, 57) && !painted(40, 61))
+    } finally app.stop()
+  }
+
   test("additive drawings add, others cover, and the frame stays opaque") {
     val (app, capture, _) = drawing { _ => painter =>
       painter.rect(0f, 0f, 20f, 20f, Red)
