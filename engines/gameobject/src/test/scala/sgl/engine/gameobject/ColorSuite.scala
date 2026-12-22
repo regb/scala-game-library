@@ -13,6 +13,11 @@ class ColorSuite extends AnyFunSuite {
     assert(close(Color.hex(0x7f102030), Color.hex(0x102030)), "what is above the color is ignored")
   }
 
+  test("r, g, b and a are the components") {
+    val color = Color(0.1f, 0.2f, 0.3f, 0.4f)
+    assert((color.r, color.g, color.b, color.a) === (0.1f, 0.2f, 0.3f, 0.4f))
+  }
+
   test("a color from 0xAARRGGBB takes its alpha from the highest byte") {
     assert(close(Color.argb(0x80ff8000), Color(1f, 128f / 255f, 0f, 128f / 255f)))
     assert(close(Color.argb(0xff000000), Color.Black))
