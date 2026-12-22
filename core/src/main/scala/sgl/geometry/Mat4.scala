@@ -113,13 +113,9 @@ object Mat4 {
     Mat4(inv)
   }
 
-  def dot(a: Vec3, b: Vec3): Float = a.x * b.x + a.y * b.y + a.z * b.z
+  def dot(a: Vec3, b: Vec3): Float = a.dot(b)
 
-  def cross(a: Vec3, b: Vec3): Vec3 = Vec3(
-    a.y * b.z - a.z * b.y,
-    a.z * b.x - a.x * b.z,
-    a.x * b.y - a.y * b.x,
-  )
+  def cross(a: Vec3, b: Vec3): Vec3 = a.cross(b)
 
   def multiply(a: Mat4, b: Mat4): Mat4 = {
     val av = a.values

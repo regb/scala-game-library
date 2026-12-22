@@ -19,6 +19,23 @@ class Vec2Suite extends AnyFunSuite {
     assert(Rect(0, 0, 10, 20).center + Vec2(1, 1) === Vec2(6, 11))
   }
 
+  test("length and dot, and their older names") {
+    assert(Vec2(3, 4).length === 5f)
+    assert(Vec2(3, 4).norm === 5f)
+    assert(Vec2.Zero.length === 0f)
+
+    assert(Vec2(1, 2).dot(Vec2(3, -4)) === -5f)
+    assert(Vec2(1, 2).dotProduct(Vec2(3, -4)) === -5f)
+    assert(Vec2(1, 2) * Vec2(3, -4) === -5f)
+    assert(Vec2(1, 2).dot(Vec2(-2, 1)) === 0f)
+    assert(Vec2(1, 2).dot(Vec2.Zero) === 0f)
+  }
+
+  test("Zero is the origin") {
+    assert(Vec2.Zero === Vec2(0, 0))
+    assert(Vec2.Zero.isZero)
+  }
+
   test("the deprecated Point alias still compiles as Vec2") {
     @annotation.nowarn("cat=deprecation")
     val p: Point = Point(1, 2)
