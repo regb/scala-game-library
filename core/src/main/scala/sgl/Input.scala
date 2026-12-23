@@ -172,6 +172,13 @@ object Input {
     keyStates.getOrElse(key, false)
   }
 
+  /** Whether the left or the right key of the two is down, such as either Shift
+    * with `isKeyPressed(Keys.Shift)`.
+    */
+  def isKeyPressed(keys: Keys.LeftOrRight): Boolean = {
+    isKeyPressed(keys.left) || isKeyPressed(keys.right)
+  }
+
   // We assume a max of 10 pointers.. that's 10 fingers.
   private val touchPressed: Array[Boolean] = Array.fill(10)(false)
   private val touchPressedX: Array[Int] = Array.fill(10)(0)
@@ -306,7 +313,9 @@ object Input {
      * or could also be buttons from gamepad like Start/Select as well.
      */
 
-    sealed trait Key
+    // With CanEqual, comparing a key with what is not one, such as Shift, does
+    // not compile. It would always be false.
+    sealed trait Key derives CanEqual
 
     // TODO: In scala 3, there's something like an opaque type alias, which we probably
     // can use to map all these keys to Integers from 0 to N, and have opaque type Key = Int
@@ -377,6 +386,20 @@ object Input {
     case object RightShift extends Key
     case object LeftControl extends Key
     case object RightControl extends Key
+
+    /** A key that is on both sides of the keyboard.
+      *
+      * It is not a [[Key]] itself: events always tell which of the two it was.
+      * To match either one in an event, write `case Keys.Shift() =>`.
+      */
+    sealed abstract class LeftOrRight(val left: Key, val right: Key) {
+      def unapply(key: Key): Boolean = key == left || key == right
+    }
+    /** Either Shift key, for `isKeyPressed(Keys.Shift)`. */
+    case object Shift extends LeftOrRight(LeftShift, RightShift)
+    /** Either Control key, for `isKeyPressed(Keys.Control)`. */
+    case object Control extends LeftOrRight(LeftControl, RightControl)
+
     case object LeftAlt extends Key
     /** The right alt key, which many keyboards call AltGr. */
     case object RightAlt extends Key
