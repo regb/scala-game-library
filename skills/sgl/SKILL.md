@@ -132,7 +132,17 @@ val shown = view.worldToScreen(worldPoint)         // Option[ScreenPoint]: posit
 val ray = view.screenRay(Vec2(x + 0.5f, y + 0.5f)) // through the middle of pixel (x, y)
 val onGround = ray.intersectPlane(Vec3.Zero, Vec3.UnitY).map(ray.at)
 val onBox = ray.intersectAabb(Box3(boxMin, boxMax)) // Option[Float]
+
+// The nearest object under a point: Option[PickHit], with value, point and distance.
+val hovered = view.pickBoxes(pointer, crates)(_.worldBox)
+// Any other shape: say where the ray meets it. Here, a box in the space of a turned object.
+val turned = view.pick(pointer, doors) { (ray, door) =>
+  ray.transformed(door.globalMatrix.inverse).intersectAabb(doorBox)
+}
 ```
+
+Picking finds nothing off the screen or past the far plane, and the first
+candidate wins a tie. It tests only the candidates, not what hides them.
 
 Screen points are in `ScreenSize` (framebuffer) pixels, origin at the top
 left, Y down, and pointer positions are in them. `worldToScreen` is `None` outside the
@@ -169,8 +179,8 @@ val picked = standees.filter(_.screenBounds(view).exists(_.intersect(pointer)))
 For a label over a 3D point, put an `sgl.ui` widget in an `Absolute` layer of
 the `InterfaceModule` at `view.worldToScreen(point)` divided by
 `interface.surface.scale`, and call `context.global[Interface].changed()` when
-that position changes. See `engines/gameobject/examples/standees/` for picking,
-a name tag and a headless test.
+that position changes. See `engines/gameobject/examples/standees/` for picking
+standees and tiles, a name tag and a headless test.
 
 ### Light the meshes
 
