@@ -19,6 +19,49 @@ class InputSuite extends AnyFunSuite {
     } finally Input.clearInputProcessor()
   }
 
+  test("Shift and Control are down while the left or the right one is") {
+    import Input.Keys
+    Input.setInputProcessor(new InputProcessor {})
+    try {
+      val events = Input.inputProcessor
+      for((either, left, right) <- Seq((Keys.Shift, Keys.LeftShift, Keys.RightShift), (Keys.Control, Keys.LeftControl, Keys.RightControl))) {
+        assert(!Input.isKeyPressed(either))
+        for(key <- Seq(left, right)) {
+          events.keyDown(key)
+          assert(Input.isKeyPressed(either), key)
+          events.keyUp(key)
+          assert(!Input.isKeyPressed(either), key)
+        }
+        events.keyDown(left)
+        events.keyDown(right)
+        events.keyUp(left)
+        assert(Input.isKeyPressed(either) && !Input.isKeyPressed(left))
+        events.keyUp(right)
+        assert(!Input.isKeyPressed(either))
+      }
+    } finally Input.clearInputProcessor()
+  }
+
+  test("Shift and Control match either key of an event") {
+    import Input.Keys
+    def name(key: Keys.Key): String = key match {
+      case Keys.Shift() => "shift"
+      case Keys.Control() => "control"
+      case _ => "other"
+    }
+    assert(Seq(Keys.LeftShift, Keys.RightShift).forall(name(_) == "shift"))
+    assert(Seq(Keys.LeftControl, Keys.RightControl).forall(name(_) == "control"))
+    assert(Seq(Keys.LeftAlt, Keys.RightAlt, Keys.A).forall(name(_) == "other"))
+  }
+
+  test("what an event could never be equal to does not compile") {
+    val key: Input.Keys.Key = Input.Keys.LeftShift
+    assert(key == Input.Keys.LeftShift)
+    assertDoesNotCompile("key == Input.Keys.Shift")
+    assertDoesNotCompile("key match { case Input.Keys.Shift => true; case _ => false }")
+    assertDoesNotCompile("Input.inputProcessor.keyDown(Input.Keys.Shift)")
+  }
+
   test("each button of the mouse is down until it comes up, and the pointer is the left one") {
     import Input.MouseButtons._
     Input.setInputProcessor(new InputProcessor {})
