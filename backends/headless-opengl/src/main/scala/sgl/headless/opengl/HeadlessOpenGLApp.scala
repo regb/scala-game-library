@@ -119,6 +119,14 @@ trait HeadlessOpenGLApp extends LwjglWindowProvider
       }
     }
 
+    /** Ends a touch as the system does when it takes it from the game, where it was last. */
+    def touchCancel(pointer: Int): Unit = {
+      requireValidPointer(pointer)
+      enqueueInput {
+        activeTouches.remove(pointer).foreach { case (x, y) => Input.inputProcessor.touchCancel(x, y, pointer) }
+      }
+    }
+
     def systemAction(action: InputActions.Action): Unit = enqueueInput {
       Input.inputProcessor.systemAction(action)
     }
@@ -225,10 +233,10 @@ trait HeadlessOpenGLApp extends LwjglWindowProvider
     pressedMouseButtons.clear()
     pressedKeys.foreach(Input.inputProcessor.keyUp)
     pressedKeys.clear()
-    activeTouches.toSeq.sortBy(_._1).foreach { case (pointer, (x, y)) =>
-      Input.inputProcessor.touchUp(x, y, pointer)
-    }
+    // As on a device that takes the screen from the game.
+    val touches = activeTouches.toSeq.sortBy(_._1)
     activeTouches.clear()
+    touches.foreach { case (pointer, (x, y)) => Input.inputProcessor.touchCancel(x, y, pointer) }
   }
 
   private def requireValidPointer(pointer: Int): Unit =

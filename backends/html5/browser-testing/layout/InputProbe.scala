@@ -26,6 +26,7 @@ trait InputProbe extends Application {
       override def mouseUp(x: Int, y: Int, button: Input.MouseButtons.MouseButton): Boolean = report(s"mouse up $button $x $y")
       override def touchDown(x: Int, y: Int, pointer: Int): Boolean = report(s"touch down $x $y")
       override def touchUp(x: Int, y: Int, pointer: Int): Boolean = report(s"touch up $x $y")
+      override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = report(s"touch cancel $x $y")
     })
     val _ = report("started")
   }

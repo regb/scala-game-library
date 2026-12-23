@@ -69,6 +69,43 @@ class InputSuite extends AnyFunSuite {
     assertDoesNotCompile("Input.inputProcessor.keyDown(Input.Keys.Shift)")
   }
 
+  test("a cancelled touch is a touch that is lifted, unless a game tells them apart") {
+    var seen = Vector.empty[String]
+    class Plain extends InputProcessor {
+      override def touchUp(x: Int, y: Int, pointer: Int): Boolean = { seen :+= s"up $x,$y $pointer"; false }
+    }
+    class Careful extends Plain {
+      override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = { seen :+= s"cancel $x,$y $pointer"; true }
+    }
+    try {
+      Input.setInputProcessor(new CombinedInputProcessor(new Plain, new Careful))
+      val events = Input.inputProcessor
+      events.touchDown(3, 4, 2)
+      assert(Input.isTouched(2))
+      assert(events.touchCancel(5, 6, 2))
+      // Its state is that of a touch that ended, where it was last.
+      assert(!Input.isTouched(2) && Input.touchX(2) == 5 && Input.touchY(2) == 6)
+      assert(seen == Vector("up 5,6 2", "cancel 5,6 2"))
+    } finally Input.clearInputProcessor()
+  }
+
+  test("a cancelled pointer is a pointer that is lifted, unless a game tells them apart") {
+    var seen = Vector.empty[String]
+    class Plain extends InputProcessor with PointerInputProcessor {
+      override def pointerUp(x: Int, y: Int, pointer: Int, button: Input.MouseButtons.MouseButton): Boolean = {
+        seen :+= s"up $pointer $button"
+        true
+      }
+    }
+    val _ = (new Plain).touchCancel(1, 1, 3)
+    val careful = new Plain {
+      override def pointerCancel(x: Int, y: Int, pointer: Int): Boolean = { seen :+= s"cancel $pointer"; true }
+    }
+    val _ = careful.touchCancel(1, 1, 4)
+    val _ = careful.touchUp(1, 1, 4)
+    assert(seen == Vector("up 3 Left", "cancel 4", "up 4 Left"))
+  }
+
   test("each button of the mouse is down until it comes up, and the pointer is the left one") {
     import Input.MouseButtons._
     Input.setInputProcessor(new InputProcessor {})

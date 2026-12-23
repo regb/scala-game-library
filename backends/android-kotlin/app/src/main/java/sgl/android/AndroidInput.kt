@@ -95,7 +95,7 @@ class AndroidInputListener internal constructor(context: Context, private val di
         for (slot in ids.indices) {
             if (ids[slot] >= 0) {
                 ids[slot] = -1
-                input.inputProcessor().touchUp(input.touchX(slot), input.touchY(slot), slot)
+                input.inputProcessor().touchCancel(input.touchX(slot), input.touchY(slot), slot)
             }
         }
     }

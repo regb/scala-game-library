@@ -72,7 +72,7 @@ Scrolling comes as the platform counts it, with its unit: `Notches` on the deskt
 have fractions. How much a unit moves is for the game to say.
 
 The callbacks are `keyDown`, `keyUp`, `keyRepeated`, `textInput`, `mouseMoved`, `mouseDown`, `mouseUp`, `mouseScrolled`,
-`touchDown`, `touchMoved`, `touchUp`, and `systemAction`. You can replace the processor at any
+`touchDown`, `touchMoved`, `touchUp`, `touchCancel`, and `systemAction`. You can replace the processor at any
 time, for example when the game switches screens.
 
 ### Typed text
@@ -108,6 +108,23 @@ accents typed as separate keys, or the keyboards of phones, and Android has no t
 Events are always delivered on the game thread and outside `frame`, so callbacks can update game
 state directly. Platforms deliver them at different points between frames, but always in order.
 </Aside>
+
+### Touches
+
+Each touch is one `touchDown`, any number of `touchMoved`, then one `touchUp` or `touchCancel`, all
+with the same pointer. A pointer is a number from 0 to 9, the lowest one that is free: the first
+finger is 0, and a number is used again once its touch has ended.
+
+`touchCancel` ends a touch that the finger did not lift on purpose: the system took it for a gesture
+of its own, or the game lost the screen or the focus. It calls `touchUp` unless you override it, so
+a touch always ends. Override it when the end of a touch does something, such as a tap or a drop:
+
+```scala
+override def touchUp(x: Int, y: Int, pointer: Int): Boolean = { drop(x, y); true }
+override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = { putBack(); true }
+```
+
+With `PointerInputProcessor`, below, the same goes for `pointerCancel` and `pointerUp`.
 
 ### Mouse and touch as pointers
 

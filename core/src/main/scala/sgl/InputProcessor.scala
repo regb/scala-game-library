@@ -72,10 +72,12 @@ trait InputProcessor {
   }
 
   /*
-   * Touch events: Moved means that the cursor is currently touching (different interpretation
-   * from the mouse, where it just means moving and not necessarly pressed). The pointer is
-   * the id of the pointer that is touching, to support multi-touch. Arguably, this
-   * could be called touchDragged, and maybe that's a better name?
+   * Touch events. Each touch is one `touchDown`, then any number of
+   * `touchMoved`, then exactly one `touchUp` or `touchCancel`, all with the
+   * same pointer and about that pointer only. A pointer is a number from 0 to
+   * 9, the lowest one that no touch on the screen has: the first finger is 0,
+   * and a number is used again once its touch has ended. Unlike `mouseMoved`,
+   * `touchMoved` only comes while the finger is down.
    */
 
   def touchMoved(x: Int, y: Int, pointer: Int): Boolean = {
@@ -86,6 +88,17 @@ trait InputProcessor {
   }
   def touchUp(x: Int, y: Int, pointer: Int): Boolean = {
     false
+  }
+  /** A touch ended without the finger being lifted on purpose: the system took
+    * it for a gesture of its own, or the game lost the screen or the focus. The
+    * position is the last one known.
+    *
+    * It is a `touchUp` unless a game says otherwise, so a touch always ends.
+    * Override it to end a press or a drag without counting it as a tap or a
+    * drop.
+    */
+  def touchCancel(x: Int, y: Int, pointer: Int): Boolean = {
+    touchUp(x, y, pointer)
   }
 
 }
@@ -152,6 +165,10 @@ class CombinedInputProcessor(
     firstProcessor.touchUp(x, y, pointer) ||
     secondProcessor.touchUp(x, y, pointer)
   }
+  final override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = {
+    firstProcessor.touchCancel(x, y, pointer) ||
+    secondProcessor.touchCancel(x, y, pointer)
+  }
 
 }
 
@@ -183,6 +200,16 @@ trait PointerInputProcessor extends InputProcessor {
   }
   final override def touchUp(x: Int, y: Int, pointer: Int): Boolean = {
     this.pointerUp(x, y, pointer, MouseButtons.Left)
+  }
+
+  /** A touch ended without being lifted on purpose: see `touchCancel`. It is a
+    * `pointerUp` unless it is overridden. A mouse is never cancelled.
+    */
+  def pointerCancel(x: Int, y: Int, pointer: Int): Boolean = {
+    this.pointerUp(x, y, pointer, MouseButtons.Left)
+  }
+  final override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = {
+    this.pointerCancel(x, y, pointer)
   }
 
   def pointerMoved(x: Int, y: Int, pointer: Int): Boolean = false

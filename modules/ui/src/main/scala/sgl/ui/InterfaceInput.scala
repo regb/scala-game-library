@@ -70,4 +70,11 @@ final class InterfaceInput(ui: Interface, scale: () => Float = () => 1f) extends
       ui.pointerGone()
       used
     } else ui.catches(unit(x), unit(y))
+  // What was pressed is let go of, and not clicked.
+  override def touchCancel(x: Int, y: Int, pointer: Int): Boolean =
+    if(pointer == 0) {
+      val used = ui.pointerCancel()
+      ui.pointerGone()
+      used
+    } else ui.catches(unit(x), unit(y))
 }

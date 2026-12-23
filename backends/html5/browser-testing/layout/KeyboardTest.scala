@@ -151,6 +151,24 @@ class KeyboardTest extends BrowserSuite {
       }
     }
 
+    test(s"$site: a touch that the browser takes, or that is down when the page loses the focus, is cancelled") {
+      withGame(site) { page =>
+        val (x, y) = page.box("#game").at(0.5, 0.5)
+        def touches = { settle(page); page.console.filter(_.startsWith("touch")).map(_.split(' ').take(2).mkString(" ")).toVector }
+        page.touch.start(x, y)
+        page.touch.cancel()
+        assert(touches == Vector("touch down", "touch cancel"))
+        page.clear()
+        page.touch.start(x, y)
+        val _ = page.evaluate("window.dispatchEvent(new Event('blur')); 0")
+        assert(touches == Vector("touch down", "touch cancel"))
+        // It is over for the game: the browser ending it later is not seen.
+        page.clear()
+        page.touch.end()
+        assert(touches.isEmpty)
+      }
+    }
+
     test(s"$site: the browser keeps its own keys") {
       withGame(site) { page =>
         val _ = focus(page, "#game")

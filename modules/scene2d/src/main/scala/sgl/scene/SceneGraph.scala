@@ -131,6 +131,15 @@ trait SceneGraphComponent {
         case None => false
       }
     }
+    // The node that was pressed is left, without a click.
+    override def touchCancel(x: Int, y: Int, p: Int): Boolean = {
+      downEvents.remove(p) match {
+        case Some((node, _)) =>
+          node.notifyPointerLeave()
+          true
+        case None => false
+      }
+    }
     override def touchUp(x: Int, y: Int, p: Int): Boolean = {
       val (wx, wy) = viewport.screenToWorld(x, y)
       root.hit(wx, wy) match {

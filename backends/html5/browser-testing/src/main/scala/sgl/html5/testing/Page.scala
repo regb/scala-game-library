@@ -127,6 +127,8 @@ final class Page private[testing] (devTools: DevTools) extends AutoCloseable {
     def start(x: Double, y: Double): Unit = event("touchStart", Vector(Map("x" -> x, "y" -> y)))
     def move(x: Double, y: Double): Unit = event("touchMove", Vector(Map("x" -> x, "y" -> y)))
     def end(): Unit = event("touchEnd", Vector.empty)
+    /** The browser takes the touch from the page. */
+    def cancel(): Unit = event("touchCancel", Vector.empty)
     private def event(kind: String, points: Vector[Map[String, Double]]): Unit = {
       val _ = devTools.send("Input.dispatchTouchEvent", "type" -> kind, "touchPoints" -> points)
     }

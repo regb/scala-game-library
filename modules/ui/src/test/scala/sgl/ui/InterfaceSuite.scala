@@ -369,5 +369,9 @@ class InterfaceSuite extends AnyFunSuite {
     assert(input.keyDown(Keys.Tab) && f.ui.isEditing)
     assert(input.textInput("a") && value == "a")
     assert(input.touchDown(10, 10, 0) && input.touchUp(10, 10, 0) && pressed == 2)
+    // A touch that the system takes is the interface's, and presses nothing.
+    assert(input.touchDown(10, 10, 0) && input.touchCancel(10, 10, 0) && pressed == 2)
+    assert(!input.touchCancel(10, 10, 0), "it is over")
+    assert(input.touchDown(10, 10, 0) && input.touchUp(10, 10, 0) && pressed == 3)
   }
 }

@@ -258,6 +258,8 @@ private[html5] object Html5DomInputAdapter {
     }
 
     val touchPointers = new mutable.HashMap[Int, Int]
+    // Where each touch was last, by its pointer: where it is cancelled.
+    val touchPositions = new mutable.HashMap[Int, (Int, Int)]
     def sglTouchPointer(touchIdentifier: Int): Int = {
       touchPointers.getOrElseUpdate(touchIdentifier, {
         val usedPointers = touchPointers.values.toSet
@@ -265,7 +267,17 @@ private[html5] object Html5DomInputAdapter {
       })
     }
     def releaseSglTouchPointer(touchIdentifier: Int): Unit = {
-      touchPointers.remove(touchIdentifier)
+      touchPointers.remove(touchIdentifier).foreach(touchPositions.remove)
+    }
+    // The browser does not always say that the touches of a page that loses
+    // the focus are over.
+    def releaseTouches(): Unit = {
+      val active = touchPointers.values.toVector.sorted
+      touchPointers.clear()
+      active.foreach { id =>
+        val (x, y) = touchPositions.remove(id).getOrElse((0, 0))
+        Input.inputProcessor.touchCancel(x, y, id)
+      }
     }
 
     def consumeTouchEvent(touchEvent: dom.TouchEvent): Unit = {
@@ -298,6 +310,7 @@ private[html5] object Html5DomInputAdapter {
         i += 1
         val (x, y) = cursorPosition(canvas, touch.clientX.toInt, touch.clientY.toInt)
         val id = sglTouchPointer(touch.identifier.toInt)
+        touchPositions(id) = (x, y)
         Input.inputProcessor.touchDown(x, y, id)
       }
     }
@@ -313,9 +326,11 @@ private[html5] object Html5DomInputAdapter {
         i += 1
         val (x, y) = cursorPosition(canvas, touch.clientX.toInt, touch.clientY.toInt)
         val touchIdentifier = touch.identifier.toInt
-        val id = sglTouchPointer(touchIdentifier)
-        Input.inputProcessor.touchUp(x, y, id)
-        releaseSglTouchPointer(touchIdentifier)
+        // A touch that was cancelled is over for the game, whatever comes of it.
+        touchPointers.get(touchIdentifier).foreach { id =>
+          releaseSglTouchPointer(touchIdentifier)
+          Input.inputProcessor.touchUp(x, y, id)
+        }
       }
     }
     listen(canvas, "touchmove") { e =>
@@ -328,8 +343,10 @@ private[html5] object Html5DomInputAdapter {
         val touch = touches(i)
         i += 1
         val (x, y) = cursorPosition(canvas, touch.clientX.toInt, touch.clientY.toInt)
-        val id = sglTouchPointer(touch.identifier.toInt)
-        Input.inputProcessor.touchMoved(x, y, id)
+        touchPointers.get(touch.identifier.toInt).foreach { id =>
+          touchPositions(id) = (x, y)
+          Input.inputProcessor.touchMoved(x, y, id)
+        }
       }
     }
     listen(canvas, "touchcancel") { e =>
@@ -344,8 +361,8 @@ private[html5] object Html5DomInputAdapter {
         val (x, y) = cursorPosition(canvas, touch.clientX.toInt, touch.clientY.toInt)
         val touchIdentifier = touch.identifier.toInt
         touchPointers.get(touchIdentifier).foreach { id =>
-          Input.inputProcessor.touchUp(x, y, id)
           releaseSglTouchPointer(touchIdentifier)
+          Input.inputProcessor.touchCancel(x, y, id)
         }
       }
     }
@@ -388,6 +405,7 @@ private[html5] object Html5DomInputAdapter {
     listen(dom.window, "blur") { _ =>
       releaseMouse()
       releaseKeyboard()
+      releaseTouches()
       onWindowBlur()
     }
     if(captureKeyboardOnCanvas) {
@@ -398,7 +416,7 @@ private[html5] object Html5DomInputAdapter {
     () => {
       releaseMouse()
       releaseKeyboard()
-      touchPointers.clear()
+      releaseTouches()
       listeners.foreach { case (target, eventType, handler) => target.removeEventListener(eventType, handler) }
       listeners.clear()
     }

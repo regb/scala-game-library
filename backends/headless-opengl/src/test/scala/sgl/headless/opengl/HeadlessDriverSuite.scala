@@ -29,6 +29,7 @@ class HeadlessDriverSuite extends AnyFunSuite {
       override def touchDown(x: Int, y: Int, pointer: Int): Boolean = saw(s"touched $x,$y")
       override def touchMoved(x: Int, y: Int, pointer: Int): Boolean = saw(s"slid $x,$y")
       override def touchUp(x: Int, y: Int, pointer: Int): Boolean = saw(s"lifted $x,$y")
+      override def touchCancel(x: Int, y: Int, pointer: Int): Boolean = saw(s"cancelled $x,$y $pointer")
     })
 
     override def frame(dt: Double): Unit = {
@@ -123,6 +124,27 @@ class HeadlessDriverSuite extends AnyFunSuite {
       driver.waitUntil("loaded", timeoutSeconds = 10.0)(app.ready)
       loader.join()
       intercept[IllegalStateException](driver.waitUntil("never", timeoutSeconds = 0.05)(false))
+    }
+  }
+
+  test("a touch is cancelled where it was last, and those left when all is released are too") {
+    withDriver { (driver, app) =>
+      val controller = app.Controller
+      controller.touchDown(1, 2, 0)
+      controller.touchMoved(3, 4, 0)
+      controller.touchCancel(0)
+      // It is over: neither of these is seen.
+      controller.touchCancel(0)
+      controller.touchUp(3, 4, 0)
+      controller.touchDown(5, 6, 1)
+      controller.touchDown(7, 8, 0)
+      controller.releaseAll()
+      driver.step()
+      assert(app.seen == Vector(
+        "0 touched 1,2", "0 slid 3,4", "0 cancelled 3,4 0",
+        "0 touched 5,6", "0 touched 7,8", "0 cancelled 7,8 0", "0 cancelled 5,6 1"
+      ))
+      assert(!Input.isTouched(0) && !Input.isTouched(1))
     }
   }
 

@@ -325,6 +325,25 @@ final class Interface(var theme: Theme, val surface: Surface)(layers: => Seq[Lay
     used
   }
 
+  /** Ends a press without it being a click or a drop: a touch that the system
+    * took from the game. Tells whether the press was the interface's.
+    */
+  def pointerCancel(): Boolean = {
+    fresh()
+    val was = held
+    val drag = dragging
+    val used = pressUsed
+    held = null
+    scroller = null
+    dragging = false
+    pressUsed = false
+    if(was != null) {
+      if(!drag) was.released(this, pointerX, pointerY, false)
+      rehover()
+    }
+    used
+  }
+
   /** The other mouse button. */
   def pointerSecondary(x: Float, y: Float): Boolean = {
     fresh()

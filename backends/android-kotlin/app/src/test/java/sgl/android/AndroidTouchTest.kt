@@ -46,7 +46,21 @@ class AndroidTouchTest {
             assertEquals(22, input.touchX(1))
             send(MotionEvent.ACTION_CANCEL, 22)
             assertFalse(input.isTouched(1))
+
+            // A game can tell a touch that the system took from one that was lifted.
+            val seen = ArrayList<String>()
+            input.setInputProcessor(object : sgl.InputProcessor {
+                override fun touchUp(x: Int, y: Int, pointer: Int): Boolean { seen.add("up $pointer"); return true }
+                override fun touchCancel(x: Int, y: Int, pointer: Int): Boolean { seen.add("cancel $x $pointer"); return true }
+            })
+            send(MotionEvent.ACTION_DOWN, 15)
+            send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 15, 22)
+            send(MotionEvent.ACTION_POINTER_UP, 15, 22)
+            send(MotionEvent.ACTION_CANCEL, 22)
+            assertEquals(listOf("up 0", "cancel 22 1"), seen)
+            assertFalse(input.isTouched(1))
         } finally {
+            input.clearInputProcessor()
             listener.releaseTouches()
             controller.pause().stop().destroy()
         }
