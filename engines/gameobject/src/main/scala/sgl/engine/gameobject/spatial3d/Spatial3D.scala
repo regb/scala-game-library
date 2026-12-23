@@ -1,6 +1,6 @@
 package sgl.engine.gameobject.spatial3d
 
-import sgl.engine.gameobject.{Component, ComponentOf, GameContext, GameObject, Hierarchy, Scope, TypedObject, World}
+import sgl.engine.gameobject.{Component, ComponentOf, GameObject, Hierarchy, Scope, TypedObject, World}
 import sgl.geometry.{Mat4, Quaternion, Vec3}
 
 // The 3D spatial layer, written against the public API of the core package.

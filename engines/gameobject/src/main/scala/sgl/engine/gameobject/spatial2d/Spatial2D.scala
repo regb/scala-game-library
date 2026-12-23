@@ -1,6 +1,6 @@
 package sgl.engine.gameobject.spatial2d
 
-import sgl.engine.gameobject.{Component, ComponentOf, GameContext, GameObject, Hierarchy, Scope, TypedObject, World}
+import sgl.engine.gameobject.{Component, ComponentOf, GameObject, Hierarchy, Scope, TypedObject, World}
 import sgl.geometry.Vec2
 
 // The 2D spatial layer. Everything here is written against the public API of
