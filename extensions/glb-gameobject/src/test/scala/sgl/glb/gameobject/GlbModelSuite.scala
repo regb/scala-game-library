@@ -6,8 +6,9 @@ import java.util.Base64
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import sgl.engine.gameobject.Color
 import sgl.engine.gameobject.spatial3d.Transform3D
-import sgl.geometry.Vec3
+import sgl.geometry.{Box3, Vec3}
 
 class GlbModelSuite extends AnyFunSuite {
   test("selects the default scene, bakes a parent TRS and child matrix, and fixes reflected winding") {
@@ -269,6 +270,54 @@ class GlbModelSuite extends AnyFunSuite {
     for(uri <- Vector("https://example.com/texture.png", "//example.com/texture.png", "../../escape.png", "/texture.png", "image.png?query")) {
       intercept[GlbException](GlbModel.resolveImage("binary/house.glb", uri))
     }
+  }
+
+  private val any = Float.PositiveInfinity
+  private val bottom = Vec3(0.5f, 0f, 0.5f)
+
+  // The box of a model of 2 by 4 by 1, away from its origin, once placed.
+  private def fitted(size: Vec3, pivot: Vec3 = bottom, stretch: Boolean = false): Box3 = {
+    val box = Box3(Vec3(1f, -1f, 3f), Vec3(3f, 3f, 4f))
+    Bounds.placed(box, Bounds.fit(box, size, pivot, stretch).matrix)
+  }
+
+  private def same(box: Box3, min: Vec3, max: Vec3): Unit =
+    assert((box.min - min).length < 1e-5f && (box.max - max).length < 1e-5f, s"$box is not from $min to $max")
+
+  test("a fitted model is the largest that the size holds, standing on the origin") {
+    same(fitted(Vec3(1f, 1f, 1f)), Vec3(-0.25f, 0f, -0.125f), Vec3(0.25f, 1f, 0.125f))
+    // On a tile of side 3, however tall, and up to a height, however wide.
+    same(fitted(Vec3(3f, any, 3f)), Vec3(-1.5f, 0f, -0.75f), Vec3(1.5f, 6f, 0.75f))
+    same(fitted(Vec3(any, 2f, any)), Vec3(-0.5f, 0f, -0.25f), Vec3(0.5f, 2f, 0.25f))
+  }
+
+  test("a model is fitted by the pivot it is given") {
+    same(fitted(Vec3(any, 2f, any), Vec3.One * 0.5f), Vec3(-0.5f, -1f, -0.25f), Vec3(0.5f, 1f, 0.25f))
+    same(fitted(Vec3(any, 2f, any), Vec3.Zero), Vec3.Zero, Vec3(1f, 2f, 0.5f))
+  }
+
+  test("a stretched model has each side of the size, and those without one as they were") {
+    same(fitted(Vec3(1f, 1f, 1f), stretch = true), Vec3(-0.5f, 0f, -0.5f), Vec3(0.5f, 1f, 0.5f))
+    same(fitted(Vec3(any, 1f, any), stretch = true), Vec3(-1f, 0f, -0.5f), Vec3(1f, 1f, 0.5f))
+  }
+
+  test("a flat side does not limit the size of a model, and a size must limit it") {
+    val flat = Box3(Vec3(0f, 5f, 0f), Vec3(2f, 5f, 1f))
+    assert(Bounds.fit(flat, Vec3.One, bottom, stretch = false) == Transform3D(Vec3(-0.5f, -2.5f, -0.25f), scale = Vec3.One * 0.5f))
+    assert(Bounds.fit(flat, Vec3.One, bottom, stretch = true).scale == Vec3(0.5f, 1f, 1f))
+    intercept[IllegalArgumentException](Bounds.fit(flat, Vec3(any, 1f, any), bottom, stretch = false))
+    for(side <- Seq(0f, -1f, Float.NaN))
+      intercept[IllegalArgumentException](Bounds.fit(flat, Vec3(1f, side, 1f), bottom, stretch = false))
+    intercept[IllegalArgumentException](Bounds.fit(flat, Vec3.One, Vec3(Float.NaN, 0f, 0f), stretch = false))
+  }
+
+  test("a tint multiplies a color in linear space, and white leaves it as it is") {
+    val color = Color(0.5f, 0.2f, 0.9f, 0.8f)
+    def components(c: Color) = Vector(c.red, c.green, c.blue, c.alpha)
+    assert(Colors.lit(color, Color.White) == color)
+    approx(components(Colors.lit(Color.White, color)), components(color))
+    // A half as it is shown is 0.2140 in linear space, and that squared is 0.2370 as it is shown.
+    assert(math.abs(Colors.lit(Color(0.5f, 0f, 0f), Color(0.5f, 1f, 1f)).red - 0.2370f) < 1e-3f)
   }
 
   private def approx(actual: Vector[Float], expected: Vector[Float]): Unit = {
