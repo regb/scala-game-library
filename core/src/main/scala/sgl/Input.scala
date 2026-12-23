@@ -410,6 +410,12 @@ object Input {
     case object LeftMeta extends Key
     /** The right Meta key. See [[LeftMeta]]. */
     case object RightMeta extends Key
+    /** Either Alt key, for `isKeyPressed(Keys.Alt)`. The right one is AltGr on
+      * many keyboards, which types characters: for a shortcut, `LeftAlt` is safer.
+      */
+    case object Alt extends LeftOrRight(LeftAlt, RightAlt)
+    /** Either Meta key, for `isKeyPressed(Keys.Meta)`. See [[LeftMeta]]. */
+    case object Meta extends LeftOrRight(LeftMeta, RightMeta)
     case object Tab extends Key
     case object Delete extends Key
     case object Home extends Key

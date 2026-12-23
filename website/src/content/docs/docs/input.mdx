@@ -54,7 +54,9 @@ buttons `ButtonStart` and `ButtonSelect`.
 many of the shortcuts made with it, so do not count on being told of every key pressed while it is
 held. Android does not report it.
 
-`Shift` and `Control` stand for either the left or the right key. Events always tell which one it was,
+`Shift`, `Control`, `Alt` and `Meta` stand for either the left or the right key, as in
+`Input.isKeyPressed(Input.Keys.Meta)`. The right `Alt` is AltGr on many keyboards, where it types
+characters. Events always tell which one it was,
 so match either of them with parentheses: `case Input.Keys.Shift() =>`. Without them it does not compile.
 
 In browsers, `Tab`, `F5`, `F11` and `F12` are left to the browser, and the game is not told of them.

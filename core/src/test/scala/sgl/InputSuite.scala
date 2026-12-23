@@ -19,12 +19,15 @@ class InputSuite extends AnyFunSuite {
     } finally Input.clearInputProcessor()
   }
 
-  test("Shift and Control are down while the left or the right one is") {
+  test("Shift, Control, Alt and Meta are down while the left or the right one is") {
     import Input.Keys
     Input.setInputProcessor(new InputProcessor {})
     try {
       val events = Input.inputProcessor
-      for((either, left, right) <- Seq((Keys.Shift, Keys.LeftShift, Keys.RightShift), (Keys.Control, Keys.LeftControl, Keys.RightControl))) {
+      for((either, left, right) <- Seq(
+        (Keys.Shift, Keys.LeftShift, Keys.RightShift), (Keys.Control, Keys.LeftControl, Keys.RightControl),
+        (Keys.Alt, Keys.LeftAlt, Keys.RightAlt), (Keys.Meta, Keys.LeftMeta, Keys.RightMeta)
+      )) {
         assert(!Input.isKeyPressed(either))
         for(key <- Seq(left, right)) {
           events.keyDown(key)
@@ -42,16 +45,20 @@ class InputSuite extends AnyFunSuite {
     } finally Input.clearInputProcessor()
   }
 
-  test("Shift and Control match either key of an event") {
+  test("Shift, Control, Alt and Meta match either key of an event") {
     import Input.Keys
     def name(key: Keys.Key): String = key match {
       case Keys.Shift() => "shift"
       case Keys.Control() => "control"
+      case Keys.Alt() => "alt"
+      case Keys.Meta() => "meta"
       case _ => "other"
     }
     assert(Seq(Keys.LeftShift, Keys.RightShift).forall(name(_) == "shift"))
     assert(Seq(Keys.LeftControl, Keys.RightControl).forall(name(_) == "control"))
-    assert(Seq(Keys.LeftAlt, Keys.RightAlt, Keys.A).forall(name(_) == "other"))
+    assert(Seq(Keys.LeftAlt, Keys.RightAlt).forall(name(_) == "alt"))
+    assert(Seq(Keys.LeftMeta, Keys.RightMeta).forall(name(_) == "meta"))
+    assert(Seq(Keys.A, Keys.Space, Keys.Tab).forall(name(_) == "other"))
   }
 
   test("what an event could never be equal to does not compile") {
