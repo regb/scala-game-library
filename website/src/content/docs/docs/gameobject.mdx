@@ -978,6 +978,32 @@ hit at 0. The ray goes on past the far plane, so a hit may be too far to be show
 tells. A screen without area, as a minimized window has, shows nothing: `worldToScreen` is `None`
 and every ray is the one the camera looks along.
 
+#### Pick what is under the pointer
+
+`view.pickBoxes` finds the nearest of several objects by their boxes, which are along the axes of
+the world:
+
+```scala
+view.pickBoxes(Vec2(x + 0.5f, y + 0.5f), crates)(crate => crate.box).foreach { hit =>
+  select(hit.value)      // the crate
+  showMarker(hit.point)  // where the ray meets its box
+}
+```
+
+`hit.distance` is measured from the near plane, as with `screenRay`. Nothing is found under a point
+off the screen, or past the far plane. Of objects at the same distance, the first is taken. Only the
+objects given are looked at: add the walls to them if a wall should be in the way.
+
+For another shape, `view.pick` takes a function that tells where a ray meets an object, if it does.
+`ray.transformed` takes the ray to the space of an object, and a hit there is at the same distance
+in the world, so this picks doors that are turned or scaled:
+
+```scala
+val door = view.pick(pointer, doors) { (ray, door) =>
+  ray.transformed(door.globalMatrix.inverse).intersectAabb(doorBox)
+}
+```
+
 ### Billboards
 
 A `Billboard` is an image that faces the screen, anchored at the position of its object in the
@@ -1031,7 +1057,8 @@ tag.toVector.map { at =>
 }
 ```
 
-The label is not hidden by what is in front of the point. The Standees example has the two:
+The label is not hidden by what is in front of the point. In the Standees example, a click
+selects a standee, shows its name, and moves it to a tile:
 
 ```bash
 bazel run //engines/gameobject/examples/standees:desktop-lwjgl
