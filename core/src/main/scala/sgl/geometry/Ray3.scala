@@ -11,7 +11,8 @@ final case class Ray3(origin: Vec3, direction: Vec3) {
   /** This ray taken to another space by the matrix of a transform. The
     * direction is scaled with it, so a hit is at the same `t` on both rays:
     * with the inverse of an object's `globalMatrix`, the `t` of a hit in the
-    * space of the object is also the one in the world.
+    * space of the object is also the one in the world. An object with a
+    * scale of 0 has no inverse: `Mat4.inverse` throws for it.
     */
   def transformed(matrix: Mat4): Ray3 = {
     val m = matrix.values

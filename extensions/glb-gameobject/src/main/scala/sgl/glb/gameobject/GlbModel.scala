@@ -211,7 +211,7 @@ object GlbModel {
       * instances with `Instance.setMaterials`. Each is that of the part with
       * its color multiplied by `tint`, as light would be, with that
       * `emissive`, and with `texture`, if any, in place of its image. The
-      * meshes are not uploaded again.
+      * alpha of `tint` is not used. The meshes are not uploaded again.
       *
       * The materials belong to the given scope: make them once, not every
       * time they are used. The texture must live as long as they do.
@@ -412,12 +412,13 @@ private[gameobject] object Colors {
   def toSrgb(color: Color): Color = Color(encode(color.red), encode(color.green), encode(color.blue), color.alpha)
 
   /** Two colors as they are shown, multiplied in linear space, as the
-    * renderer does with a color and an image.
+    * renderer does with a color and an image. The alpha is that of `color`:
+    * light does not change what a cutout material cuts out.
     */
   def lit(color: Color, by: Color): Color =
     if(by == Color.White) color
     else toSrgb(Color(decode(color.red), decode(color.green), decode(color.blue), color.alpha) *
-      Color(decode(by.red), decode(by.green), decode(by.blue), by.alpha))
+      Color(decode(by.red), decode(by.green), decode(by.blue), 1f))
 
   private def decode(c: Float): Float =
     if(c <= 0.04045f) c / 12.92f else scala.math.pow((c + 0.055f) / 1.055f, 2.4).toFloat

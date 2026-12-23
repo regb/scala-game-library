@@ -927,7 +927,7 @@ unit.setMaterials(enemy)
 unit.setMaterials(knight.parts.map(_.material)) // as in the file again
 ```
 
-`tint` multiplies the colors of the model, `emissive` is the least light it is shown in, and
+`tint` multiplies the colors of the model, without its alpha, `emissive` is the least light it is shown in, and
 `texture` takes the place of its images, at the same texture coordinates. The materials belong to
 the scope they are made in: make them once, in `load`, and use them as often as needed. To change
 one part only, replace its material in the vector. `model.parts(i)` has the `baseColor`, `texture`
@@ -1040,6 +1040,9 @@ val door = view.pick(pointer, doors) { (ray, door) =>
   ray.transformed(door.globalMatrix.inverse).intersectAabb(doorBox)
 }
 ```
+
+A matrix with a scale of 0 has no inverse, and `inverse` throws: leave out objects that are scaled
+to nothing, such as one that shrinks away.
 
 ### Billboards
 

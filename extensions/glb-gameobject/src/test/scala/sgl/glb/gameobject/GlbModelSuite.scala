@@ -315,7 +315,9 @@ class GlbModelSuite extends AnyFunSuite {
     val color = Color(0.5f, 0.2f, 0.9f, 0.8f)
     def components(c: Color) = Vector(c.red, c.green, c.blue, c.alpha)
     assert(Colors.lit(color, Color.White) == color)
-    approx(components(Colors.lit(Color.White, color)), components(color))
+    approx(components(Colors.lit(Color.White, color)), components(color.copy(alpha = 1f)))
+    // The alpha of a tint would change what a cutout material cuts out.
+    assert(Colors.lit(color, Color(1f, 0.5f, 0.5f, 0.1f)).alpha == color.alpha)
     // A half as it is shown is 0.2140 in linear space, and that squared is 0.2370 as it is shown.
     assert(math.abs(Colors.lit(Color(0.5f, 0f, 0f), Color(0.5f, 1f, 1f)).red - 0.2370f) < 1e-3f)
   }
