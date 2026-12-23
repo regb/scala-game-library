@@ -2,8 +2,10 @@ package sgl.android
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.os.SystemClock
 import scala.Option
 import sgl.proxy.AudioProxy
 import sgl.proxy.MusicProxy
@@ -118,12 +120,13 @@ class AndroidAudioProxy(private val context: Context) : AudioProxy {
             if (soundId == null) {
                 return Loader.failed<SoundProxy>(RuntimeException("SoundPool not initialized"))
             }
+            val durationMs = soundDurationMs(afd)
             afd.close()
             
             val loader = DefaultLoader<SoundProxy>()
             soundPoolOnLoadCompleteListener?.addCallbackOnStreamLoaded(soundId) { status ->
                 if (status == 0) {
-                    loader.success(AndroidSoundProxy(AndroidSoundResource(this, soundId), 0, 1f))
+                    loader.success(AndroidSoundProxy(AndroidSoundResource(this, soundId, durationMs), 0, 1f))
                 } else {
                     soundPool?.unload(soundId)
                     loader.failure(RuntimeException("Sound $assetPath failed to load with status: $status"))
@@ -132,6 +135,19 @@ class AndroidAudioProxy(private val context: Context) : AudioProxy {
             loader.loader()
         } catch (e: IOException) {
             Loader.failed<SoundProxy>(ProxyResourceNotFoundException(assetPath))
+        }
+    }
+
+    // 0 when it is not known.
+    private fun soundDurationMs(afd: android.content.res.AssetFileDescriptor): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+            0L
+        } finally {
+            try { retriever.release() } catch (e: Exception) {}
         }
     }
 
@@ -201,9 +217,41 @@ class AndroidAudioProxy(private val context: Context) : AudioProxy {
     }
 }
 
+/** Works out whether a stream of a SoundPool still has something to play, which
+  * the pool does not tell: from the length of the sound, its loops and rate, and
+  * the time it was not paused. Times are in milliseconds. A sound of unknown
+  * length (0) is taken as over, unless it loops forever.
+  */
+internal class StreamClock(durationMs: Long, loop: Int, rate: Float, now: Long) {
+    private val iterationMs: Double = if (durationMs <= 0L || rate <= 0f) 0.0 else durationMs / rate.toDouble()
+    private var totalMs: Double = if (loop < 0) Double.POSITIVE_INFINITY else iterationMs * (loop + 1)
+    private var playedMs = 0.0
+    private var runningSince: Long? = now
+
+    private fun played(now: Long): Double = playedMs + (runningSince?.let { (now - it).toDouble() } ?: 0.0)
+
+    fun pause(now: Long) {
+        playedMs = played(now)
+        runningSince = null
+    }
+
+    fun resume(now: Long) {
+        if (runningSince == null) runningSince = now
+    }
+
+    /** The iteration that plays is the last one. */
+    fun endLoop(now: Long) {
+        val end = if (iterationMs <= 0.0) 0.0 else (Math.floor(played(now) / iterationMs) + 1.0) * iterationMs
+        if (end < totalMs) totalMs = end
+    }
+
+    fun isPlaying(now: Long): Boolean = played(now) < totalMs
+}
+
 private class AndroidSoundResource(
     private val audioProxy: AndroidAudioProxy,
     val soundId: Int,
+    val durationMs: Long,
 ) {
     private var references = 1
     private var unloaded = false
@@ -236,7 +284,7 @@ private class AndroidSoundProxy(
 
     @Volatile
     private var isDisposed = false
-    private val activeStreams = linkedSetOf<Int>()
+    private val activeStreams = LinkedHashMap<Int, StreamClock>()
 
     override fun play(volume: Float): Option<Any> {
         if (isDisposed) return Option.empty()
@@ -246,9 +294,9 @@ private class AndroidSoundProxy(
             Option.empty()
         } else {
             synchronized(activeStreams) {
-                activeStreams.add(streamId)
+                activeStreams[streamId] = StreamClock(resource.durationMs, loop, rate, SystemClock.elapsedRealtime())
                 while (activeStreams.size > AndroidAudioProxy.MAX_SIMULTANEOUS_SOUNDS) {
-                    val oldest = activeStreams.iterator().next()
+                    val oldest = activeStreams.keys.iterator().next()
                     activeStreams.remove(oldest)
                 }
             }
@@ -266,7 +314,7 @@ private class AndroidSoundProxy(
         if (isDisposed) return
         isDisposed = true
         val streams = synchronized(activeStreams) {
-            val copy = activeStreams.toList()
+            val copy = activeStreams.keys.toList()
             activeStreams.clear()
             copy
         }
@@ -275,28 +323,31 @@ private class AndroidSoundProxy(
     }
 
     override fun pause(id: Any?) {
-        if (id is Int && synchronized(activeStreams) { activeStreams.contains(id) }) {
+        if (id is Int && synchronized(activeStreams) { activeStreams[id]?.pause(SystemClock.elapsedRealtime()) != null }) {
             resource.soundPool?.pause(id)
         }
     }
 
     override fun resume(id: Any?) {
-        if (id is Int && synchronized(activeStreams) { activeStreams.contains(id) }) {
+        if (id is Int && synchronized(activeStreams) { activeStreams[id]?.resume(SystemClock.elapsedRealtime()) != null }) {
             resource.soundPool?.resume(id)
         }
     }
 
     override fun stop(id: Any?) {
-        if (id is Int && synchronized(activeStreams) { activeStreams.remove(id) }) {
+        if (id is Int && synchronized(activeStreams) { activeStreams.remove(id) != null }) {
             resource.soundPool?.stop(id)
         }
     }
 
     override fun endLoop(id: Any?) {
-        if (id is Int && synchronized(activeStreams) { activeStreams.contains(id) }) {
+        if (id is Int && synchronized(activeStreams) { activeStreams[id]?.endLoop(SystemClock.elapsedRealtime()) != null }) {
             resource.soundPool?.setLoop(id, 0)
         }
     }
+
+    override fun isPlaying(id: Any?): Boolean =
+        id is Int && synchronized(activeStreams) { activeStreams[id]?.isPlaying(SystemClock.elapsedRealtime()) ?: false }
 }
 
 class AndroidMusicProxy(

@@ -75,11 +75,14 @@ trait Html5AudioProvider extends AudioProvider {
         tag
       }
 
+      // The audio element is used again, by a new instance: the one that is
+      // returned is what a game holds, and stays that of a sound that is over.
       def returnTag(tag: SoundTagInstance): Unit = {
         tag.owner.foreach(_.removeTag(tag))
         tag.owner = None
         tag.inUse = false
         tag.loop = 0
+        audioTags = audioTags.map(t => if(t eq tag) new SoundTagInstance(tag.loader, false, 0, None) else t)
       }
 
       def release(): Unit = {
@@ -170,6 +173,7 @@ trait Html5AudioProvider extends AudioProvider {
         id.loop = 0
         id.loader.foreach(_.loop = false)
       }
+      override def isPlaying(id: PlayedSound): Boolean = activeTags.contains(id)
 
       private[Html5Audio] def removeTag(tag: SoundTagInstance): Unit = activeTags -= tag
     }

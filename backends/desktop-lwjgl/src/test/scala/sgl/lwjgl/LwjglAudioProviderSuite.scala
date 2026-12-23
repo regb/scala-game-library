@@ -34,4 +34,28 @@ class LwjglAudioProviderSuite extends AnyFunSuite {
       assert(sound.play().isEmpty)
     } finally backend.disposeAudio()
   }
+
+  test("a sound plays until its source has stopped, also while it is paused") {
+    try {
+      val sound = Audio.loadSound(silence).value.get.get
+      val ended = sound.play().get
+      assert(sound.isPlaying(ended))
+      sound.pause(ended)
+      Audio.update()
+      assert(sound.isPlaying(ended))
+      sound.resume(ended)
+      // The game loop does this each frame.
+      val deadline = System.currentTimeMillis() + 5000
+      while(sound.isPlaying(ended) && System.currentTimeMillis() < deadline) {
+        Audio.update()
+        Thread.sleep(5)
+      }
+      assert(!sound.isPlaying(ended))
+
+      val stopped = sound.play().get
+      assert(sound.isPlaying(stopped) && !sound.isPlaying(ended))
+      sound.stop(stopped)
+      assert(!sound.isPlaying(stopped))
+    } finally backend.disposeAudio()
+  }
 }

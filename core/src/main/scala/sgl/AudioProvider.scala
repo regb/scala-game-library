@@ -186,6 +186,17 @@ trait AudioProvider {
         * stop(id), in order to have a smooth transition).
         */
       def endLoop(id: PlayedSound): Unit
+
+      /** Whether this instance still has something to play: true from `play`
+        * until it reaches its end or is stopped, and also while it is paused.
+        * A sound that loops forever plays until it is stopped.
+        *
+        * It is a question to ask each frame, to start something once a sound
+        * is over. The end is noticed up to a frame late. Android does not tell
+        * when a sound ends, so the answer there is worked out from the length
+        * of the sound and can be off by a fraction of a second.
+        */
+      def isPlaying(id: PlayedSound): Boolean
   
     }
     type Sound <: AbstractSound
@@ -342,6 +353,7 @@ trait FakeAudioProvider extends AudioProvider {
       override def pause(id: PlayedSound): Unit = {}
       override def resume(id: PlayedSound): Unit = {}
       override def endLoop(id: PlayedSound): Unit = {}
+      override def isPlaying(id: PlayedSound): Boolean = false
     }
 
     override def loadSound(asset: AudioAsset, extras: AudioAsset*): Loader[Sound] = Loader.successful(new Sound)

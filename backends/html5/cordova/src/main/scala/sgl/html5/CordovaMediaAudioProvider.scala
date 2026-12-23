@@ -97,8 +97,12 @@ trait CordovaMediaAudioProvider extends AudioProvider {
 		  },
 		  onStatusChange _)
 
+      // There is one media for all the plays of a sound.
+      private var playing = false
+
       def onStatusChange(code: Int): Unit = {
         if(code == MediaStopped) {
+          playing = false
 	  // reset the media for next play call.
           media.seekTo(0)
         }
@@ -110,6 +114,7 @@ trait CordovaMediaAudioProvider extends AudioProvider {
         media.setRate(rate)
         // TODO: numberOfLoops is only supported on iOS.
         media.play(js.Dynamic.literal(numberOfLoops = loop))
+        playing = true
 
         Some(media)
       }
@@ -134,6 +139,7 @@ trait CordovaMediaAudioProvider extends AudioProvider {
       override def endLoop(id: PlayedSound): Unit = {
         // TODO: not supported.
       }
+      override def isPlaying(id: PlayedSound): Boolean = playing
     }
     type Sound = CordovaMediaSound
 

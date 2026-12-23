@@ -88,6 +88,8 @@ trait CordovaNativeAudioAudioProvider extends AudioProvider { this:
       override def pause(id: PlayedSound): Unit = {}
       override def resume(id: PlayedSound): Unit = {}
       override def endLoop(id: PlayedSound): Unit = {}
+      // The plugin plays system sounds, which are not told apart once started.
+      override def isPlaying(id: PlayedSound): Boolean = false
     }
     type Sound = CordovaNativeAudioSound
 

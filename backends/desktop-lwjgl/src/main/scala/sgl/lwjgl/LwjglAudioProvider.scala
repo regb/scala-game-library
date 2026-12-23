@@ -186,6 +186,8 @@ trait LwjglAudioProvider extends AudioProvider {
         id.remainingRepeats = 0
         AL10.alSourcei(id.source, AL10.AL_LOOPING, AL10.AL_FALSE)
       }
+      // A playback is deleted by update once its source has stopped.
+      override def isPlaying(id: PlayedSound): Boolean = ownedPlaybacks.contains(id)
 
       override def dispose(): Unit = {
         if(disposed) return

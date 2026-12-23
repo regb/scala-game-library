@@ -121,6 +121,8 @@ trait NativeAudioProvider extends AudioProvider {
         id.infinite = false
         id.remainingRepeats = 0
       }
+      // A playback is closed by update once its audio has all been played.
+      override def isPlaying(id: PlayedSound): Boolean = ownedPlaybacks.contains(id)
 
       private[NativeAudio] def owns(playback: Playback): Boolean = ownedPlaybacks.contains(playback)
       private[NativeAudio] def remove(playback: Playback): Unit = ownedPlaybacks -= playback

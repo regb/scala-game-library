@@ -98,4 +98,15 @@ class AudioTest extends BrowserSuite {
       assert(page.errors.isEmpty)
     }
   }
+
+  test("a sound is playing until it reaches its end") {
+    withGame { page =>
+      page.mouse.click(50, 50)
+      press(page, Key.letter('s'))
+      page.waitUntil("the sound starting")(page.console.contains("sound playing true"))
+      page.waitUntil("the sound ending")(page.console.contains("sound over"))
+      assert(page.evaluate("document.querySelectorAll('audio')[1].ended").boolean)
+      assert(page.errors.isEmpty)
+    }
+  }
 }

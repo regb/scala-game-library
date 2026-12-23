@@ -225,6 +225,36 @@ class JavaSoundAudioProviderSuite extends AnyFunSuite {
     assert(fake.closes == 1)
   }
 
+  test("a sound plays until it ends or is stopped, also while it is paused") {
+    val backend = new Backend
+    val first = new FakeClip
+    backend.nextClip = () => first.clip
+    val wrapper = new backend.JavaSoundHelpers.AudioInputStreamWrapper(new Array[Byte](8), format)
+    val sound = new backend.Audio.Sound(wrapper, 0)
+    val ended = sound.play().get
+    assert(sound.isPlaying(ended))
+    sound.pause(ended)
+    assert(sound.isPlaying(ended))
+    sound.resume(ended)
+    assert(sound.isPlaying(ended))
+    // The device reaches the end of the clip.
+    first.complete()
+    assert(!sound.isPlaying(ended))
+
+    val second = new FakeClip
+    backend.nextClip = () => second.clip
+    val stopped = sound.play().get
+    assert(sound.isPlaying(stopped) && !sound.isPlaying(ended))
+    sound.stop(stopped)
+    assert(!sound.isPlaying(stopped))
+
+    val third = new FakeClip
+    backend.nextClip = () => third.clip
+    val disposed = sound.play().get
+    sound.dispose()
+    assert(!sound.isPlaying(disposed))
+  }
+
   test("music stop and play never block the caller or interrupt a write, and honor pause/stop positions") {
     val backend = new Backend
     val fake = new FakeLine

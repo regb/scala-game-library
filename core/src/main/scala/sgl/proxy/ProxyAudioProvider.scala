@@ -23,6 +23,7 @@ trait ProxyAudioProvider extends AudioProvider {
       override def resume(id: PlayedSound): Unit = sound.resume(id)
       override def stop(id: PlayedSound): Unit = sound.stop(id)
       override def endLoop(id: PlayedSound): Unit = sound.endLoop(id)
+      override def isPlaying(id: PlayedSound): Boolean = sound.isPlaying(id)
     }
     type Sound = ProxySound
 

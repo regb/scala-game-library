@@ -62,6 +62,23 @@ alarm.play().foreach { played =>
 `play(volume)` returns `Option[PlayedSound]`. Use the handle with `pause`, `resume`, `stop`, or
 `endLoop`.
 
+`isPlaying` tells whether that play still has something to play. It is true until the sound reaches
+its end or is stopped, also while it is paused, so ask it each frame to start something once a
+sound is over:
+
+```scala
+var line: Option[speech.PlayedSound] = speech.play()
+
+// each frame
+if(line.exists(id => !speech.isPlaying(id))) {
+  line = None
+  showNextLine()
+}
+```
+
+The end is noticed up to a frame late. Android does not tell when a sound ends: the answer there is
+worked out from the length of the sound, and can be off by a fraction of a second.
+
 ## Alternative formats
 
 Both loaders accept extra assets with the same audio in other formats. The backend uses the

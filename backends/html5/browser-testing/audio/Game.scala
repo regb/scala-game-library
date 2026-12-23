@@ -19,7 +19,10 @@ trait Game extends Application with AssetsProvider {
             key match {
               case Input.Keys.M => music.play()
               case Input.Keys.P => music.pause()
-              case Input.Keys.S => val _ = sound.play()
+              case Input.Keys.S =>
+                val played = sound.play()
+                played.foreach(id => println(s"sound playing ${sound.isPlaying(id)}"))
+                over = () => played.exists(id => !sound.isPlaying(id))
               case _ => ()
             }
             true
@@ -30,5 +33,11 @@ trait Game extends Application with AssetsProvider {
     }
   }
 
-  override def frame(dt: Double): Unit = ()
+  // Whether the last sound that was played is over.
+  private var over: () => Boolean = () => false
+
+  override def frame(dt: Double): Unit = if(over()) {
+    over = () => false
+    println("sound over")
+  }
 }

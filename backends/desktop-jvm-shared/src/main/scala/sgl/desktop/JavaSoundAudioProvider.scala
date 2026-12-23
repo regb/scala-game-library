@@ -150,6 +150,11 @@ trait JavaSoundAudioProvider extends AudioProvider {
         })
       }
 
+      // Whether the clip is still in the pool, playing or paused.
+      def isOpen(index: Int): Boolean = Locker.synchronized {
+        pool.contains(index)
+      }
+
       // Whether the clip is currently paused. This means that it was
       // manually paused (by calling stop) and not just not playing (as
       // it would be when first opened).
@@ -236,6 +241,13 @@ trait JavaSoundAudioProvider extends AudioProvider {
       override def stop(id: PlayedSound): Unit = Locker.synchronized {
         clipPool.stop(id)
         clipPool.close(id)
+        val _ = activeClips.remove(id)
+      }
+
+      // A clip is closed when it reaches its end, and the pool closes the
+      // oldest one when too many play.
+      override def isPlaying(id: PlayedSound): Boolean = Locker.synchronized {
+        activeClips.contains(id) && clipPool.isOpen(id)
       }
   
       override def pause(id: PlayedSound): Unit = Locker.synchronized {

@@ -205,6 +205,8 @@ trait SoundProxy {
   def resume(id: PlayedSoundProxy): Unit
   def stop(id: PlayedSoundProxy): Unit
   def endLoop(id: PlayedSoundProxy): Unit
+  /** Whether it still has something to play, also while it is paused. */
+  def isPlaying(id: PlayedSoundProxy): Boolean
 }
 
 trait MusicProxy {
