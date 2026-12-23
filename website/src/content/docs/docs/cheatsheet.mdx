@@ -52,7 +52,7 @@ if(Input.isTouched(1)) pinch(Input.touchX(1), Input.touchY(1))
 
 // Event callbacks (return true if handled)
 Input.setInputProcessor(new InputProcessor with PointerInputProcessor {
-  override def keyDown(k: Input.Keys.Key) = k == Input.Keys.P && { pause(); true }
+  override def keyDown(k: Input.Keys.Key) = k == Input.Keys.P && { togglePause(); true }
   override def pointerDown(x: Int, y: Int, p: Int, b: Input.MouseButtons.MouseButton) = {
     tap(x, y); true
   }

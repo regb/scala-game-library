@@ -16,6 +16,7 @@ The core derives state from the event stream, so a game can query it each frame:
 
 ```scala
 if(Input.isKeyPressed(Input.Keys.Space)) fire()
+if(Input.isKeyPressed(Input.Keys.Shift)) run()  // either Shift key
 
 if(Input.isPointerPressed) {            // left mouse button or first touch
   aimAt(Input.mouseX, Input.mouseY)
@@ -52,6 +53,9 @@ buttons `ButtonStart` and `ButtonSelect`.
 `Meta` is Command on a Mac, the Windows key, and Super on Linux. The system and the browser take
 many of the shortcuts made with it, so do not count on being told of every key pressed while it is
 held. Android does not report it.
+
+`Shift` and `Control` stand for either the left or the right key. Events always tell which one it was,
+so match either of them with parentheses: `case Input.Keys.Shift() =>`. Without them it does not compile.
 
 In browsers, `Tab`, `F5`, `F11` and `F12` are left to the browser, and the game is not told of them.
 Set `browser_keys` on the web app rule to choose others: a game that uses `Tab` leaves it out. Keys pressed with `Control`, `Alt` or `Meta` are told to
