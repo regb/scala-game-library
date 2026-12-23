@@ -867,10 +867,12 @@ override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded]
 
 override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
   val board = context.spawn3D("Board")
-  // As wide as a cell of the board, whatever size the model was made at.
-  val scale = Vec3.One * (1f / tile.bounds.get.size.x)
-  for(x <- 0 until 6; z <- 0 until 5)
-    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat), scale = scale))
+  // As large as a cell of the board holds, whatever size the model was made at.
+  val fit = tile.fit(Vec3(1f, Float.PositiveInfinity, 1f))
+  for(x <- 0 until 6; z <- 0 until 5) {
+    val cell = context.spawn3D("Cell", Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat))).childOf(board)
+    tile.instantiate(cell, transform = fit)
+  }
 }
 ```
 
@@ -881,9 +883,8 @@ remove the model. Place instances in the scope the model was loaded in; a model 
 world's global scope can be placed in any scene.
 
 `model.bounds` is the box around the model in its own space, or `None` for a model that draws
-nothing, and `model.parts(i).bounds` is the box of one part: use them to scale or center a model
-that was not made at the size of the game. `instance.parts(i)` is the object of `model.parts(i)`,
-with its `MeshRenderer`, to give one part another material.
+nothing, and `model.parts(i).bounds` is the box of one part. `instance.parts(i)` is the object of
+`model.parts(i)`, with its `MeshRenderer`.
 
 The loader reads triangle meshes, with base colors and relative or embedded PNG images. A
 primitive of more than 65,535 vertices is loaded with 32-bit indices. The transforms of the nodes are
@@ -895,6 +896,42 @@ opaque. The samplers of the file are not read: pass a `sampling` to `GlbModel.lo
 images of the model, and without one texture coordinates are clamped to the image. Skins, morph targets, sparse
 accessors, and compressed meshes fail to load. `GlbModel.parse(bytes)` reads the same data without
 a renderer.
+
+#### The size of a model
+
+`model.fit(size)` is the transform that makes a model as large as `size` holds, with its proportions
+kept, and stands it on the origin of its parent. A side of `Float.PositiveInfinity` does not limit
+it: `Vec3(1f, Float.PositiveInfinity, 1f)` is for a tile of side 1, and
+`Vec3(Float.PositiveInfinity, 1.8f, Float.PositiveInfinity)` for a height of 1.8.
+
+```scala
+val hero = context.spawn3D("Hero", Transform3D(position = start))
+knight.instantiate(hero, transform = knight.fit(Vec3(1f, 1.8f, 1f)))
+```
+
+Move and turn the parent, here `hero`: the model turns around its pivot. That is the middle of its
+bottom unless `pivot` is another point of its box, from (0, 0, 0) at the least corner to (1, 1, 1)
+at the greatest. With `stretch = true` each side is scaled by itself, to fill `size`. The size is
+that of `model.bounds`, so of the model at rest: a clip may reach further.
+
+#### Another look for an instance
+
+`model.materials` makes a material for each part, with another tint, glow or image, and
+`instance.setMaterials` gives them to one instance. The meshes stay shared.
+
+```scala
+val enemy = knight.materials(tint = Color(1f, 0.45f, 0.4f))
+val selected = knight.materials(emissive = 1f)
+
+unit.setMaterials(enemy)
+unit.setMaterials(knight.parts.map(_.material)) // as in the file again
+```
+
+`tint` multiplies the colors of the model, `emissive` is the least light it is shown in, and
+`texture` takes the place of its images, at the same texture coordinates. The materials belong to
+the scope they are made in: make them once, in `load`, and use them as often as needed. To change
+one part only, replace its material in the vector. `model.parts(i)` has the `baseColor`, `texture`
+and `alphaCutoff` of the file to make it from, with `renderer.createMaterial`.
 
 #### Animated models
 

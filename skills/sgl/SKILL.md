@@ -106,18 +106,37 @@ override def preload(context: GameContext)(using Scope): Loader[GlbModel.Loaded]
 
 override def load(context: GameContext, tile: GlbModel.Loaded)(using Scope): Unit = {
   val board = context.spawn3D("Board")
-  // As wide as a cell of the board, whatever size the model was made at.
-  val scale = Vec3.One * (1f / tile.bounds.get.size.x)
-  for(x <- 0 until 6; z <- 0 until 5)
-    tile.instantiate(board, transform = Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat), scale = scale))
+  // As large as a cell of the board holds, whatever size the model was made at.
+  val fit = tile.fit(Vec3(1f, Float.PositiveInfinity, 1f))
+  for(x <- 0 until 6; z <- 0 until 5) {
+    val cell = context.spawn3D("Cell", Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat))).childOf(board)
+    tile.instantiate(cell, transform = fit)
+  }
 }
 ```
 
 Load the model once per scope. Instances share meshes and materials; moving,
-scaling or destroying an instance's `root` does so to its parts. `tile.bounds`
-and `tile.parts(i).bounds` are boxes in model space, to scale or center a model
-by. `instance.parts(i)` has the `MeshRenderer` of a part, to give it another
-material. Node transforms are applied to the meshes, and animations, alpha
+scaling or destroying an instance's `root` does so to its parts.
+
+`fit(size, pivot, stretch)` gives the transform that makes a model as large as
+`size` holds, with its proportions (each side by itself with `stretch = true`),
+and puts its `pivot` at the origin of the parent: `Vec3(0.5f, 0f, 0.5f)`, the
+bottom center, by default. An infinite side does not limit it. Move and turn the
+parent, not `root`. `tile.bounds` and `tile.parts(i).bounds` are the boxes.
+
+To change the look of some instances, make the materials once, not every frame:
+
+```scala
+val red = tile.materials(tint = Color(1f, 0.4f, 0.4f))  // also emissive =, texture =
+instance.setMaterials(red)
+instance.setMaterials(tile.parts.map(_.material))       // as in the file again
+```
+
+They belong to the scope they are made in. For one part, replace one in the
+vector, made with `renderer.createMaterial` from the part's `texture`,
+`baseColor` and `alphaCutoff`.
+
+Node transforms are applied to the meshes, and animations, alpha
 modes and other PBR inputs are ignored: check `tile.warnings`.
 
 See `engines/gameobject/examples/glb-model/` for a model with an external and
