@@ -136,11 +136,30 @@ They belong to the scope they are made in. For one part, replace one in the
 vector, made with `renderer.createMaterial` from the part's `texture`,
 `baseColor` and `alphaCutoff`.
 
-Node transforms are applied to the meshes, and animations, alpha
-modes and other PBR inputs are ignored: check `tile.warnings`.
+Clips that move the nodes of a model play with a `GlbAnimation` per instance:
+
+```scala
+import sgl.glb.gameobject.{GlbAnimation, GlbAnimationModule}
+
+// In configure:
+builder.install(Render3DModule).install(GlbAnimationModule)
+
+// In load, with a loaded `door`:
+val instance = door.instantiate(place)
+val animation = instance.root.attach(new GlbAnimation(_, instance)).get[GlbAnimation]
+animation.play(door.clip("Open").get, loop = false) // loops by default; isDone tells when it ended
+```
+
+`door.clips` lists them. `speed`, `paused`, `seek(seconds)` and `stop()` control
+the one that plays. Without the component and module, `instance.pose(clip, seconds)`
+puts the nodes at a time of a clip.
+
+Materials with the `MASK` alpha mode are cutouts; `BLEND` draws opaque. Other
+PBR inputs, morph weights and clips with cubic spline keys are ignored: check
+`tile.warnings`. Models with skins or morph targets fail to load.
 
 See `engines/gameobject/examples/glb-model/` for a model with an external and
-an embedded texture, and a headless test.
+an embedded texture, one with clips, and a headless test.
 
 ### Go between the world and the screen
 
