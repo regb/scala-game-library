@@ -46,6 +46,14 @@ Build it with an OpenGL backend rule such as `sgl_desktop_lwjgl_app`, `sgl_html5
 `sgl_desktop_native_app(backend_app = "NativeOpenGLApp")`. Add `@sgl//engines:sgl-gameobject` to
 the core library's `deps`.
 
+<Aside type="caution" title="Names that are taken">
+The trait inherits the lifecycle (`create`, `frame(dt: Double)`, `resize`, `pause`,
+`resume`, `closeRequested`, `dispose`) and the providers (`System`, `Window`, `OpenGL`, `Logger`). A member of yours with one of these names
+fails to compile with "error overriding method pause", or "cannot have the same name as trait System".
+Call it something else, such as `paused` or `togglePause()`, or keep it in a scene or an object of its own. A
+system extends `GameSystem`, and Java's `System` is `java.lang.System`.
+</Aside>
+
 ## Concepts
 
 | Concept | What it is |
