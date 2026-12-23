@@ -9,7 +9,7 @@ import sgl.engine.gameobject.*
 import sgl.engine.gameobject.render3d.*
 import sgl.glb.gameobject.*
 import sgl.engine.gameobject.spatial3d.*
-import sgl.geometry.{Vec2, Vec3}
+import sgl.geometry.{Box3, Quaternion, Vec2, Vec3}
 import sgl.headless.opengl.HeadlessOpenGLApp
 import sgl.util.{Loader, NoLoggingProvider}
 
@@ -187,6 +187,109 @@ class GlbHeadlessSuite extends AnyFunSuite {
           .attach(new Camera3D(_, 40f.toRadians, near = 0.1f, far = 30f))
         model = Some(loaded)
         instance = Some(loaded.instantiate(context.spawn3D("Swing")))
+      }
+    }
+  }
+
+  test("instances have a size and materials of their own, from the same meshes") {
+    val app = new VariedApp
+    app.start()
+    try {
+      val deadline = System.nanoTime() + 10_000_000_000L
+      while(app.boxes.isEmpty && System.nanoTime() < deadline) {
+        app.step(1.0 / 60.0)
+        Thread.sleep(10)
+      }
+      val model = app.model.get
+      val Vector(plain, glowing, tinted, textured) = app.boxes: @unchecked
+      // The solid part of an instance, in the middle of the model.
+      def middle(frame: CapturedFrame, instance: GlbModel.Instance): (Int, Int, Int) = {
+        val at = app.view.worldToScreen(worldBox(instance.parts(1), model.parts(1).bounds).center).get.position
+        val i = (at.y.toInt * frame.width + at.x.toInt) * CapturedFrame.BytesPerPixel
+        (frame.rgba(i) & 255, frame.rgba(i + 1) & 255, frame.rgba(i + 2) & 255)
+      }
+      def close(a: Int, b: Int): Boolean = scala.math.abs(a - b) <= 2
+
+      val before = capture(app)
+      val purple = middle(before, plain)
+      assert(app.boxes.forall(instance => middle(before, instance)._3 > 100), "all have the materials of the file at first")
+      glowing.setMaterials(app.glow)
+      tinted.setMaterials(app.tint)
+      textured.setMaterials(app.warm)
+      val after = capture(app)
+      Option(System.getenv("TEST_UNDECLARED_OUTPUTS_DIR")).foreach { directory =>
+        DesktopFrameIO.writePng(after, Paths.get(directory, "varied.png"))
+      }
+      assert(middle(after, plain) == purple, "the other instances stay as they were")
+      val (r, g, b) = middle(after, glowing)
+      assert(r + g + b >= purple._1 + purple._2 + purple._3 && r >= 200 && b >= 225, s"not at full light: ${(r, g, b)}")
+      val (tr, tg, tb) = middle(after, tinted)
+      assert(tr < r * 0.6 && close(tg, g) && close(tb, b), s"${(tr, tg, tb)} is not ${(r, g, b)} with less red")
+      val (wr, wg, wb) = middle(after, textured)
+      assert(wr > 2 * wb, s"the image of the first part is not on the second: ${(wr, wg, wb)}")
+      assert(app.boxes.forall(instance => instance.parts.zip(model.parts).forall { case (part, of) => part.get[MeshRenderer].mesh eq of.mesh }))
+
+      tinted.setMaterials(model.parts.map(_.material))
+      assert(close(middle(capture(app), tinted)._1, middle(before, tinted)._1), "back to the materials of the file")
+      intercept[IllegalArgumentException](plain.setMaterials(Vector.empty))
+
+      // A model with a clip has the size it was given at rest, on a parent that is turned and moved.
+      val pendulum = app.pendulum.get
+      val instance = app.swinging.get
+      val placed = instance.parts.zip(pendulum.parts).map { case (part, of) => worldBox(part, of.bounds) }.reduce(_.union(_))
+      assert(near(placed.min.y, -2.8f) && near(placed.size.y, 2f), placed)
+      // The parent is turned by 90 degrees: the sides of the model along X and Z are swapped.
+      assert(near(placed.center.x, 3f) && near(placed.center.z, 0f), placed)
+      assert(near(placed.size.z, pendulum.bounds.get.size.x * 2f / pendulum.bounds.get.size.y), placed)
+      instance.pose(pendulum.clip("Swing").get, 1f)
+      assert(instance.root.local == pendulum.fit(Vec3(Float.PositiveInfinity, 2f, Float.PositiveInfinity)), "a clip leaves the fit alone")
+    } finally app.stop()
+  }
+
+  private def near(a: Float, b: Float): Boolean = scala.math.abs(a - b) < 1e-3f
+
+  // The box around the box of a part, where the part is in the world.
+  private def worldBox(part: TypedObject[Spatial3D & MeshRenderer], box: Box3): Box3 = {
+    val m = part.globalMatrix.values
+    val corners = for(x <- Seq(box.min.x, box.max.x); y <- Seq(box.min.y, box.max.y); z <- Seq(box.min.z, box.max.z)) yield
+      Vec3(m(0) * x + m(4) * y + m(8) * z + m(12), m(1) * x + m(5) * y + m(9) * z + m(13), m(2) * x + m(6) * y + m(10) * z + m(14))
+    corners.map(p => Box3(p, p)).reduce(_.union(_))
+  }
+
+  private final class VariedApp extends App {
+    var model = Option.empty[GlbModel.Loaded]
+    var pendulum = Option.empty[GlbModel.Loaded]
+    var boxes = Vector.empty[GlbModel.Instance]
+    var swinging = Option.empty[GlbModel.Instance]
+    var glow, tint, warm = Vector.empty[Material]
+    private var camera = Option.empty[Camera3D]
+
+    def view: CameraView3D = camera.get.view(Vec2(1280f, 720f))
+
+    override def configure(builder: GameBuilder): Unit =
+      builder.install(Render3DModule).install(GlbAnimationModule).setInitialScene(Setup)
+
+    private object Setup extends AsyncScene[(GlbModel.Loaded, GlbModel.Loaded)] {
+      override def preload(context: GameContext)(using Scope): Loader[(GlbModel.Loaded, GlbModel.Loaded)] =
+        context.track(GlbModel.load(context, System, Assets.binary.boxes))
+          .zip(context.track(GlbModel.load(context, System, Assets.binary.pendulum)))
+
+      override def load(context: GameContext, models: (GlbModel.Loaded, GlbModel.Loaded))(using Scope): Unit = {
+        val (loaded, swing) = models
+        camera = Some(context.spawn3D("Camera", Transform3D(position = Vec3(0f, 0f, 10f)))
+          .attach(new Camera3D(_, 40f.toRadians, near = 0.1f, far = 30f)).get[Camera3D])
+        val any = Float.PositiveInfinity
+        // Four in two rows, each on a parent that says where.
+        val places = Vector(Vec3(-3f, 1.2f, 0f), Vec3(3f, 1.2f, 0f), Vec3(-3f, -0.6f, 0f), Vec3(3f, -0.6f, 0f))
+        boxes = places.map(at => loaded.instantiate(context.spawn3D("Place", Transform3D(at)), transform = loaded.fit(Vec3(4f, any, any))))
+        glow = loaded.materials(emissive = 1f)
+        tint = loaded.materials(tint = Color(0.5f, 1f, 1f), emissive = 1f)
+        warm = loaded.materials(emissive = 1f, texture = loaded.parts(0).texture)
+
+        val turned = context.spawn3D("Turned", Transform3D(Vec3(3f, -2.8f, 0f), Quaternion.rotationY(90f.toRadians)))
+        swinging = Some(swing.instantiate(turned, transform = swing.fit(Vec3(any, 2f, any))))
+        model = Some(loaded)
+        pendulum = Some(swing)
       }
     }
   }

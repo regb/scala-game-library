@@ -9,7 +9,8 @@ import scala.util.control.NonFatal
 import sgl.SystemProvider
 import sgl.assets.{AssetFactory, BinaryAsset}
 import sgl.engine.gameobject.{Color, CompositionError, GameContext, Scope, TypedObject}
-import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, MeshRenderer, TextureSampling}
+import sgl.engine.gameobject.render2d.Texture2D
+import sgl.engine.gameobject.render3d.{Material, Mesh, MeshData, MeshRenderer, Renderer, TextureSampling}
 import sgl.engine.gameobject.spatial3d.*
 import sgl.geometry.{Box3, Mat4, Quaternion, Vec3}
 import sgl.util.{DefaultLoader, Loader}
@@ -106,8 +107,20 @@ object GlbModel {
 
   /** A part of a loaded model: a mesh, its material, and its box. The box is
     * in model space, or in the space of `node` for a part that moves with one.
+    *
+    * `baseColor`, `texture` and `alphaCutoff` are what the material was made
+    * of, to make another one from with `Renderer.createMaterial`. To change
+    * the whole model, see `Loaded.materials`.
     */
-  final case class Part(mesh: Mesh, material: Material, bounds: Box3, node: Option[Int] = None)
+  final case class Part(
+      mesh: Mesh,
+      material: Material,
+      bounds: Box3,
+      node: Option[Int] = None,
+      baseColor: Color = Color.White,
+      texture: Option[Texture2D] = None,
+      alphaCutoff: Float = 0f
+  )
 
   /** A model placed in the world. Its parts are in the order of
     * `Loaded.parts`, and are children of `root`: move, turn or scale `root`
@@ -137,11 +150,22 @@ object GlbModel {
         i += 1
       }
     }
+
+    /** Draws each part with the material at its place in `materials`, from
+      * now on, such as those of `Loaded.materials`. Other instances of the
+      * model keep theirs. The materials the model came with are
+      * `loaded.parts.map(_.material)`.
+      */
+    def setMaterials(materials: Vector[Material]): Unit = {
+      require(materials.size == parts.size, s"${materials.size} materials are not one for each part of this model, which has ${parts.size}")
+      parts.zip(materials).foreach { case (part, material) => part.get[MeshRenderer].material = material }
+    }
   }
 
   /** A model on the GPU, to place as many times as needed without uploading it again. */
   final class Loaded private[GlbModel] (
       owner: Scope,
+      renderer: Renderer,
       val parts: Vector[Part],
       val warnings: Vector[String],
       /** The nodes that clips move, and their ancestors, parents first. */
@@ -162,6 +186,42 @@ object GlbModel {
         placed(i) = nodes(i).parent.fold(local)(placed(_) * local)
       }
       parts.map(part => part.node.fold(part.bounds)(node => Bounds.placed(part.bounds, placed(node)))).reduceOption(_.union(_))
+    }
+
+    /** The transform to place the model with, for it to be of a given size:
+      * the largest that fits in `size`, with its proportions kept. A side of
+      * `Float.PositiveInfinity` does not limit it, so
+      * `Vec3(1f, Float.PositiveInfinity, 1f)` is for a model to stand on a
+      * tile of side 1, however tall. With `stretch`, each side is scaled by
+      * itself to that of `size`, and is left as it is where that is infinite
+      * or the model is flat.
+      *
+      * `pivot` is the point of the model that is put at the origin of the
+      * parent, from (0, 0, 0) at the least corner of its box to (1, 1, 1) at
+      * the greatest one. By default it is the middle of the bottom. Move and
+      * turn the parent to have the model turn around its pivot.
+      *
+      * The size is that of `bounds`, so with the nodes at rest: a clip may
+      * move them further. What turns in a clip looks skewed when stretched.
+      */
+    def fit(size: Vec3, pivot: Vec3 = Vec3(0.5f, 0f, 0.5f), stretch: Boolean = false): Transform3D =
+      Bounds.fit(bounds.getOrElse(throw new IllegalArgumentException("A model that draws nothing has no size")), size, pivot, stretch)
+
+    /** Makes a material for each part, in their order, to give to some
+      * instances with `Instance.setMaterials`. Each is that of the part with
+      * its color multiplied by `tint`, as light would be, with that
+      * `emissive`, and with `texture`, if any, in place of its image. The
+      * meshes are not uploaded again.
+      *
+      * The materials belong to the given scope: make them once, not every
+      * time they are used. The texture must live as long as they do.
+      */
+    def materials(tint: Color = Color.White, emissive: Float = 0f, texture: Option[Texture2D] = None)(using Scope): Vector[Material] = {
+      val made = mutable.HashMap.empty[(Color, Option[Texture2D], Float), Material]
+      parts.map { part =>
+        val look = (Colors.lit(part.baseColor, tint), texture.orElse(part.texture), part.alphaCutoff)
+        made.getOrElseUpdate(look, renderer.createMaterial(look._2, emissive, look._1, look._3))
+      }
     }
 
     /** Places the model as a child of `parent`, at `transform`. The objects
@@ -243,15 +303,18 @@ object GlbModel {
           image -> (texture, label)
         }.toMap
         // The color is linear in the file, and the renderer takes one as it is shown.
+        def colorOf(surface: Surface): Color = Colors.toSrgb(surface.baseColorFactor)
+        def textureOf(surface: Surface): Option[Texture2D] = surface.image.map(images(_)._1)
         val materials = primitives.map(_.surface).distinct.map { surface =>
-          surface -> renderer.createMaterial(
-            surface.image.map(images(_)._1), emissive = 0f, Colors.toSrgb(surface.baseColorFactor), surface.alphaCutoff)
+          surface -> renderer.createMaterial(textureOf(surface), emissive = 0f, colorOf(surface), surface.alphaCutoff)
         }.toMap
         val meshes = primitives.map(_.mesh).distinct.map(data => data -> renderer.createMesh(data)).toMap
         val parts = model.parts.map { part =>
-          Part(meshes(part.primitive.mesh), materials(part.primitive.surface), part.bounds, part.primitive.node)
+          val surface = part.primitive.surface
+          Part(meshes(part.primitive.mesh), materials(surface), part.bounds, part.primitive.node,
+            colorOf(surface), textureOf(surface), surface.alphaCutoff)
         }
-        val loaded = new Loaded(scope, parts, model.warnings, model.nodes, model.clips)
+        val loaded = new Loaded(scope, renderer, parts, model.warnings, model.nodes, model.clips)
         val ready = images.valuesIterator.map { case (texture, label) =>
           renderer.whenReady(texture).transform {
             case Failure(cause) => Failure(new GlbException(s"Could not load $label: ${cause.getMessage}", cause))
@@ -317,12 +380,47 @@ private[gameobject] object Bounds {
     corners.map(p => Box3(p, p)).reduce(_.union(_))
   }
 
+  /** What `Loaded.fit` gives for a model of that box. */
+  def fit(box: Box3, size: Vec3, pivot: Vec3, stretch: Boolean): Transform3D = {
+    require(size.x > 0f && size.y > 0f && size.z > 0f, s"A model cannot be of size $size")
+    require(finite(pivot), s"A pivot cannot be at $pivot")
+    // Infinite along an axis that does not limit the scale.
+    def ratio(to: Float, from: Float): Float = if(from > 0f) to / from else Float.PositiveInfinity
+    val ratios = Vec3(ratio(size.x, box.size.x), ratio(size.y, box.size.y), ratio(size.z, box.size.z))
+    val scale =
+      if(stretch) {
+        def known(ratio: Float): Float = if(ratio.isFinite) ratio else 1f
+        Vec3(known(ratios.x), known(ratios.y), known(ratios.z))
+      } else {
+        val least = scala.math.min(ratios.x, scala.math.min(ratios.y, ratios.z))
+        require(least.isFinite, s"Nothing in $size limits a model of size ${box.size}")
+        Vec3.One * least
+      }
+    def offset(min: Float, side: Float, at: Float, scale: Float): Float = -(min + side * at) * scale
+    Transform3D(position = Vec3(
+      offset(box.min.x, box.size.x, pivot.x, scale.x),
+      offset(box.min.y, box.size.y, pivot.y, scale.y),
+      offset(box.min.z, box.size.z, pivot.z, scale.z)
+    ), scale = scale)
+  }
+
   def finite(v: Vec3): Boolean = v.x.isFinite && v.y.isFinite && v.z.isFinite
 }
 
 /** glTF has colors in linear RGB, and the engine as they are shown. */
 private[gameobject] object Colors {
   def toSrgb(color: Color): Color = Color(encode(color.red), encode(color.green), encode(color.blue), color.alpha)
+
+  /** Two colors as they are shown, multiplied in linear space, as the
+    * renderer does with a color and an image.
+    */
+  def lit(color: Color, by: Color): Color =
+    if(by == Color.White) color
+    else toSrgb(Color(decode(color.red), decode(color.green), decode(color.blue), color.alpha) *
+      Color(decode(by.red), decode(by.green), decode(by.blue), by.alpha))
+
+  private def decode(c: Float): Float =
+    if(c <= 0.04045f) c / 12.92f else scala.math.pow((c + 0.055f) / 1.055f, 2.4).toFloat
 
   private def encode(c: Float): Float =
     if(c <= 0.0031308f) 12.92f * c else 1.055f * scala.math.pow(c, 1.0 / 2.4).toFloat - 0.055f
