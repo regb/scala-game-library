@@ -198,6 +198,8 @@ object Key {
   val RightControl: Key = Key("Control", "ControlRight", 17, location = 2)
   val LeftAlt: Key = Key("Alt", "AltLeft", 18, location = 1)
   val RightAlt: Key = Key("Alt", "AltRight", 18, location = 2)
+  val LeftMeta: Key = Key("Meta", "MetaLeft", 91, location = 1)
+  val RightMeta: Key = Key("Meta", "MetaRight", 92, location = 2)
   val Tab: Key = Key("Tab", "Tab", 9)
   val Backspace: Key = Key("Backspace", "Backspace", 8)
   val Delete: Key = Key("Delete", "Delete", 46)

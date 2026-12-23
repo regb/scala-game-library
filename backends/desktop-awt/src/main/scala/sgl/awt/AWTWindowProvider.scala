@@ -7,7 +7,7 @@ import java.awt.Dimension
 import java.awt.Toolkit
 import java.awt
 
-import sgl.Insets
+import sgl.{Insets, MouseCursor}
 import sgl.util.LoggingProvider
 
 trait AWTWindowProvider extends WindowProvider {
@@ -67,10 +67,29 @@ trait AWTWindowProvider extends WindowProvider {
   var gameCanvas: awt.Canvas = null
   var applicationFrame: ApplicationFrame = null
 
+  /** Whether the application hides the pointer over its window. */
+  protected def cursorHidden: Boolean = false
+
   class AWTWindow extends AbstractWindow {
 
     override def width: Int = gameCanvas.getWidth
     override def height: Int = gameCanvas.getHeight
+
+    // The pointer stays hidden for an application that asked for it to be.
+    override def setCursor(cursor: MouseCursor): Unit = if(applicationFrame != null && !cursorHidden) {
+      val shape = cursor match {
+        case MouseCursor.Arrow => awt.Cursor.DEFAULT_CURSOR
+        case MouseCursor.Text => awt.Cursor.TEXT_CURSOR
+        case MouseCursor.Hand => awt.Cursor.HAND_CURSOR
+        case MouseCursor.Crosshair => awt.Cursor.CROSSHAIR_CURSOR
+        case MouseCursor.Move => awt.Cursor.MOVE_CURSOR
+        case MouseCursor.ResizeHorizontal => awt.Cursor.E_RESIZE_CURSOR
+        case MouseCursor.ResizeVertical => awt.Cursor.N_RESIZE_CURSOR
+      }
+      applicationFrame.getContentPane().setCursor(awt.Cursor.getPredefinedCursor(shape))
+    }
+
+    override def setTitle(title: String): Unit = if(applicationFrame != null) applicationFrame.setTitle(title)
 
     override def copyText(text: String): Unit =
       java.awt.Toolkit.getDefaultToolkit.getSystemClipboard.setContents(new java.awt.datatransfer.StringSelection(text), null)

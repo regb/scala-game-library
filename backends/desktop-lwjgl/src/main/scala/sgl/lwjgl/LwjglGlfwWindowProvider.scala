@@ -3,6 +3,8 @@ package sgl.lwjgl
 import org.lwjgl.glfw.GLFW._
 import org.lwjgl.system.MemoryStack
 
+import sgl.MouseCursor
+
 trait LwjglGlfwWindowProvider extends LwjglWindowProvider {
   protected var glfwWindow: Long = 0L
 
@@ -40,6 +42,24 @@ trait LwjglGlfwWindowProvider extends LwjglWindowProvider {
   // The size of the window in the coordinates GLFW places the pointer in.
   // They are not pixels on a display that the system scales, such as a Retina
   // screen, where the framebuffer has more.
+  // Made when first asked for, and released by GLFW with the window. A shape
+  // the system lacks is 0, which is its arrow.
+  private val cursors = scala.collection.mutable.HashMap.empty[MouseCursor, Long]
+  override protected def windowSetCursor(cursor: MouseCursor): Unit = if(glfwWindow != 0L) {
+    val shape = cursors.getOrElseUpdate(cursor, cursor match {
+      case MouseCursor.Arrow => 0L
+      case MouseCursor.Text => glfwCreateStandardCursor(GLFW_IBEAM_CURSOR)
+      case MouseCursor.Hand => glfwCreateStandardCursor(GLFW_POINTING_HAND_CURSOR)
+      case MouseCursor.Crosshair => glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR)
+      case MouseCursor.Move => glfwCreateStandardCursor(GLFW_RESIZE_ALL_CURSOR)
+      case MouseCursor.ResizeHorizontal => glfwCreateStandardCursor(GLFW_RESIZE_EW_CURSOR)
+      case MouseCursor.ResizeVertical => glfwCreateStandardCursor(GLFW_RESIZE_NS_CURSOR)
+    })
+    glfwSetCursor(glfwWindow, shape)
+  }
+
+  override protected def windowSetTitle(title: String): Unit = if(glfwWindow != 0L) glfwSetWindowTitle(glfwWindow, title)
+
   private var windowWidth = 0
   private var windowHeight = 0
 

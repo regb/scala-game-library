@@ -136,6 +136,8 @@ trait NativeInputProvider {
     case SDLK_RCTRL => Input.Keys.RightControl
     case SDLK_LALT => Input.Keys.LeftAlt
     case SDLK_RALT => Input.Keys.RightAlt
+    case SDLK_LGUI => Input.Keys.LeftMeta
+    case SDLK_RGUI => Input.Keys.RightMeta
     case SDLK_TAB => Input.Keys.Tab
     case SDLK_DELETE => Input.Keys.Delete
     case SDLK_HOME => Input.Keys.Home

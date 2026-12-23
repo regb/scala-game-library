@@ -454,6 +454,8 @@ private[html5] object Html5DomInputAdapter {
 
   // TODO: will need to make it more cross-browser compatible.
   private def key(e: dom.KeyboardEvent): Option[Input.Keys.Key] = e.keyCode match {
+    // Browsers do not agree on the code of Meta, only on its name.
+    case _ if e.key == "Meta" => Some(if(e.location == dom.KeyboardEvent.DOM_KEY_LOCATION_RIGHT) Input.Keys.RightMeta else Input.Keys.LeftMeta)
     case 8 => Some(Input.Keys.Backspace)
     case 13 => Some(if(e.location == dom.KeyboardEvent.DOM_KEY_LOCATION_NUMPAD) Input.Keys.NumpadEnter else Input.Keys.Enter)
     case 16 => Some(if(e.location == dom.KeyboardEvent.DOM_KEY_LOCATION_RIGHT) Input.Keys.RightShift else Input.Keys.LeftShift)

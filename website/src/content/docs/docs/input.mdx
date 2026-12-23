@@ -46,8 +46,12 @@ Input.setInputProcessor(new InputProcessor {
 
 Keys cover the letters `A` to `Z`, `Num0` to `Num9`, `Space`, `Enter`, `NumpadEnter`,
 `Escape`, `Backspace`, `Delete`, `Tab`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`, left and
-right `Shift`, `Control` and `Alt` (`LeftShift`, and so on), the arrow keys, and the gamepad buttons
-`ButtonStart` and `ButtonSelect`.
+right `Shift`, `Control`, `Alt` and `Meta` (`LeftShift`, and so on), the arrow keys, and the gamepad
+buttons `ButtonStart` and `ButtonSelect`.
+
+`Meta` is Command on a Mac, the Windows key, and Super on Linux. The system and the browser take
+many of the shortcuts made with it, so do not count on being told of every key pressed while it is
+held. Android does not report it.
 
 In browsers, `Tab`, `F5`, `F11` and `F12` are left to the browser, and the game is not told of them.
 Set `browser_keys` on the web app rule to choose others: a game that uses `Tab` leaves it out. Keys pressed with `Control`, `Alt` or `Meta` are told to

@@ -30,6 +30,18 @@ trait Html5WindowProvider extends WindowProvider {
       if(!js.isUndefined(request)) { val _ = request.applyDynamic("catch")((_: js.Any) => ()) }
     }
 
+    override def setCursor(cursor: MouseCursor): Unit = htmlCanvas.style.cursor = cursor match {
+      case MouseCursor.Arrow => "default"
+      case MouseCursor.Text => "text"
+      case MouseCursor.Hand => "pointer"
+      case MouseCursor.Crosshair => "crosshair"
+      case MouseCursor.Move => "move"
+      case MouseCursor.ResizeHorizontal => "ew-resize"
+      case MouseCursor.ResizeVertical => "ns-resize"
+    }
+
+    override def setTitle(title: String): Unit = dom.document.title = title
+
     private def clipboard: Option[js.Dynamic] = {
       val found = js.Dynamic.global.navigator.clipboard
       if(js.isUndefined(found) || found == null) None else Some(found)

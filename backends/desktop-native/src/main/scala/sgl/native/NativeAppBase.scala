@@ -35,6 +35,8 @@ trait NativeAppBase extends NativeSystemProvider with NativeFontProvider with Na
   val WindowInitialPosition: Option[(Int, Int)] = None
 
   protected def configureGLContext(): Unit
+  /** Told of the window once it is there, before anything is drawn. */
+  protected def windowCreated(window: Ptr[SDL_Window]): Unit
   protected def initializeRenderer(): Unit
   protected def renderFrame(dt: Double): Unit
   protected def handlePlatformEvent(event: Ptr[SDL_Event]): Unit = ()
@@ -74,6 +76,8 @@ trait NativeAppBase extends NativeSystemProvider with NativeFontProvider with Na
       SDL_Quit()
       sys.exit(1)
     }
+
+    windowCreated(window)
 
     val glContext = SDL_GL_CreateContext(window)
     if(glContext == null) {

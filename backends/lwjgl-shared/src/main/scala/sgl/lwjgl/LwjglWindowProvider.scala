@@ -1,6 +1,6 @@
 package sgl.lwjgl
 
-import sgl.WindowProvider
+import sgl.{MouseCursor, WindowProvider}
 import sgl.util.Loader
 
 /** Window dimensions shared by visible and headless LWJGL contexts. */
@@ -21,6 +21,9 @@ trait LwjglWindowProvider extends WindowProvider {
   protected def windowCanFullscreen: Boolean = false
   protected def windowIsFullscreen: Boolean = false
   protected def windowSetFullscreen(fullscreen: Boolean): Unit = {}
+  protected def windowSetCursor(cursor: MouseCursor): Unit = {}
+  protected def windowSetTitle(title: String): Unit = {}
+
   private var copied: Option[String] = None
   protected def windowCopyText(text: String): Unit = copied = Some(text)
   protected def windowPasteText(): Option[String] = copied
@@ -29,6 +32,8 @@ trait LwjglWindowProvider extends WindowProvider {
     override def canFullscreen: Boolean = windowCanFullscreen
     override def isFullscreen: Boolean = windowIsFullscreen
     override def setFullscreen(fullscreen: Boolean): Unit = windowSetFullscreen(fullscreen)
+    override def setCursor(cursor: MouseCursor): Unit = windowSetCursor(cursor)
+    override def setTitle(title: String): Unit = windowSetTitle(title)
     override def copyText(text: String): Unit = windowCopyText(text)
     override def pasteText(): Loader[String] = windowPasteText() match {
       case Some(text) => Loader.successful(text)

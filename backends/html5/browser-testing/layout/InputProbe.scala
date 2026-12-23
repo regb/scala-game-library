@@ -1,13 +1,21 @@
 package sgl.html5.testing.layout
 package core
 
-import _root_.sgl.{Application, Input, InputProcessor}
+import _root_.sgl.{Application, Input, InputProcessor, MouseCursor, WindowProvider}
 
-/** A game that does nothing but write the input it gets to the console. */
+/** A game that does nothing but write the input it gets to the console. F2
+  * and F3 change the title and the pointer of its window.
+  */
 trait InputProbe extends Application {
+  this: WindowProvider =>
+
   override def create(): Unit = {
     Input.setInputProcessor(new InputProcessor {
-      override def keyDown(key: Input.Keys.Key): Boolean = report(s"key down $key")
+      override def keyDown(key: Input.Keys.Key): Boolean = {
+        if(key == Input.Keys.F2) { Window.setTitle("Probe: saved"); Window.setCursor(MouseCursor.Text) }
+        if(key == Input.Keys.F3) Window.setCursor(MouseCursor.Arrow)
+        report(s"key down $key")
+      }
       override def keyUp(key: Input.Keys.Key): Boolean = report(s"key up $key")
       override def keyRepeated(key: Input.Keys.Key): Boolean = report(s"key repeated $key")
       // One that has no use for this one, which is for the page then.

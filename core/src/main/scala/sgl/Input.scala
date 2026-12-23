@@ -380,6 +380,13 @@ object Input {
     case object LeftAlt extends Key
     /** The right alt key, which many keyboards call AltGr. */
     case object RightAlt extends Key
+    /** The left Meta key: Command on a Mac, the Windows key, Super on Linux.
+      * The system or the browser takes many of the shortcuts made with it, so
+      * a game is not told of every key pressed while it is held.
+      */
+    case object LeftMeta extends Key
+    /** The right Meta key. See [[LeftMeta]]. */
+    case object RightMeta extends Key
     case object Tab extends Key
     case object Delete extends Key
     case object Home extends Key

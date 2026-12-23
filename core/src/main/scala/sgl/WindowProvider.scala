@@ -23,6 +23,26 @@ object Insets {
   val Zero: Insets = Insets(0, 0, 0, 0)
 }
 
+/** The shape of the mouse pointer while it is over the window. */
+sealed trait MouseCursor
+
+object MouseCursor {
+  /** The pointer of the system, which is the one a window starts with. */
+  case object Arrow extends MouseCursor
+  /** Over text that can be edited or selected. */
+  case object Text extends MouseCursor
+  /** Over something that can be pressed, such as a link. */
+  case object Hand extends MouseCursor
+  /** For picking a precise point. */
+  case object Crosshair extends MouseCursor
+  /** Over something that can be moved in any direction. */
+  case object Move extends MouseCursor
+  /** Over an edge that can be dragged left and right. */
+  case object ResizeHorizontal extends MouseCursor
+  /** Over an edge that can be dragged up and down. */
+  case object ResizeVertical extends MouseCursor
+}
+
 /** Provides the Window abstraction, essentially a screen.
   *
   * A window is essentially the same as a screen as far as we are concerned for
@@ -136,6 +156,17 @@ trait WindowProvider {
       * after the player has pressed something.
       */
     def setFullscreen(fullscreen: Boolean): Unit = {}
+
+    /** Changes the shape of the mouse pointer over the window, where there
+      * is one: it does nothing on a touch screen. The shape stays until it is
+      * set again. A platform that lacks a shape shows the closest it has.
+      */
+    def setCursor(cursor: MouseCursor): Unit = {}
+
+    /** Changes the title of the window, or of the page in a browser. It does
+      * nothing where the game has no title to show.
+      */
+    def setTitle(title: String): Unit = {}
 
     /** Puts a text on the clipboard, where there is one. */
     def copyText(text: String): Unit = {}

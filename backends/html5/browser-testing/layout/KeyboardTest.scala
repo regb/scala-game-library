@@ -122,7 +122,7 @@ class KeyboardTest extends BrowserSuite {
       withGame(site) { page =>
         val _ = focus(page, "#game")
         val pressed = Vector(
-          Key.LeftControl, Key.RightControl, Key.LeftAlt, Key.RightAlt, Key.Delete, Key.Home, Key.End, Key.PageUp, Key.PageDown,
+          Key.LeftControl, Key.RightControl, Key.LeftAlt, Key.RightAlt, Key.LeftMeta, Key.RightMeta, Key.Delete, Key.Home, Key.End, Key.PageUp, Key.PageDown,
           Key.function(1), Key.function(10)
         )
         pressed.foreach { key =>
@@ -130,9 +130,24 @@ class KeyboardTest extends BrowserSuite {
           page.keyboard.up(key)
         }
         assert(keys(page).filter(_.startsWith("key down")).map(_.stripPrefix("key down ")) == Vector(
-          "LeftControl", "RightControl", "LeftAlt", "RightAlt", "Delete", "Home", "End", "PageUp", "PageDown", "F1", "F10"
+          "LeftControl", "RightControl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta", "Delete", "Home", "End", "PageUp", "PageDown", "F1", "F10"
         ))
         assert(text(page).isEmpty)
+      }
+    }
+
+    test(s"$site: the game sets the title of the page and the pointer over its canvas") {
+      withGame(site) { page =>
+        val _ = focus(page, "#game")
+        page.keyboard.down(Key.function(2))
+        page.keyboard.up(Key.function(2))
+        val _ = keys(page)
+        assert(page.evaluate("document.title").string == "Probe: saved")
+        assert(page.evaluate("document.querySelector('canvas').style.cursor").string == "text")
+        page.keyboard.down(Key.function(3))
+        page.keyboard.up(Key.function(3))
+        val _ = keys(page)
+        assert(page.evaluate("document.querySelector('canvas').style.cursor").string == "default")
       }
     }
 

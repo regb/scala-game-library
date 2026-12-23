@@ -19,9 +19,34 @@ trait NativeWindowProvider extends WindowProvider {
     val DefaultPpi = 160f
   }
 
+  // The window of SDL, once the application has made it.
+  private var sdlWindow: Ptr[SDL_Window] = null
+  protected def windowCreated(window: Ptr[SDL_Window]): Unit = sdlWindow = window
+
+  // Made when first asked for, and kept for as long as the application runs.
+  private val cursors = scala.collection.mutable.HashMap.empty[MouseCursor, Ptr[SDL_Cursor]]
+
   class NativeWindow extends AbstractWindow {
     override def width: Int = frameDimension._1
     override def height: Int = frameDimension._2
+
+    override def setCursor(cursor: MouseCursor): Unit = if(sdlWindow != null) {
+      val shape = cursors.getOrElseUpdate(cursor, SDL_CreateSystemCursor(cursor match {
+        case MouseCursor.Arrow => SDL_SYSTEM_CURSOR_ARROW
+        case MouseCursor.Text => SDL_SYSTEM_CURSOR_IBEAM
+        case MouseCursor.Hand => SDL_SYSTEM_CURSOR_HAND
+        case MouseCursor.Crosshair => SDL_SYSTEM_CURSOR_CROSSHAIR
+        case MouseCursor.Move => SDL_SYSTEM_CURSOR_SIZEALL
+        case MouseCursor.ResizeHorizontal => SDL_SYSTEM_CURSOR_SIZEWE
+        case MouseCursor.ResizeVertical => SDL_SYSTEM_CURSOR_SIZENS
+      }))
+      // A shape the system lacks leaves the pointer as it is.
+      if(shape != null) SDL_SetCursor(shape)
+    }
+
+    override def setTitle(title: String): Unit = if(sdlWindow != null) Zone.acquire { implicit zone =>
+      SDL_SetWindowTitle(sdlWindow, toCString(title, java.nio.charset.StandardCharsets.UTF_8))
+    }
 
     override def copyText(text: String): Unit = Zone.acquire { implicit zone =>
       val _ = SDL_SetClipboardText(toCString(text, java.nio.charset.StandardCharsets.UTF_8))

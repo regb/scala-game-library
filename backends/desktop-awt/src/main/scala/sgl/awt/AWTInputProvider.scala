@@ -141,6 +141,8 @@ trait AWTInputProvider {
     case KeyEvent.VK_ALT =>
       Some(if(e.getKeyLocation == KeyEvent.KEY_LOCATION_RIGHT) Input.Keys.RightAlt else Input.Keys.LeftAlt)
     case KeyEvent.VK_ALT_GRAPH => Some(Input.Keys.RightAlt)
+    case KeyEvent.VK_META | KeyEvent.VK_WINDOWS =>
+      Some(if(e.getKeyLocation == KeyEvent.KEY_LOCATION_RIGHT) Input.Keys.RightMeta else Input.Keys.LeftMeta)
     case KeyEvent.VK_TAB => Some(Input.Keys.Tab)
     case KeyEvent.VK_DELETE => Some(Input.Keys.Delete)
     case KeyEvent.VK_HOME => Some(Input.Keys.Home)

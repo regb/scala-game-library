@@ -115,6 +115,8 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
         case GLFW_KEY_RIGHT_CONTROL => Some(Input.Keys.RightControl)
         case GLFW_KEY_LEFT_ALT => Some(Input.Keys.LeftAlt)
         case GLFW_KEY_RIGHT_ALT => Some(Input.Keys.RightAlt)
+        case GLFW_KEY_LEFT_SUPER => Some(Input.Keys.LeftMeta)
+        case GLFW_KEY_RIGHT_SUPER => Some(Input.Keys.RightMeta)
         case GLFW_KEY_TAB => Some(Input.Keys.Tab)
         case GLFW_KEY_DELETE => Some(Input.Keys.Delete)
         case GLFW_KEY_HOME => Some(Input.Keys.Home)

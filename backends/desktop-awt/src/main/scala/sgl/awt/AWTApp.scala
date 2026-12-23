@@ -33,6 +33,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
 
   /** Controls whether the mouse cursor should be hidden. */
   val HideCursor: Boolean = false
+  override protected def cursorHidden: Boolean = HideCursor
   // TODO: we should provide an API to choose a custom cursor image.
 
 
