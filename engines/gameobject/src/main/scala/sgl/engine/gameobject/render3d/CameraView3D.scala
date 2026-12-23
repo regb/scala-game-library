@@ -1,12 +1,18 @@
 package sgl.engine.gameobject.render3d
 
-import sgl.geometry.{Mat4, Ray3, Vec2, Vec3}
+import sgl.geometry.{Box3, Mat4, Ray3, Vec2, Vec3}
 
 /** A point of the screen, and how far in front of the camera the point of the
   * world shown there is: its distance along the direction the camera looks,
   * from `near` to `far`.
   */
 final case class ScreenPoint(position: Vec2, depth: Float)
+
+/** What `CameraView3D.pick` found under a point of the screen: the `value`
+  * that was hit, the `point` of the world where it was, and the `distance` of
+  * that point from the start of the ray, on the near plane.
+  */
+final case class PickHit[+A](value: A, point: Vec3, distance: Float)
 
 /** What a [[Camera3D]] shows on a screen of a given size, made by
   * `camera.view(screenSize)`. It goes between points of the world and points
@@ -81,6 +87,42 @@ final class CameraView3D private[render3d] (camera: Camera3D, val screenSize: Ve
     val eye = Vec3(placed(12), placed(13), placed(14))
     Ray3(eye + direction * near, direction.normalized)
   }
+
+  /** The nearest of the candidates under a point of the screen, or None.
+    *
+    * `hit` tells where a ray meets a candidate, if it does, as the parameter
+    * `t` of `ray.at(t)`, like the `intersect` methods of `Ray3`. The ray is
+    * the `screenRay` of the point. For boxes along the axes of the world, use
+    * [[pickBoxes]]. For a box in the space of an object, which may be turned:
+    * {{{
+    * view.pick(point, crates)((ray, crate) => ray.transformed(crate.globalMatrix.inverse).intersectAabb(box))
+    * }}}
+    *
+    * Only what the camera can show is found: nothing under a point off the
+    * screen, nor hits past the far plane. Of candidates hit at the same
+    * distance, the first is taken. Only the candidates are looked at, so
+    * another object may hide the one that is found.
+    */
+  def pick[A](point: Vec2, candidates: IterableOnce[A])(hit: (Ray3, A) => Option[Float]): Option[PickHit[A]] = {
+    val onScreen = shown && point.x >= 0f && point.y >= 0f && point.x < screenSize.x && point.y < screenSize.y
+    if(!onScreen) None
+    else {
+      val ray = screenRay(point)
+      candidates.iterator.foldLeft(Option.empty[PickHit[A]]) { (nearest, candidate) =>
+        hit(ray, candidate)
+          .filter(t => t >= 0f && nearest.forall(t < _.distance))
+          .map(t => PickHit(candidate, ray.at(t), t))
+          .filter(found => depth(found.point) <= far)
+          .orElse(nearest)
+      }
+    }
+  }
+
+  /** The nearest of the candidates whose `box`, along the axes of the world,
+    * is under a point of the screen, or None. See [[pick]].
+    */
+  def pickBoxes[A](point: Vec2, candidates: IterableOnce[A])(box: A => Box3): Option[PickHit[A]] =
+    pick(point, candidates)((ray, candidate) => ray.intersectAabb(box(candidate)))
 }
 
 private object CameraView3D {

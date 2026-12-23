@@ -9,18 +9,20 @@ import sgl.engine.gameobject.render2d.{Render2DModule, Texture2D}
 import sgl.engine.gameobject.render3d.*
 import sgl.engine.gameobject.spatial3d.*
 import sgl.engine.gameobject.ui.InterfaceModule
-import sgl.geometry.{Rect, Vec2, Vec3}
+import sgl.geometry.{Box3, Rect, Vec2, Vec3}
 import sgl.ui.{Absolute, Box, Interface, Label, Layer, Theme}
 import sgl.util.Loader
 
 /** Three standees on a board. A click selects the one under the pointer, and
-  * its name is shown over its head.
+  * its name is shown over its head. A click on a tile moves it there, and one
+  * beside the board selects nothing.
   */
 trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
-  private final case class Standee(name: String, billboard: Billboard)
+  private final case class Standee(name: String, obj: GameObject3D, billboard: Billboard)
 
   private var camera: Option[Camera3D] = None
   private var standees = Vector.empty[Standee]
+  private var tiles = Vector.empty[Vec3]
   private var selected: Option[Standee] = None
   // Where the name of the selected standee goes, and on what screen, in pixels.
   private var tag: Option[Vec2] = None
@@ -30,12 +32,19 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
   def ready: Boolean = standees.nonEmpty
   def selectedName: Option[String] = selected.map(_.name)
 
+  /** The pixel where a point of the world is shown now. */
+  def screenOf(point: Vec3): Option[(Int, Int)] =
+    view.flatMap(_.worldToScreen(point)).map(shown => (shown.position.x.toInt, shown.position.y.toInt))
+
   /** Where a standee is drawn on the screen now. */
   def boundsOf(name: String): Option[Rect] = for {
-    c <- camera
+    v <- view
     standee <- standees.find(_.name == name)
-    bounds <- standee.billboard.screenBounds(c.view(Vec2(Window.width.toFloat, Window.height.toFloat)))
+    bounds <- standee.billboard.screenBounds(v)
   } yield bounds
+
+  private def view: Option[CameraView3D] =
+    camera.map(_.view(Vec2(Window.width.toFloat, Window.height.toFloat)))
 
   // The interface is in units of `surface.scale` pixels.
   val interface: InterfaceModule = InterfaceModule() {
@@ -71,15 +80,16 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
       val tile = renderer.createMesh(AbstractApp.tile)
       val light = renderer.createMaterial(None, emissive = 1f, baseColor = Color(0.42f, 0.55f, 0.36f))
       val dark = renderer.createMaterial(None, emissive = 1f, baseColor = Color(0.34f, 0.46f, 0.29f))
-      for(x <- -2 to 2; z <- -2 to 2)
-        context.spawn3D("Tile", Transform3D(position = Vec3(x.toFloat, 0f, z.toFloat), scale = Vec3(0.96f, 1f, 0.96f)))
-          .attach(new MeshRenderer(_, tile, if((x + z) % 2 == 0) light else dark))
+      tiles = (for(x <- -2 to 2; z <- -2 to 2) yield Vec3(x.toFloat, 0f, z.toFloat)).toVector
+      for(at <- tiles)
+        context.spawn3D("Tile", Transform3D(position = at, scale = Vec3(0.96f, 1f, 0.96f)))
+          .attach(new MeshRenderer(_, tile, if((at.x + at.z) % 2 == 0) light else dark))
 
       // The Pilot stands in front of the Scout, partly hiding it.
       val places = Vector(("Scout", Vec3(-1.3f, 0f, 0.2f)), ("Pilot", Vec3(-0.8f, 0f, 1.3f)), ("Tech", Vec3(1.4f, 0f, -0.8f)))
       standees = places.zip(textures).map { case ((name, at), texture) =>
         val obj = context.spawn3D(name, Transform3D(position = at)).attach(new Billboard(_, texture, Vec2(1.1f, 1.42f)))
-        Standee(name, obj.get[Billboard])
+        Standee(name, obj, obj.get[Billboard])
       }
       context.addSystem(Stage.Update, Select)
 
@@ -97,6 +107,7 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
         taps.clear()
         camera = None
         standees = Vector.empty
+        tiles = Vector.empty
         selected = None
         tag = None
       })
@@ -109,7 +120,7 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
     override def run(context: GameContext)(using Scope): Unit = camera.foreach { camera =>
       val size = context.global[ScreenSize].size
       val view = camera.view(size)
-      taps.foreach(point => selected = standeeAt(view, point))
+      taps.foreach(point => tap(view, point))
       taps.clear()
       // A little over the head of the selected standee, if it is shown.
       val over = selected.flatMap { standee =>
@@ -120,6 +131,15 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
         screen = size
         context.global[Interface].changed()
       }
+    }
+  }
+
+  private def tap(view: CameraView3D, point: Vec2): Unit = {
+    // The tiles are flat, and so are their boxes.
+    val tile = view.pickBoxes(point, tiles)(at => Box3(at - Vec3(0.5f, 0f, 0.5f), at + Vec3(0.5f, 0f, 0.5f)))
+    (standeeAt(view, point), tile) match {
+      case (None, Some(hit)) => selected.foreach(_.obj.spatial.local = Transform3D(position = hit.value))
+      case (standee, _) => selected = standee
     }
   }
 
