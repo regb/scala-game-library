@@ -106,6 +106,30 @@ class InputSuite extends AnyFunSuite {
     assert(seen == Vector("up 3 Left", "cancel 4", "up 4 Left"))
   }
 
+  test("the mouse is a pointer of its own, which is no finger") {
+    var seen = Vector.empty[String]
+    val pointers = new InputProcessor with PointerInputProcessor {
+      override def pointerDown(x: Int, y: Int, pointer: Int, button: Input.MouseButtons.MouseButton): Boolean = {
+        seen :+= s"down $pointer"
+        true
+      }
+      override def pointerMoved(x: Int, y: Int, pointer: Int): Boolean = { seen :+= s"moved $pointer"; true }
+      override def pointerUp(x: Int, y: Int, pointer: Int, button: Input.MouseButtons.MouseButton): Boolean = {
+        seen :+= s"up $pointer"
+        true
+      }
+    }
+    val mouse = PointerInputProcessor.MousePointer
+    assert(!(0 to 9).contains(mouse))
+    val _ = pointers.mouseDown(1, 1, Input.MouseButtons.Left)
+    val _ = pointers.touchDown(2, 2, 0)
+    val _ = pointers.touchDown(2, 2, 1)
+    val _ = pointers.mouseMoved(3, 3)
+    val _ = pointers.touchUp(2, 2, 1)
+    val _ = pointers.mouseUp(3, 3, Input.MouseButtons.Left)
+    assert(seen == Vector(s"down $mouse", "down 0", "down 1", s"moved $mouse", "up 1", s"up $mouse"))
+  }
+
   test("each button of the mouse is down until it comes up, and the pointer is the left one") {
     import Input.MouseButtons._
     Input.setInputProcessor(new InputProcessor {})

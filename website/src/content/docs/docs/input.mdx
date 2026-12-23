@@ -140,6 +140,10 @@ Input.setInputProcessor(new InputProcessor with PointerInputProcessor {
 })
 ```
 
+The `pointer` of a touch is its own, from 0 to 9. The `pointer` of the mouse is
+`PointerInputProcessor.MousePointer`, which is no finger, so a mouse and a finger that are down
+together stay apart. It is not an index into an array of fingers.
+
 ### Combining processors
 
 `CombinedInputProcessor(first, second)` sends each event to `second` only when `first` returns

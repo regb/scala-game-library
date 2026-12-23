@@ -183,12 +183,16 @@ class CombinedInputProcessor(
   * more fine-grained control and be able to treat mouse and touch events
   * slightly differently (most likely to adjust sensitivity of the moves), in
   * which case, you just do not use this mixin.
+  *
+  * The pointer of a touch is its own, from 0 to 9. The pointer of the mouse is
+  * `PointerInputProcessor.MousePointer`, which is no finger: a mouse and a
+  * finger that are down together stay apart.
   */
 trait PointerInputProcessor extends InputProcessor {
 
   def pointerDown(x: Int, y: Int, pointer: Int, mouseButton: MouseButtons.MouseButton): Boolean = false
   final override def mouseDown(x: Int, y: Int, mouseButton: MouseButtons.MouseButton): Boolean = {
-    this.pointerDown(x, y, 1, mouseButton)
+    this.pointerDown(x, y, PointerInputProcessor.MousePointer, mouseButton)
   }
   final override def touchDown(x: Int, y: Int, pointer: Int): Boolean = {
     this.pointerDown(x, y, pointer, MouseButtons.Left)
@@ -196,7 +200,7 @@ trait PointerInputProcessor extends InputProcessor {
 
   def pointerUp(x: Int, y: Int, pointer: Int, mouseButton: MouseButtons.MouseButton): Boolean = false
   final override def mouseUp(x: Int, y: Int, mouseButton: MouseButtons.MouseButton): Boolean = {
-    this.pointerUp(x, y, 1, mouseButton)
+    this.pointerUp(x, y, PointerInputProcessor.MousePointer, mouseButton)
   }
   final override def touchUp(x: Int, y: Int, pointer: Int): Boolean = {
     this.pointerUp(x, y, pointer, MouseButtons.Left)
@@ -214,11 +218,20 @@ trait PointerInputProcessor extends InputProcessor {
 
   def pointerMoved(x: Int, y: Int, pointer: Int): Boolean = false
   final override def mouseMoved(x: Int, y: Int): Boolean = {
-    this.pointerMoved(x, y, 1) 
+    this.pointerMoved(x, y, PointerInputProcessor.MousePointer)
   }
   final override def touchMoved(x: Int, y: Int, pointer: Int): Boolean = {
     this.pointerMoved(x, y, pointer)
   }
+
+}
+
+object PointerInputProcessor {
+
+  /** The pointer of the mouse. It is outside the pointers of touches, 0 to 9,
+    * so it is not an index into an array of fingers.
+    */
+  final val MousePointer = -1
 
 }
 

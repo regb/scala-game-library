@@ -34,6 +34,8 @@ trait SceneGraphComponent {
      * and the time of the event. This state is used to match up event and pointer-leaving
      * event and determine if it is a proper click or not.
      */
+    // The mouse has a pointer of its own, which is no finger.
+    private val MousePointer = PointerInputProcessor.MousePointer
     private val downEvents: HashMap[Int, (SceneNode, (Float, Float, Long))] = new HashMap
 
      /* The SceneGraph is an InputProcessor and act as the dispatcher of events for the entire
@@ -62,10 +64,10 @@ trait SceneGraphComponent {
     override def mouseMoved(x: Int, y: Int): Boolean = {
       val (wx, wy) = viewport.screenToWorld(x, y)
       val hitNode = root.hit(wx, wy)
-      downEvents.get(0).foreach{ case (n, _) => {
+      downEvents.get(MousePointer).foreach{ case (n, _) => {
         if(!hitNode.exists(_ == n)) { // we just left the node that we were pressing down.
           n.notifyPointerLeave()
-          downEvents.remove(0)
+          downEvents.remove(MousePointer)
         }
       }}
       hitNode.foreach(_.notifyMoved(wx, wy))
@@ -89,7 +91,7 @@ trait SceneGraphComponent {
       root.hit(wx, wy) match {
         case Some(node) => {
           // TODO: using currentTimeMillis might not be the best.
-          downEvents(0) = (node, (wx, wy, System.currentTimeMillis))
+          downEvents(MousePointer) = (node, (wx, wy, System.currentTimeMillis))
           node.notifyDown(wx, wy)
           true
         }
@@ -115,7 +117,7 @@ trait SceneGraphComponent {
       root.hit(wx, wy) match {
         case Some(node) => {
           node.notifyUp(wx, wy)
-          downEvents.get(0) match {
+          downEvents.get(MousePointer) match {
             case None => // means that the downEvents was cleaned because the mouse left the node
               ()
             case Some((n, (owx, owy, t))) =>
@@ -125,7 +127,7 @@ trait SceneGraphComponent {
                 node.notifyClick(wx, wy)
               } // else means that the up event is in a different component
           }
-          downEvents.remove(0)
+          downEvents.remove(MousePointer)
           true
         }
         case None => false
