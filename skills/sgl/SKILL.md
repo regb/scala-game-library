@@ -44,7 +44,7 @@ Pick **at most one** engine on top of `//core:sgl-core`:
    - `create`, `frame(dt: Double)`, `resize`, `pause`, `resume`, `closeRequested`, `dispose`: the lifecycle. `pause()` is called when the app leaves the foreground, and calling it does not pause the game. Name yours `paused` or `togglePause()`, and stop systems with `addSystem(..., when = ...)`.
    - `System`, `Window`, `OpenGL`, `Logger`, `logger`: the providers. Extend `GameSystem` for a system; Java's is `java.lang.System`.
    - `start`, `stop`, `step(dt: Double)`, `Controller`, `Audio`, `Scheduler`: members of `HeadlessOpenGLApp`, and some of other backends. The game compiles, and the test or app that mixes it in does not.
-9. **`Input.Keys.Shift` and `Input.Keys.Control` are either key**, for `Input.isKeyPressed(Input.Keys.Shift)`. In events, match `case Input.Keys.Shift() =>` with the parentheses, or `LeftShift` / `RightShift`.
+9. **`Input.Keys.Shift`, `Control`, `Alt` and `Meta` are either key**, for `Input.isKeyPressed(Input.Keys.Shift)`. In events, match `case Input.Keys.Shift() =>` with the parentheses, or `LeftShift` / `RightShift`.
 
 ## Closed Verification Loop
 
