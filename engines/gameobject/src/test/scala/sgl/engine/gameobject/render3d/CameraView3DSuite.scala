@@ -64,6 +64,61 @@ class CameraView3DSuite extends AnyFunSuite {
     assert(ray.intersectAabb(Box3(Vec3(-1f, -1f, -0.9f), Vec3(1f, 1f, 0.5f))).isEmpty)
   }
 
+  // A box in front of the camera of `makeCamera`, with its near side at a distance.
+  private def boxAt(distance: Float): Box3 = Box3(Vec3(-0.5f, -0.5f, -distance - 0.2f), Vec3(0.5f, 0.5f, -distance))
+
+  test("the nearest box under a point is picked, the first of those at the same distance") {
+    val view = makeCamera().view(size)
+    val boxes = Vector("far" -> boxAt(2.5f), "near" -> boxAt(2f), "same" -> boxAt(2f))
+    val hit = view.pickBoxes(center, boxes)(_._2).get
+    assert(hit.value._1 == "near" && hit.distance == 1f && near(hit.point, Vec3(0f, 0f, -2f)))
+    assert(view.pickBoxes(center, boxes.reverse)(_._2).get.value._1 == "same")
+    assert(view.pickBoxes(center, boxes.iterator)(_._2).contains(hit), "candidates that can be read once")
+    assert(view.pickBoxes(Vec2(20.5f, 20.5f), boxes)(_._2).isEmpty, "beside the boxes")
+    assert(view.pickBoxes(center, Vector.empty[Box3])(identity).isEmpty)
+  }
+
+  test("only what is between the near and far planes is picked") {
+    val view = makeCamera().view(size)
+    def picked(box: Box3) = view.pickBoxes(center, Vector(box))(identity).map(_.distance)
+    assert(picked(boxAt(0.5f)).isEmpty, "before the near plane")
+    assert(picked(Box3(Vec3(-1f, -1f, 1f), Vec3(1f, 1f, 2f))).isEmpty, "behind the camera")
+    assert(picked(boxAt(0.9f)).contains(0f), "cut by the near plane")
+    assert(picked(boxAt(2.9f)).exists(d => scala.math.abs(d - 1.9f) < 1e-5f), "cut by the far plane")
+    assert(picked(boxAt(3.1f)).isEmpty, "past the far plane")
+
+    // The far plane is flat: at the side of the screen a ray meets it further away.
+    val wall = Box3(Vec3(-9f, -9f, -2.95f), Vec3(9f, 9f, -2.9f))
+    val side = view.pickBoxes(Vec2(0.5f, 0.5f), Vector(wall))(identity).get
+    assert(side.distance > 3f && scala.math.abs(side.point.z + 2.9f) < 1e-4f)
+  }
+
+  test("nothing is picked off the screen, or on one without area") {
+    val view = makeCamera().view(size)
+    val everywhere = Box3(Vec3.One * -9f, Vec3.One * 9f)
+    def picks(view: CameraView3D, point: Vec2) = view.pickBoxes(point, Vector(everywhere))(identity).nonEmpty
+    for(point <- Seq(Vec2(0f, 0f), Vec2(799.5f, 399.5f))) assert(picks(view, point), s"at $point")
+    for(point <- Seq(Vec2(-0.5f, 200f), Vec2(800f, 200f), Vec2(400f, -0.5f), Vec2(400f, 400f), Vec2(Float.NaN, 200f)))
+      assert(!picks(view, point), s"at $point")
+    assert(!picks(makeCamera().view(Vec2(0f, 0f)), Vec2(0f, 0f)))
+  }
+
+  test("the caller can tell what a ray hits, as for a turned box") {
+    val view = makeCamera().view(size)
+    // A thin plank turned by 45 degrees around the direction of the camera.
+    val placed = Transform3D(Vec3(0f, 0f, -2f), Quaternion.rotationZ(45f.toRadians), Vec3(2f, 0.2f, 0.2f))
+    val box = Box3(Vec3.One * -0.5f, Vec3.One * 0.5f)
+    def pick(point: Vec3) = view.pick(view.worldToScreen(point).get.position, Vector("plank" -> placed)) { (ray, plank) =>
+      ray.transformed(plank._2.matrix.inverse).intersectAabb(box)
+    }
+    val hit = pick(Vec3(0.5f, 0.5f, -1.9f)).get
+    assert(hit.value._1 == "plank" && near(hit.point, Vec3(0.5f, 0.5f, -1.9f)))
+    assert(pick(Vec3(0.5f, 0f, -1.9f)).isEmpty && pick(Vec3(0.5f, -0.5f, -1.9f)).isEmpty)
+
+    val ts = Vector(Float.NaN, -1f, Float.PositiveInfinity, 1f)
+    assert(view.pick(center, ts)((_, t) => Some(t)).map(_.value).contains(1f), "hits that are not on the ray are left out")
+  }
+
   test("a view keeps the camera as it was, and a new one follows it") {
     val camera = makeCamera()
     val before = camera.view(size)

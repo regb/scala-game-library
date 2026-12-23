@@ -44,4 +44,14 @@ class Ray3Suite extends AnyFunSuite {
       Ray3(Vec3.Zero, Vec3.UnitX).intersectAabb(Box3(Vec3.One, Vec3.Zero))
     }
   }
+
+  test("a transformed ray has its hits at the same t") {
+    // A box of 2 by 4 by 2, turned by 90 degrees around Z and moved: it is 4 wide and 2 high in the world.
+    val placed = Mat4.trs(Vec3(5f, 1f, 0f), Quaternion.rotationZ((scala.math.Pi / 2).toFloat), Vec3(2f, 4f, 2f))
+    val box = Box3(Vec3.One * -0.5f, Vec3.One * 0.5f)
+    def hit(ray: Ray3) = ray.transformed(placed.inverse).intersectAabb(box)
+    assert(hit(Ray3(Vec3(0f, 1f, 0f), Vec3.UnitX)).exists(t => scala.math.abs(t - 3f) < 1e-5f))
+    assert(hit(Ray3(Vec3(0f, 2.5f, 0f), Vec3.UnitX)).isEmpty)
+    assert(Ray3(Vec3.One, Vec3.UnitX).transformed(Mat4.Identity) == Ray3(Vec3.One, Vec3.UnitX))
+  }
 }

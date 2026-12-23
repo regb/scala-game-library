@@ -8,6 +8,18 @@ package sgl.geometry
 final case class Ray3(origin: Vec3, direction: Vec3) {
   def at(t: Float): Vec3 = origin + direction * t
 
+  /** This ray taken to another space by the matrix of a transform. The
+    * direction is scaled with it, so a hit is at the same `t` on both rays:
+    * with the inverse of an object's `globalMatrix`, the `t` of a hit in the
+    * space of the object is also the one in the world.
+    */
+  def transformed(matrix: Mat4): Ray3 = {
+    val m = matrix.values
+    def row(i: Int, v: Vec3): Float = m(i) * v.x + m(4 + i) * v.y + m(8 + i) * v.z
+    def turned(v: Vec3): Vec3 = Vec3(row(0, v), row(1, v), row(2, v))
+    Ray3(turned(origin) + Vec3(m(12), m(13), m(14)), turned(direction))
+  }
+
   /** Where the ray meets the plane through `point` with a nonzero `normal`,
     * which need not have unit length, or None if it never does. A ray along
     * the plane has no single hit, even within it.

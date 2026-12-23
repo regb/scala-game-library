@@ -5,6 +5,7 @@ import java.nio.file.Paths
 import org.scalatest.funsuite.AnyFunSuite
 import sgl.{CapturedFrame, DesktopSystemProvider, Input}
 import sgl.desktop.DesktopFrameIO
+import sgl.geometry.Vec3
 import sgl.headless.opengl.HeadlessOpenGLApp
 import sgl.util.NoLoggingProvider
 
@@ -31,8 +32,29 @@ final class StandeesHeadlessSuite extends AnyFunSuite {
       assert(app.selectedName.contains("Pilot"))
       click(app, tech.centerX.toInt, tech.centerY.toInt)
       assert(app.selectedName.contains("Tech"))
-      click(app, 400, 400)
-      assert(app.selectedName.isEmpty, "a click on the board selects nothing")
+      click(app, 10, 10)
+      assert(app.selectedName.isEmpty, "a click beside the board selects nothing")
+    } finally app.stop()
+  }
+
+  test("a click on a tile moves the selected standee there") {
+    val app = new App
+    app.start()
+    try {
+      awaitReady(app)
+      // A tile near the front of the board, right of the middle.
+      val (x, y) = app.screenOf(Vec3(1f, 0f, 2f)).get
+      val before = app.boundsOf("Tech").get
+      click(app, x, y)
+      assert(app.selectedName.isEmpty && app.boundsOf("Tech").get.left == before.left, "nothing is selected, so nothing moves")
+
+      click(app, before.centerX.toInt, before.centerY.toInt)
+      // Off the middle of the tile, which the standee goes to all the same.
+      click(app, x + 15, y - 5)
+      val moved = app.boundsOf("Tech").get
+      save(capture(app), "standees-moved")
+      assert(app.selectedName.contains("Tech"))
+      assert(scala.math.abs(moved.centerX - x) < 1.5f && scala.math.abs(moved.bottom - y) < 1.5f, s"$moved is not over ($x, $y)")
     } finally app.stop()
   }
 
