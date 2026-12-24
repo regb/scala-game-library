@@ -2,28 +2,51 @@ package sgl.lwjgl
 
 import org.lwjgl.glfw.GLFW._
 import org.lwjgl.system.MemoryStack
+import stainless.annotation.contracts.{changesStable, stable}
+import stainless.lang.StaticChecks
 
 trait LwjglGlfwWindowProvider extends LwjglWindowProvider {
-  protected var glfwWindow: Long = 0L
+  private var glfwWindow: Long = 0L
 
+  @changesStable
   protected final def setLwjglWindow(window: Long): Unit = {
     glfwWindow = window
     refreshFramebufferSize()
   }
 
+  @stable
   override protected def windowCanFullscreen: Boolean = glfwWindow != 0L && glfwGetPrimaryMonitor() != 0L
+  @stable
   override protected def windowIsFullscreen: Boolean = glfwWindow != 0L && glfwGetWindowMonitor(glfwWindow) != 0L
 
   // Where the window was, to go back to.
   private var windowed = (0, 0, 800, 600)
-  override protected def windowSetFullscreen(fullscreen: Boolean): Unit = if(windowCanFullscreen && fullscreen != windowIsFullscreen) {
+  StaticChecks.require(windowed._3 > 0 && windowed._4 > 0)
+
+  // GLFW changes the window at once, and may call the callbacks for its new
+  // size, so this waits for the end of the frame that asks for it.
+  private var fullscreenAsked: Option[Boolean] = None
+  override protected def windowSetFullscreen(fullscreen: Boolean): Unit = fullscreenAsked = Some(fullscreen)
+
+  /** Goes to the full screen or back, if the game has asked for it. Call it between two frames. */
+  @changesStable
+  protected final def applyFullscreen(): Unit = {
+    val asked = fullscreenAsked
+    fullscreenAsked = None
+    asked.foreach(fullscreen => if(windowCanFullscreen && fullscreen != windowIsFullscreen) changeFullscreen(fullscreen))
+  }
+
+  @changesStable
+  private def changeFullscreen(fullscreen: Boolean): Unit = {
     if(fullscreen) {
       val stack = MemoryStack.stackPush()
       try {
         val (x, y, width, height) = (stack.mallocInt(1), stack.mallocInt(1), stack.mallocInt(1), stack.mallocInt(1))
         glfwGetWindowPos(glfwWindow, x, y)
         glfwGetWindowSize(glfwWindow, width, height)
-        windowed = (x.get(0), y.get(0), width.get(0), height.get(0))
+        // A minimized window may have no size
+        val (w, h) = (width.get(0), height.get(0))
+        if(w > 0 && h > 0) windowed = (x.get(0), y.get(0), w, h)
       } finally stack.pop()
       val monitor = glfwGetPrimaryMonitor()
       val mode = glfwGetVideoMode(monitor)
@@ -43,6 +66,7 @@ trait LwjglGlfwWindowProvider extends LwjglWindowProvider {
   private var windowWidth = 0
   private var windowHeight = 0
 
+  @changesStable
   protected final def refreshFramebufferSize(): Unit = {
     if(glfwWindow != 0L) {
       val stack = MemoryStack.stackPush()
@@ -50,7 +74,10 @@ trait LwjglGlfwWindowProvider extends LwjglWindowProvider {
         val width = stack.mallocInt(1)
         val height = stack.mallocInt(1)
         glfwGetFramebufferSize(glfwWindow, width, height)
-        setFramebufferSize(width.get(0), height.get(0))
+        val (pixelsX, pixelsY) = (width.get(0), height.get(0))
+        // Trusted: GLFW gives the size of a window in pixels, which is 0 for some that are minimized
+        StaticChecks.assume(0 <= pixelsX && pixelsX <= 1048576 && 0 <= pixelsY && pixelsY <= 1048576)
+        setFramebufferSize(pixelsX, pixelsY)
         glfwGetWindowSize(glfwWindow, width, height)
         windowWidth = width.get(0)
         windowHeight = height.get(0)

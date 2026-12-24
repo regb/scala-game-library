@@ -1,5 +1,7 @@
 package sgl.engine.gameobject.opengl
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 import scala.collection.mutable
 import scala.util.{Failure, Success}
 import scala.util.control.NonFatal
@@ -33,12 +35,17 @@ final class OpenGLRenderer(
   private final case class MeshReady(
       vao: GLVertexArray, vertexBuffer: GLBuffer, indexBuffer: GLBuffer, indexCount: Int, indexType: GL.DataType,
       bounds: Array[Float]
-  ) extends MeshState
+  ) extends MeshState {
+    StaticChecks.require(indexCount >= 0)
+    StaticChecks.require(bounds == null || bounds.length == 6)
+  }
   private final case class MeshFailed(cause: Throwable) extends MeshState
   private case object MeshLoading extends MeshState
   private case object MeshReleased extends MeshState
   // A cutout material has a positive alpha cutoff, also in its placement.
-  private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float], alphaCutoff: Float)
+  private final case class GLMaterial(texture: Option[Texture2D], emissive: Float, placement: Array[Float], alphaCutoff: Float) {
+    StaticChecks.require(placement.length == 16)
+  }
 
   /** One uploaded image: a standalone asset, a texture-atlas page, or an image held in memory. */
   private sealed trait PageKey {
@@ -107,6 +114,7 @@ final class OpenGLRenderer(
   // A program painting shapes, whose vertices are a position, a color, texture
   // coordinates, and the slot of their texture: 0 for none, then from 1.
   private final class PaintProgram(val program: GLProgram, val positionSize: Int) {
+    StaticChecks.require(1 <= positionSize && positionSize <= 4)
     val floatsPerVertex: Int = positionSize + 7
     val position: GL.AttributeLocation = requireAttribute(program, "a_position")
     val color: GL.AttributeLocation = requireAttribute(program, "a_color")
@@ -220,6 +228,8 @@ final class OpenGLRenderer(
 
     val ibo = GL.genBuffer()
     GL.bindBuffer(GL.ElementArrayBuffer, ibo)
+    // As on every platform SGL runs on
+    StaticChecks.assume(java.nio.ByteOrder.nativeOrder == java.nio.ByteOrder.LITTLE_ENDIAN)
     if(data.isWide) GL.bufferDataInt(GL.ElementArrayBuffer, data.wideIndices, GL.StaticDraw)
     else GL.bufferDataShort(GL.ElementArrayBuffer, data.indices, GL.StaticDraw)
 
@@ -243,9 +253,11 @@ final class OpenGLRenderer(
 
   private def boundsOf(vertices: Array[Float]): Array[Float] = {
     if(vertices.length < 8) return null
+    // Such a mesh takes gigabytes
+    StaticChecks.assume(vertices.length <= Int.MaxValue - 8)
     val bounds = Array(vertices(0), vertices(1), vertices(2), vertices(0), vertices(1), vertices(2))
     var i = 8
-    while(i + 2 < vertices.length) {
+    (while(i + 2 < vertices.length) {
       var axis = 0
       while(axis < 3) {
         val value = vertices(i + axis)
@@ -256,9 +268,9 @@ final class OpenGLRenderer(
         axis += 1
       }
       i += 8
-    }
+    }).invariant(0 <= i && i <= Int.MaxValue - 3)
     if(bounds.exists(v => v.isNaN || v.isInfinite)) null else bounds
-  }
+  }.ensuring(bounds => bounds == null || bounds.length == 6)
 
   override def loadTexture2D(asset: DrawableAsset)(using Scope): Texture2D = loadView(viewOf(asset))
   override def loadTexture2D(asset: RawImageAsset)(using Scope): Texture2D =
@@ -425,7 +437,10 @@ final class OpenGLRenderer(
       // The images it shows, to notice that one has changed.
       val pages: Vector[(PageKey, Option[GLTexture])]
   )
-  private final case class CompiledRun(textures: Vector[GLTexture], first: Int, count: Int)
+  private final case class CompiledRun(textures: Vector[GLTexture], first: Int, count: Int) {
+    StaticChecks.require(first >= 0)
+    StaticChecks.require(count >= 0)
+  }
   private val bakedDrawings = mutable.HashSet.empty[Baked2D]
 
   override def bake2D(draw: Painter2D => Unit)(using scope: Scope): Baked2D = owned(scope) {
@@ -521,19 +536,23 @@ final class OpenGLRenderer(
 
   // The effect shapes are being painted with, and its numbers.
   private var painting: Option[(EffectProgram, Array[Float])] = None
+  StaticChecks.require(painting.forall(e => e._2.length == 16))
   // The placement of the program in use, while the batch is being drawn.
   private var placementNow: GLUniformLocation = placementLocation
 
   // Between the draw calls of the 2D batch.
-  private def startEffect(effect: Option[(EffectProgram, Array[Float])]): Unit = effect match {
-    case Some((program, values)) =>
-      GL.useProgram(program.program)
-      program.values.foreach(GL.uniformMatrix4fv(_, transpose = false, values))
-      placementNow = program.placement
-      GL.uniformMatrix4fv(placementNow, transpose = false, placed)
-    case None =>
-      GL.useProgram(paint2D.program)
-      placementNow = placementLocation
+  private def startEffect(effect: Option[(EffectProgram, Array[Float])]): Unit = {
+    StaticChecks.require(effect.forall(e => e._2.length == 16))
+    effect match {
+      case Some((program, values)) =>
+        GL.useProgram(program.program)
+        program.values.foreach(GL.uniformMatrix4fv(_, transpose = false, values))
+        placementNow = program.placement
+        GL.uniformMatrix4fv(placementNow, transpose = false, placed)
+      case None =>
+        GL.useProgram(paint2D.program)
+        placementNow = placementLocation
+    }
   }
 
   // What a texture shows does not change while a frame is drawn, so it is only
@@ -542,6 +561,7 @@ final class OpenGLRenderer(
   private final class Shown(val view: ImageView, val texture: Option[GLTexture])
   private var shownFrame = 0
   private var shownAt = new Array[Int](0)
+  StaticChecks.require(shownAt.length == shownTextures.length)
   private var shownTextures = new Array[Shown](0)
 
   /** What a texture shows in this frame, or null when it was released. */
@@ -561,6 +581,8 @@ final class OpenGLRenderer(
           case None => null
         }
       }
+      // The arrays only grow
+      StaticChecks.assume(id < shownTextures.length)
       shownTextures(id)
     }
   }
@@ -578,6 +600,8 @@ final class OpenGLRenderer(
       override val screenSize: Vec2,
       baking: Option[mutable.Set[PageKey]] = None
   ) extends Painter2D {
+    StaticChecks.require(viewport.x >= 0f && viewport.y >= 0f)
+    StaticChecks.require(screenSize.x >= 0f && screenSize.y >= 0f)
     private val right = left + space.x
     private val bottom = top + space.y
     private val scaleX = 2f / space.x
@@ -606,6 +630,8 @@ final class OpenGLRenderer(
     private def vertex(x: Float, y: Float, color: Color, u: Float, v: Float): Unit = {
       val out = batch.values
       val offset = batch.next()
+      // `begin` has made room for each vertex of the shape
+      StaticChecks.assume(offset <= out.length - 9)
       out(offset) = x * scaleX + offsetX
       out(offset + 1) = y * scaleY + offsetY
       out(offset + 2) = color.red
@@ -851,6 +877,8 @@ final class OpenGLRenderer(
     private def put(p: Vec3, color: Color, u: Float, v: Float): Unit = {
       val out = batch.values
       val offset = batch.next()
+      // `begin` has made room for each vertex of the shape
+      StaticChecks.assume(offset <= out.length - 10)
       out(offset) = p.x
       out(offset + 1) = p.y
       out(offset + 2) = p.z
@@ -978,7 +1006,10 @@ final class OpenGLRenderer(
 
     if(queue3D.nonEmpty) {
       // The columns of the camera's transform are its axes and its position.
-      def column(i: Int) = Vec3(placed(i * 4), placed(i * 4 + 1), placed(i * 4 + 2))
+      def column(i: Int) = {
+        StaticChecks.require(0 <= i && i < 4)
+        Vec3(placed(i * 4), placed(i * 4 + 1), placed(i * 4 + 2))
+      }
       val position = column(3)
       // By depth rather than distance: all of a quad facing the screen is at
       // the depth of its middle, and side by side the farther of two such
@@ -1027,6 +1058,7 @@ final class OpenGLRenderer(
   private def describeVertices(paint: PaintProgram): Unit = {
     val stride = paint.floatsPerVertex * 4
     def attribute(location: GL.AttributeLocation, size: Int, offset: Int): Unit = {
+      StaticChecks.require(1 <= size && size <= 4 && offset >= 0)
       GL.enableVertexAttribArray(location)
       GL.vertexAttribPointer(location, size, GL.FloatType, normalized = false, stride, offset * 4L)
     }
@@ -1088,6 +1120,8 @@ final class OpenGLRenderer(
   }
 
   private final class GlowTarget(val width: Int, val height: Int) {
+    StaticChecks.require(width > 0)
+    StaticChecks.require(height > 0)
     private val divisor = 4
     val smallWidth: Int = scala.math.max(1, width / divisor)
     val smallHeight: Int = scala.math.max(1, height / divisor)
@@ -1373,6 +1407,7 @@ final class OpenGLRenderer(
   private type Batch = VertexBatch[GLTexture]
 
   private def bindUnit(unit: Int, texture: GLTexture): Unit = {
+    StaticChecks.require(unit >= 0)
     GL.activeTexture(GL.textureUnit(unit))
     GL.bindTexture(GL.Texture2D, texture)
   }
@@ -1401,6 +1436,7 @@ final class OpenGLRenderer(
 
   // Between the draw calls of the 2D batch, whose vertex array is bound again.
   private def drawCompiled(compiled: Compiled, placement: Array[Float]): Unit = {
+    StaticChecks.require(placement.length == 16)
     GL.uniformMatrix4fv(placementNow, transpose = false, placement)
     GL.bindVertexArray(compiled.vertexArray)
     compiled.runs.foreach { run =>
@@ -1433,24 +1469,27 @@ final class OpenGLRenderer(
   // Called with the program of `location` in use: gives it the fog, and
   // returns whether it has one. Without fog, nothing is sent again once the
   // program knows.
-  private def setFog(location: GLUniformLocation, wasSet: Boolean, fog: Option[Fog3D], camera: Array[Float]): Boolean = fog match {
-    case Some(Fog3D(color, start, end)) =>
-      fogValues(0) = color.red
-      fogValues(1) = color.green
-      fogValues(2) = color.blue
-      fogValues(3) = 1f / (end - start)
-      fogValues(4) = camera(12)
-      fogValues(5) = camera(13)
-      fogValues(6) = camera(14)
-      fogValues(7) = start
-      GL.uniformMatrix4fv(location, transpose = false, fogValues)
-      true
-    case None =>
-      if(wasSet) {
-        java.util.Arrays.fill(fogValues, 0f)
+  private def setFog(location: GLUniformLocation, wasSet: Boolean, fog: Option[Fog3D], camera: Array[Float]): Boolean = {
+    StaticChecks.require(camera.length == 16)
+    fog match {
+      case Some(Fog3D(color, start, end)) =>
+        fogValues(0) = color.red
+        fogValues(1) = color.green
+        fogValues(2) = color.blue
+        fogValues(3) = 1f / (end - start)
+        fogValues(4) = camera(12)
+        fogValues(5) = camera(13)
+        fogValues(6) = camera(14)
+        fogValues(7) = start
         GL.uniformMatrix4fv(location, transpose = false, fogValues)
-      }
-      false
+        true
+      case None =>
+        if(wasSet) {
+          java.util.Arrays.fill(fogValues, 0f)
+          GL.uniformMatrix4fv(location, transpose = false, fogValues)
+        }
+        false
+    }
   }
 
   // Runs `draw` with the mesh, its material and its texture once they are
@@ -1509,7 +1548,9 @@ final class OpenGLRenderer(
   private val ShadowMapUnit = 1
 
   // The bias is in the depth of the map, which goes from 0 to 1.
-  private final case class ShadowPass(resolution: Int, lightViewProjection: Mat4, depthBias: Float)
+  private final case class ShadowPass(resolution: Int, lightViewProjection: Mat4, depthBias: Float) {
+    StaticChecks.require(resolution > 0)
+  }
   private final case class SceneLights(shadow: Option[ShadowPass])
 
   /** Fills the light uniforms for a frame seen from `cameraPosition`. None
@@ -1521,6 +1562,7 @@ final class OpenGLRenderer(
     world.index[DirectionalLight3D].foreach(light => if(sun == null && light.active) sun = light)
     var anyPoint = false
     var count = 0
+    StaticChecks.require(0 <= count && count <= closestPoints.length)
     world.index[PointLight3D].foreach { light =>
       anyPoint ||= light.active
       if(light.active && light.range > 0f && light.intensity > 0f) {
@@ -1550,6 +1592,7 @@ final class OpenGLRenderer(
     java.util.Arrays.fill(pointPositions, 0f)
     java.util.Arrays.fill(pointColors, 0f)
     def putColor(values: Array[Float], offset: Int, color: Color, intensity: Float): Unit = {
+      StaticChecks.require(offset >= 0 && values.length >= 3 && offset <= values.length - 3)
       values(offset) = color.red * intensity
       values(offset + 1) = color.green * intensity
       values(offset + 2) = color.blue * intensity
@@ -1607,6 +1650,7 @@ final class OpenGLRenderer(
   }
 
   private final class ShadowTarget(val resolution: Int) {
+    StaticChecks.require(resolution > 0)
     val (framebuffer, texture) = GL.createDepthTarget(resolution, resolution)
 
     def delete(): Unit = {
@@ -1666,6 +1710,7 @@ final class OpenGLRenderer(
     * shadow cube, where nothing of it would be in the map.
     */
   private def outsideShadowCube(light: Array[Float], model: Array[Float], bounds: Array[Float]): Boolean = {
+    StaticChecks.require(light.length == 16 && model.length == 16 && (bounds == null || bounds.length == 6))
     var column = 0
     while(column < 4) {
       var row = 0
@@ -1684,6 +1729,7 @@ final class OpenGLRenderer(
     * the view of a camera, or the cube of a shadow map.
     */
   private def outsideClip(m: Array[Float], bounds: Array[Float]): Boolean = {
+    StaticChecks.require(m.length == 16 && (bounds == null || bounds.length == 6))
     if(bounds == null) return false
     // A bit per side a corner is beyond: one shared by all eight corners has
     // the whole box beyond that side.

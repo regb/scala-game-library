@@ -1,5 +1,7 @@
 package sgl.util.metrics
 
+import stainless.lang.StaticChecks
+
 class Counter(_name: String) extends Metrics(_name) {
 
   private var c: Int = 0
@@ -9,11 +11,12 @@ class Counter(_name: String) extends Metrics(_name) {
   }
 
   def add(amount: Int): Unit = {
+    StaticChecks.require(amount >= 0)
     require(amount >= 0)
     c += amount
   }
 
-  def += (amount: Int): Unit = add(amount)
+  def += (amount: Int): Unit = { StaticChecks.require(amount >= 0); add(amount) }
 
   def get: Int = c
 

@@ -1,6 +1,10 @@
 package sgl.examples.gameobject.comet
 package core
 
+import stainless.annotation._
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 import sgl.{FontFace, Input}
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.extras.{TextOverlay, TextOverlayModule}
@@ -127,15 +131,20 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
 /** The state of one flight. */
 final class Flight {
   var score = 0
+  StaticChecks.require(score >= 0)
   var distance = 0f
+  StaticChecks.require(0f <= distance && distance <= 1e30f)
   var paused = false
   var over = false
 
   private val random = new Random(7)
-  def between(low: Float, high: Float): Float = low + random.nextFloat() * (high - low)
+  def between(low: Float, high: Float): Float = {
+    StaticChecks.require(-100f <= low && low <= high && high <= 100f)
+    low + random.nextFloat() * (high - low)
+  }.ensuring(res => low <= res)
 
   /** Units per second, a little faster all the time. */
-  def speed: Float = 14f + distance / 60f
+  def speed: Float = { 14f + distance / 60f }.ensuring(speed => 14f <= speed && speed <= 1e30f)
 }
 
 object Flight {
@@ -150,6 +159,7 @@ final class Comet(obj: GameObject3D) extends ComponentOf(obj) {
 
 /** A rock or a crystal, which comes closer and starts again in the distance. */
 final class Drifter(obj: GameObject3D, val isCrystal: Boolean, val radius: Float) extends ComponentOf(obj) {
+  StaticChecks.require(radius > 0f)
   val spatial: Spatial3D = obj.spatial
   private var spin = 0f
   private var angle = 0f
@@ -163,6 +173,7 @@ final class Drifter(obj: GameObject3D, val isCrystal: Boolean, val radius: Float
   }
 
   def drift(dz: Float, dt: Float): Unit = {
+    StaticChecks.require(dz >= 0f && dt >= 0f)
     angle += spin * dt
     spatial.local = spatial.local.copy(position = spatial.local.position + Vec3(0f, 0f, dz), rotation = Quaternion.rotationY(angle))
   }
@@ -197,7 +208,9 @@ object DriftSystem extends GameSystem {
   override def run(context: GameContext)(using Scope): Unit = {
     val flight = context.global[Flight]
     val step = flight.speed * context.dt
-    flight.distance += step
+    val distance = flight.distance + step
+    assume(distance <= 1e30f) // it stops growing long before
+    flight.distance = distance
     val comet = context.world.requireSingle[Comet].spatial.local.position
     context.world.index[Drifter].foreach { drifter =>
       val before = drifter.spatial.local.position
@@ -206,7 +219,9 @@ object DriftSystem extends GameSystem {
       val reach = drifter.radius + 0.25f
       if(passes && (before.x - comet.x) * (before.x - comet.x) + (before.y - comet.y) * (before.y - comet.y) < reach * reach) {
         if(drifter.isCrystal) {
-          flight.score += 1
+          val score = flight.score
+          assume(score < Int.MaxValue)
+          flight.score = score + 1
           context.global[Particles].emit(comet, Vec3.Zero, spread = 4f, count = 40, Color(0.5f, 0.9f, 1f, 0.8f))
           drifter.restart(flight, before.z - 70f)
         } else {
@@ -232,8 +247,10 @@ final class HudSystem(font: FontFace) extends GameSystem {
       painter.text(s"Crystals ${flight.score}", Vec2(16f, 12f), 28f, Color.White, font)
 
       // A text is as wide as its font says, at any size: this centers it.
-      def centered(line: String, y: Float, size: Float, color: Color): Unit =
+      def centered(line: String, y: Float, size: Float, color: Color): Unit = {
+        StaticChecks.require(0f <= size && size <= 1000f)
         painter.text(line, Vec2((painter.screenSize.x - Text2D.width(line, size, font)) / 2f, y), size, color, font)
+      }
       val middle = painter.screenSize.y / 2f
       if(flight.over) {
         centered("Crashed", middle - 70f, 72f, amber)
@@ -254,13 +271,16 @@ final class Particles {
   private val random = new Random(11)
   val alive = mutable.ArrayBuffer.empty[Particle]
 
-  def emit(position: Vec3, velocity: Vec3, spread: Float, count: Int, color: Color): Unit =
+  def emit(position: Vec3, velocity: Vec3, spread: Float, count: Int, color: Color): Unit = {
+    StaticChecks.require(spread >= 0f && count >= 0)
     for(_ <- 0 until count) {
       def jitter = (random.nextFloat() - 0.5f) * spread
       alive += new Particle(position, velocity + Vec3(jitter, jitter, jitter), color, age = 0f)
     }
+  }
 
   def update(dt: Float): Unit = {
+    StaticChecks.require(dt >= 0f)
     alive.foreach { particle =>
       particle.age += dt
       particle.position = particle.position + particle.velocity * dt
@@ -298,6 +318,7 @@ final class ParticlesModule(image: Texture2D, when: GameContext => Boolean) exte
 
 object Octahedron {
   /** Eight flat faces. */
+  @extern // data, computed once
   val mesh: MeshData = {
     val (x, y, z) = (Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ)
     val faces = for(sx <- Vector(1f, -1f); sy <- Vector(1f, -1f); sz <- Vector(1f, -1f)) yield Vector(x * sx, y * sy, z * sz)

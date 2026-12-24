@@ -2,6 +2,8 @@ package sgl
 package util
 package metrics
 
+import stainless.lang.StaticChecks._
+
 trait InstrumentationProvider {
   this: CanvasProvider with SystemProvider =>
 
@@ -10,7 +12,10 @@ trait InstrumentationProvider {
     def Counter(name: String): Counter = new Counter(name)
     def IntGauge(name: String): IntGauge = new IntGauge(name)
     def FloatGauge(name: String): FloatGauge = new FloatGauge(name)
-    def HistogramWithLinearBuckets(name: String, from: Float, to: Float, count: Int): Histogram = Histogram.linear(name, from, to, count)
+    def HistogramWithLinearBuckets(name: String, from: Float, to: Float, count: Int): Histogram = {
+      require(from < to && 0 < count && count <= 1048576)
+      Histogram.linear(name, from, to, count)
+    }
 
     def collectSamples(): Unit
 
@@ -21,10 +26,12 @@ trait InstrumentationProvider {
       * start over.
       **/
     val WarmupDuration: Int = 3
+    require(WarmupDuration >= 0)
 
     /** Reset all the metrics every X seconds. */
 
     val ResetPeriod: Option[Int] = None
+    require(ResetPeriod.forall(_ > 0))
 
     def init(): Unit
     def update(): Unit

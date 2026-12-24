@@ -6,6 +6,7 @@ import dom.{HTMLImageElement, WebGLRenderingContext}
 import sgl.assets.{DrawableAsset, RawImageAsset, TextureFilter}
 import sgl.util.{DefaultLoader, Loader}
 import dom.html
+import stainless.lang.StaticChecks
 
 import scala.scalajs.js
 import scala.scalajs.js.JSConverters._
@@ -18,6 +19,7 @@ trait Html5OpenGLProvider extends OpenGLProvider {
   protected var webgl: js.Dynamic = null
 
   def initOpenGL(width: Int, height: Int): Unit = {
+    StaticChecks.require(width >= 0 && height >= 0)
     if(webglCanvas != null) {
       webgl = webglCanvas.getContext("webgl2").asInstanceOf[js.Dynamic]
       if(webgl == null) throw new RuntimeException("WebGL 2 is not supported by this browser")
@@ -26,6 +28,7 @@ trait Html5OpenGLProvider extends OpenGLProvider {
   }
 
   def resizeOpenGL(width: Int, height: Int): Unit = {
+    StaticChecks.require(width >= 0 && height >= 0)
     OpenGL.viewport(0, 0, width, height)
   }
 
@@ -150,8 +153,12 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override def vertexAttribPointer(index: AttributeLocation, size: Int, dataType: DataType, normalized: Boolean, stride: Int, offset: Long): Unit = webgl.vertexAttribPointer(index, size, dataType, normalized, stride, offset.toDouble)
 
     override def genTexture(): Texture = webgl.createTexture().asInstanceOf[dom.WebGLTexture]
-    override lazy val maxTextureUnits: Int =
-      webgl.getParameter(WebGLRenderingContext.MAX_TEXTURE_IMAGE_UNITS).asInstanceOf[Int]
+    override lazy val maxTextureUnits: Int = {
+      val units = webgl.getParameter(WebGLRenderingContext.MAX_TEXTURE_IMAGE_UNITS).asInstanceOf[Int]
+      // Trusted: WebGL 2 has at least that many
+      StaticChecks.assume(units >= 16)
+      units
+    }
     override def textureUnit(index: Int): TextureUnit = Texture0 + index
     override def activeTexture(texture: TextureUnit): Unit = webgl.activeTexture(texture)
     override def bindTexture(target: TextureTarget, texture: Texture): Unit = webgl.bindTexture(target, texture)
@@ -240,8 +247,12 @@ trait Html5OpenGLProvider extends OpenGLProvider {
     override def loadTextureImage2D(asset: RawImageAsset): Loader[TextureImage] =
       loadTexture2DResource(asset.resourceName, TextureFilter.Nearest, generateMipmaps = true)
 
-    override private[sgl] lazy val maxTextureSize: Int =
-      webgl.getParameter(WebGLRenderingContext.MAX_TEXTURE_SIZE).asInstanceOf[Int]
+    override private[sgl] lazy val maxTextureSize: Int = {
+      val size = webgl.getParameter(WebGLRenderingContext.MAX_TEXTURE_SIZE).asInstanceOf[Int]
+      // Trusted: those of WebGL 2 can be at least that large
+      StaticChecks.assume(size >= 2048)
+      size
+    }
 
     override private[sgl] def loadTexture2DResource(resourceName: String, filter: TextureFilter, generateMipmaps: Boolean): Loader[TextureImage] =
       loadTextureUrl(html5AssetUrl(resourceName), html5ImageUrl(resourceName), filter, generateMipmaps)
@@ -273,7 +284,11 @@ trait Html5OpenGLProvider extends OpenGLProvider {
         bindTexture(Texture2D, texture)
         webgl.texImage2D(Texture2D, 0, WebGLRenderingContext.RGBA, WebGLRenderingContext.RGBA, WebGLRenderingContext.UNSIGNED_BYTE, img)
         if(generateMipmaps) webgl.generateMipmap(Texture2D)
-        promise.success(new TextureImage(texture, img.naturalWidth, img.naturalHeight))
+        val width = img.naturalWidth
+        val height = img.naturalHeight
+        // An SVG may have no size.
+        if(width > 0 && height > 0) promise.success(new TextureImage(texture, width, height))
+        else promise.failure(new RuntimeException("The image has no size: " + label))
       }
       img.addEventListener("error", (_: dom.Event) => {
         promise.failure(new RuntimeException("Could not load texture " + label))

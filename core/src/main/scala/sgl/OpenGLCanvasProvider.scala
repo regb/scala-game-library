@@ -39,7 +39,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     override def loadImage(asset: DrawableAsset): Loader[Bitmap] =
       OpenGL.loadTextureImage2D(asset).map(new OpenGLBitmap(_))
 
-    final case class OpenGLFont(family: String, style: Font.Style, size: Int, loaded: Option[FontFace] = None) extends AbstractFont {
+    final case class OpenGLFont(family: String, style: Font.Style, override val size: Int, loaded: Option[FontFace] = None) extends AbstractFont {
       require(size > 0, "Font size must be positive")
       /** What measures and draws it: the font it was loaded from, or the one
         * built into SGL. A loaded font has the one style of its file.

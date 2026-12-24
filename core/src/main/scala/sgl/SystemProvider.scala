@@ -1,5 +1,8 @@
 package sgl
 
+import stainless.annotation._
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 import sgl.assets.{BinaryAsset, TextAsset}
 import sgl.util._
 
@@ -60,7 +63,7 @@ trait SystemProvider {
       * pretty expensive (several seconds). And even then there is the risk
       * that a clock adjustment might falsify the result.
       */
-    def currentTimeMillis: Long
+    def currentTimeMillis: Long = { AbstractMethodBody[Long]() }.ensuring(res => res >= 0L)
 
     /** The number of nanoseconds elapsed since an arbitrary starting point of the program.
       *
@@ -188,6 +191,7 @@ trait SystemProvider {
       * the root). So {{{ "a" / "." / "b" / .. / "c" }}} will produce the same
       * output as {{{ "a" / "c" }}}.
       */
+    @pure
     def / (filename: String): ResourcePath
 
     def / (filenames: scala.collection.Seq[String]): scala.collection.Seq[ResourcePath] = filenames.map(f => this / f)
@@ -231,6 +235,7 @@ trait SystemProvider {
     * This provides the base ResourcePath on
     * which to build ResourcePath for each resource.
     */
+  @pure
   def ResourcesRoot: ResourcePath
 
   /** The root path for images that support multiple DPI.
@@ -251,6 +256,7 @@ trait SystemProvider {
     * the same dimensions for your bitmap, but providing a higher-resolution
     * image improves quality.
     */
+  @pure
   def MultiDPIResourcesRoot: ResourcePath
 
   case class ResourceNotFoundException(path: ResourcePath) extends Exception("Resource " + path.toString + " not found")

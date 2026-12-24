@@ -14,6 +14,9 @@ scala_library(
     name = "sgl-core",
     srcs = glob(["src/main/scala/**/*.scala"]),
     visibility = ["//visibility:public"],
+    # The annotations of the contracts, which are not in the class files.
+    exports = ["//verification:stainless-shim"],
+    deps = ["//verification:stainless-shim"],
 )
 
 scala_library(

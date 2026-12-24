@@ -1,5 +1,6 @@
 package sgl.engine.gameobject.ui
 
+import stainless.lang.StaticChecks._
 import sgl.FontFace
 import sgl.engine.gameobject.Color
 import sgl.engine.gameobject.render2d.{Painter2D, Texture2D}
@@ -23,6 +24,7 @@ final class PainterSurface(
 
   /** How many pixels a unit of the interface is. */
   var scale: Float = 1f
+  require(0f < scale && scale <= 10000f)
 
   /** Paints with the painter itself, in pixels, where the interface has come to:
     * what is drawn after it is over it. See [[PainterDrawing]].

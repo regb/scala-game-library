@@ -1,5 +1,8 @@
 package sgl
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks
+
 import util._
 
 trait GameStateComponent {
@@ -39,7 +42,10 @@ trait GameStateComponent {
       * update your game world to catch up with dt milliseconds
       * of simulation.
       */
-    def update(dt: Long): Unit
+    def update(dt: Long): Unit = {
+      StaticChecks.require(dt >= 0L)
+      AbstractMethodBody[Unit]()
+    }
   
     /** Render current game state on the Canvas.
       *

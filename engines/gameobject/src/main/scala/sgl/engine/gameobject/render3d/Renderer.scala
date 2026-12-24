@@ -1,5 +1,9 @@
 package sgl.engine.gameobject.render3d
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 import sgl.FontFace
 import sgl.assets.{DrawableAsset, FontAsset, RawImageAsset}
 import sgl.engine.gameobject.{Color, ComponentOf, Scope, World}
@@ -45,11 +49,15 @@ final case class MeshData(vertices: Array[Float], indices: Array[Short], wideInd
   def indexCount: Int = if(isWide) wideIndices.length else indices.length
 
   /** The vertex of the i-th index, whichever way the indices are held. */
-  def index(i: Int): Int = if(isWide) wideIndices(i) else indices(i) & 0xffff
+  def index(i: Int): Int = {
+    StaticChecks.require(0 <= i && i < indexCount)
+    if(isWide) wideIndices(i) else indices(i) & 0xffff
+  }
 }
 
 object MeshData {
   private val NoWideIndices = Array.empty[Int]
+  StaticChecks.require(NoWideIndices.length == 0)
 
   /** A mesh with 32-bit indices, for more vertices than 16 bits can number. */
   def wide(vertices: Array[Float], indices: Array[Int]): MeshData = MeshData(vertices, Array.empty, indices)
@@ -89,6 +97,9 @@ final class Camera3D(
     var active: Boolean = true,
     var priority: Int = 0
 ) extends ComponentOf(obj) with Rendered3D {
+  StaticChecks.require(0f < fovRadians && fovRadians < 3.1415927f)
+  StaticChecks.require(near > 0f)
+  StaticChecks.require(far > 0f)
   val spatial: Spatial3D = obj.spatial
 
   /** World-to-camera matrix: the inverse of the camera's global transform.
@@ -132,7 +143,7 @@ trait Renderer {
   /** Size of what it draws on, in pixels. The engine gives it to the game as
     * the [[sgl.engine.gameobject.ScreenSize]] global, once a frame.
     */
-  def screenSize: Vec2
+  def screenSize: Vec2 = { AbstractMethodBody[Vec2]() }.ensuring(size => size.x >= 0f && size.y >= 0f)
 
   def createMesh(data: MeshData)(using Scope): Mesh
 
@@ -197,7 +208,10 @@ trait Renderer {
     */
   def createMaterial(
       texture: Option[Texture2D], emissive: Float, baseColor: Color, @scala.annotation.unused alphaCutoff: Float
-  )(using Scope): Material = createMaterial(texture, emissive, baseColor)
+  )(using Scope): Material = {
+    StaticChecks.require(alphaCutoff >= 0f && alphaCutoff.isFinite)
+    createMaterial(texture, emissive, baseColor)
+  }
 
   /** Keeps a drawing on the GPU, to be drawn with `Painter2D.baked`. Its points
     * are in the space of the drawing it is drawn in, before the offset. It
@@ -225,7 +239,7 @@ trait Renderer {
   def releaseBaked(baked: Baked2D): Unit
   def releaseEffect2D(effect: Effect2D): Unit
 
-  def resize(width: Int, height: Int): Unit = {}
+  def resize(width: Int, height: Int): Unit = { StaticChecks.require(width >= 0 && height >= 0); () }
 
   /** Opens a frame: clears the screen. The systems of the Render stage then
     * draw, and [[endFrame]] closes the frame.

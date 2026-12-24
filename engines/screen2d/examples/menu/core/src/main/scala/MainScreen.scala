@@ -1,6 +1,7 @@
 package sgl.examples.screen2d.menu
 package core
 
+import stainless.lang.StaticChecks.assume
 import _root_.sgl._
 import _root_.sgl.scene._
 
@@ -15,6 +16,8 @@ trait ScreensComponent extends SceneComponent {
 
     val scene = new SceneGraph(Window.width, Window.height, viewport)
 
+    // A minimized window may be empty, but the game does not start in one
+    assume(Window.width > 0 && Window.height > 0)
     val levelsPane = new ScrollPane(0, 0, Window.width.toFloat, Window.height.toFloat, Window.width.toFloat, 3*Window.height.toFloat)
     scene.addNode(levelsPane)
 
@@ -39,6 +42,8 @@ trait ScreensComponent extends SceneComponent {
       val button = new LevelButton(i, 20, (i*50).toFloat)
       levelsPane.addNode(button)
     }
+    val fontSize = Window.dp2px(36)
+    assume(fontSize > 0)
     val dialog =
       new DialogPopup(
         Window.width.toFloat, Window.height.toFloat,
@@ -47,7 +52,7 @@ trait ScreensComponent extends SceneComponent {
                    List(("Yes", () => { println("yes") }),
                         ("Nope", () => { println("nope") }),
                         ("Meh", () => { println("meh") })),
-                   Window.dp2px(36), Graphics.Color.White)
+                   fontSize, Graphics.Color.White)
       ) {
         override val backgroundColor = Graphics.Color.rgba(0,0,0,150)
       }

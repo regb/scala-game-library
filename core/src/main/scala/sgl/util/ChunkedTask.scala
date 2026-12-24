@@ -1,5 +1,9 @@
 package sgl.util
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** A ChunkedTask is an expensive computation that can be split in small chunks.
   *
   * A ChunkedTask is typically an expensive computation that one would
@@ -39,6 +43,7 @@ abstract class ChunkedTask {
     * The run method should not be called directly.
     */
   final private[sgl] def doRun(ms: Long): Unit = {
+    StaticChecks.require(ms >= 0L)
     _status = run(ms)
     assert(_status != Pending)
   }
@@ -73,7 +78,10 @@ abstract class ChunkedTask {
     * status is the default status when the task is still waiting to be
     * scheduled.
     */
-  protected def run(ms: Long): Status
+  protected def run(ms: Long): Status = {
+    StaticChecks.require(ms >= 0L)
+    AbstractMethodBody[Status]()
+  }.ensuring(res => res != Pending)
 
 }
 

@@ -5,6 +5,8 @@ import sgl.util._
 
 import org.scalajs.dom
 import dom.html
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
 
 import scala.scalajs.js.annotation.JSExport
 
@@ -12,6 +14,7 @@ trait Html5OpenGLApp extends Html5WindowProvider with Html5OpenGLProvider with H
   this: Application with LoggingProvider =>
 
   val TargetFps: Option[Int] = None
+  StaticChecks.require(TargetFps.forall(fps => fps > 0))
   /** How the canvas is laid out on the page, as in the HTML5 canvas backend. */
   val theme: themes.Theme
 
@@ -22,6 +25,7 @@ trait Html5OpenGLApp extends Html5WindowProvider with Html5OpenGLProvider with H
   private var resizeListener: scala.scalajs.js.Function1[dom.Event, Unit] = null
 
   @JSExport
+  @changesStable
   def run(canvas: html.Canvas): Unit = {
     if(loopRunning || applicationDisposed) throw new IllegalStateException("HTML5 application can only be run once")
     loopRunning = true
@@ -62,9 +66,13 @@ trait Html5OpenGLApp extends Html5WindowProvider with Html5OpenGLProvider with H
     val targetFramePeriod = TargetFps.map(Application.framePeriodMillis)
 
     var lastTime: Option[Double] = None
+    StaticChecks.require(lastTime.forall(time => 0.0 <= time && time <= 1.0e16))
     def frameCode(now: Double): Unit = {
       if(!loopRunning) return
-      val elapsedMillis = now - lastTime.getOrElse(now)
+      // Trusted: browsers give a time in milliseconds
+      StaticChecks.assume(0.0 <= now && now <= 1.0e16)
+      // The clock of the computer, which the fallback reads, may be set back.
+      val elapsedMillis = scala.math.max(0.0, now - lastTime.getOrElse(now))
       val shouldRender = !requestAnimationFrameSupported || lastTime.isEmpty || targetFramePeriod.forall(period => elapsedMillis >= period.toDouble)
       if(shouldRender) {
         lastTime = Some(now)
@@ -92,6 +100,7 @@ trait Html5OpenGLApp extends Html5WindowProvider with Html5OpenGLProvider with H
   }
 
   @JSExport
+  @changesStable
   def stop(): Unit = {
     if(applicationDisposed) return
     loopRunning = false

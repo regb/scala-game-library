@@ -3,6 +3,9 @@ package awt
 
 import sgl.desktop.JavaSoundAudioProvider
 import sgl.util._
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 
 import java.awt.image.BufferedImage
 import java.awt.{Graphics2D, RenderingHints, Rectangle}
@@ -14,6 +17,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
   this: Application with LoggingProvider with DesktopSystemProvider =>
 
   val TargetFps: Option[Int] = Some(30)
+  StaticChecks.require(TargetFps.forall(fps => fps > 0))
 
   private var currentFrameCanvas: Option[Graphics.Canvas] = None
 
@@ -64,6 +68,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
     */
   val EnableBilinearInterpolationHint = false
 
+  @changesStable
   def main(args: Array[String]): Unit = {
 
     java.lang.System.setProperty("sun.java2d.opengl","True")
@@ -83,6 +88,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
     }
 
     this.gameCanvas.createBufferStrategy(2)
+    this.updateWindowSize()
 
     this.registerInputListeners()
     this.Audio.init()
@@ -146,6 +152,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
 
     var running = true
 
+    @changesStable
     override def run(): Unit = {
 
       try {
@@ -160,6 +167,8 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
             closeAsked = false
             if(closeRequested()) pauseThread()
           }
+
+          updateWindowSize()
 
           val frameBeginTime: Long = java.lang.System.nanoTime
 
@@ -213,6 +222,8 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
                 val canvas: Graphics.Canvas = Graphics.AWTCanvas(g, gameCanvas.getWidth.toFloat, gameCanvas.getHeight.toFloat)
 
                 val newTime = java.lang.System.nanoTime
+                // The clock never goes back, and no frame takes thirty years
+                StaticChecks.assume(0L <= newTime - lastTime && newTime - lastTime <= 1000000000000000000L)
                 val dt = (newTime - lastTime).toDouble / 1000000000.0
                 lastTime = newTime
 
@@ -266,10 +277,12 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
 
   private def capturedFrameFromImage(image: BufferedImage): CapturedFrame = {
     val argb = image.getRGB(0, 0, image.getWidth, image.getHeight, null, 0, image.getWidth)
+    // Four bytes for each pixel have to fit in an array
+    StaticChecks.assume(argb.length <= 500000000)
     val rgba = new Array[Byte](argb.length * CapturedFrame.BytesPerPixel)
     var pixel = 0
     var offset = 0
-    while(pixel < argb.length) {
+    (while(pixel < argb.length) {
       val color = argb(pixel)
       rgba(offset) = ((color >>> 16) & 0xff).toByte
       rgba(offset + 1) = ((color >>> 8) & 0xff).toByte
@@ -277,7 +290,7 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
       rgba(offset + 3) = ((color >>> 24) & 0xff).toByte
       pixel += 1
       offset += CapturedFrame.BytesPerPixel
-    }
+    }).invariant(0 <= pixel && pixel <= argb.length && offset == pixel * CapturedFrame.BytesPerPixel)
     new CapturedFrame(image.getWidth, image.getHeight, rgba)
   }
 

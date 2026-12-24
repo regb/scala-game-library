@@ -3,6 +3,7 @@ package themes
 
 import org.scalajs.dom
 import dom.html
+import stainless.lang.StaticChecks
 
 /** The default theme for a website with a canvas game.
   *
@@ -53,6 +54,7 @@ trait DefaultTheme extends Theme {
     * which case we will use exactly optimalFrame dimensions.
     **/
   val maxFrame: (Int, Int)
+  StaticChecks.require(0 < maxFrame._1 && maxFrame._1 <= 32768 && 0 < maxFrame._2 && maxFrame._2 <= 32768)
 
   /** Set the optimal dimensions of the canvas (in CSS pixels).
     *
@@ -66,6 +68,7 @@ trait DefaultTheme extends Theme {
     * dimensions.
     */
   val optimalFrame: Option[(Int, Int)] = None
+  StaticChecks.require(optimalFrame.forall(p => 0 < p._1 && p._1 <= maxFrame._1 && 0 < p._2 && p._2 <= maxFrame._2))
 
   override def init(canvas: html.Canvas): Unit = {
     require(optimalFrame.forall(p => p._1 <= maxFrame._1 && p._2 <= maxFrame._2))

@@ -1,5 +1,10 @@
 package sgl
 
+import stainless.annotation._
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** Minimal low-level application lifecycle.
   *
   * Games choose their required providers through self-types. The platform runner
@@ -7,10 +12,12 @@ package sgl
   * shutdown, and calls these hooks.
   */
 object Application {
+  @pure
   private[sgl] def framePeriodMillis(fps: Int): Long = {
+    StaticChecks.require(fps > 0)
     require(fps > 0, "Target FPS must be positive")
     scala.math.max(1L, (1000.0 / fps.toDouble).toLong)
-  }
+  }.ensuring(res => 1L <= res && res <= 1000L)
 }
 
 trait Application {
@@ -20,8 +27,11 @@ trait Application {
     *
     * @param dt elapsed time since the previous frame, in seconds
     */
-  def frame(dt: Double): Unit
-  def resize(width: Int, height: Int): Unit = {}
+  def frame(dt: Double): Unit = {
+    StaticChecks.require(0.0 <= dt && dt <= 1.0e9)
+    AbstractMethodBody[Unit]()
+  }
+  def resize(width: Int, height: Int): Unit = { StaticChecks.require(0 <= width && width <= 1048576 && 0 <= height && height <= 1048576); () }
   def pause(): Unit = {}
   def resume(): Unit = {}
 

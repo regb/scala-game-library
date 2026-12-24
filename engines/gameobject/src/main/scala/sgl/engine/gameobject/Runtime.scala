@@ -1,5 +1,7 @@
 package sgl.engine.gameobject
 
+import stainless.lang.StaticChecks._
+
 import scala.collection.mutable
 import scala.reflect.ClassTag
 import scala.util.{Failure, Success}
@@ -19,13 +21,17 @@ object ClearColor {
   def apply(color: Color): ClearColor = ClearColor(color.red, color.green, color.blue, color.alpha)
 }
 
-final case class DeltaTime(seconds: Double)
+final case class DeltaTime(seconds: Double) {
+  require(0.0 <= seconds && seconds <= 3600.0)
+}
 
 /** Size of what the game is drawn on, in pixels, as the renderer has it at the
   * start of the frame. It is what `Painter2D.screenSize` is while drawing, for
   * the systems that run before: `context.global[ScreenSize].size`.
   */
 final case class ScreenSize(width: Float, height: Float) {
+  require(width >= 0f)
+  require(height >= 0f)
   def size: sgl.geometry.Vec2 = sgl.geometry.Vec2(width, height)
 }
 
@@ -34,22 +40,34 @@ final case class ScreenSize(width: Float, height: Float) {
   * frame or a return from the background slows the simulation down for a
   * moment instead of replaying every missed step at once.
   */
-final case class FixedDeltaTime(seconds: Double, maxStepsPerFrame: Int = 8)
+final case class FixedDeltaTime(
+  seconds: Double,
+  maxStepsPerFrame: Int = 8
+) {
+  require(0.0 <= seconds && seconds <= 3600.0)
+  require(maxStepsPerFrame > 0)
+}
 
-final case class ElapsedTime(seconds: Double)
+final case class ElapsedTime(seconds: Double) {
+  require(seconds >= 0.0)
+}
 
 /** How far the frame is between the last fixed step and the next one, from 0
   * to 1. What moves in fixed steps is drawn smoothly by interpolating between
   * where it was before the last step and where it is now by this much.
   */
-final case class FixedStepProgress(value: Float)
+final case class FixedStepProgress(value: Float) {
+  require(0f <= value && value <= 1f)
+}
 
 /** Longest time a single frame is allowed to stand for. A frame that took
   * longer, because of a hitch or a return from the background, is seen by the
   * game as this long: `DeltaTime` is capped and `ElapsedTime` advances by the
   * capped value, so one frame never moves the game by seconds at once.
   */
-final case class MaxDeltaTime(seconds: Double)
+final case class MaxDeltaTime(seconds: Double) {
+  require(0.0 <= seconds && seconds <= 3600.0)
+}
 
 /** A feature made of systems and globals. It is installed in the whole game by
   * a [[GameBuilder]], or in one scene with [[GameContext.install]].
@@ -242,7 +260,9 @@ final class GameContext private[gameobject] (
   def global[A: ClassTag]: A = world.globals.get[A]
 
   /** Seconds since the previous frame, or the fixed step during `FixedUpdate`. */
-  def dt: Float = world.globals.get[DeltaTime].seconds.toFloat
+  def dt: Float = {
+    world.globals.get[DeltaTime].seconds.toFloat
+  }.ensuring(seconds => 0f <= seconds && seconds <= 3600f)
 
   /** Sets a global for as long as the given scope lives: set from a scene, it
     * goes away with the scene. See [[sgl.engine.gameobject.Globals.setScoped]].
@@ -380,13 +400,17 @@ final class GameRuntime private[gameobject] (
     globalInitializers: Vector[World => Unit],
     initialScene: Option[SceneRequest]
 ) {
+  // Before the world, which reads it
+  private val defaultFixedStep = 1.0 / 60.0
   private val worldValue: World = createWorld()
   private val context = new GameContext(worldValue, engine, this)
   private val scopedModules = mutable.HashMap.empty[GameModule, Scope]
   private var currentScene: Option[Scene] = None
   private var currentSceneScope: Option[Scope] = None
   private var elapsedSeconds: Double = 0.0
+  require(elapsedSeconds >= 0.0)
   private var fixedAccumulator: Double = 0.0
+  require(fixedAccumulator >= 0.0)
   private var pendingScene: Option[SceneRequest] = None
   private var loading: Option[Loading[?]] = None
   private val continuations = mutable.ArrayBuffer.empty[Continuation[?]]
@@ -394,7 +418,6 @@ final class GameRuntime private[gameobject] (
   private var changingScene = false
   private var started = false
   private var disposed = false
-  private val defaultFixedStep = 1.0 / 60.0
 
   def world: World = worldValue
 
@@ -486,6 +509,7 @@ final class GameRuntime private[gameobject] (
   }
 
   def frame(frameSeconds: Double): Unit = {
+    require(frameSeconds >= 0.0 && frameSeconds < Double.PositiveInfinity)
     ensureRunning()
     if(!frameSeconds.isFinite || frameSeconds < 0.0) throw new IllegalArgumentException("Frame delta time must be a finite, non-negative number of seconds")
     // What finished loading since the last frame takes effect here, between
@@ -513,6 +537,8 @@ final class GameRuntime private[gameobject] (
         while(fixedAccumulator >= fixedStep) {
           worldValue.globals.set(DeltaTime(fixedStep))
           run(Stage.FixedUpdate, frameScope)
+          // The systems do not run frames of their own
+          assume(fixedAccumulator >= fixedStep)
           fixedAccumulator -= fixedStep
         }
       }
@@ -534,6 +560,7 @@ final class GameRuntime private[gameobject] (
   }
 
   def resize(width: Int, height: Int): Unit = {
+    require(width >= 0 && height >= 0)
     ensureRunning()
     engine.renderer.resize(width, height)
   }

@@ -1,5 +1,8 @@
 package sgl
 
+import stainless.annotation.contracts.immediate
+import stainless.lang.StaticChecks._
+
 trait ViewportComponent {
   this: CanvasProvider with SystemProvider =>
 
@@ -68,22 +71,26 @@ trait ViewportComponent {
     * map it 1:1. If not set, it defaults to NoScaling (1:1).
     */
   class Viewport(screenWidth: Int, screenHeight: Int) {
+    require(screenWidth >= 0)
+    require(screenHeight >= 0)
 
     /** The width of the screen to which the viewport maps. */
-    def width: Int = screenWidth
+    def width: Int = { screenWidth }.ensuring(width => width >= 0)
     /** The height of the screen to which the viewport maps. */
-    def height: Int = screenHeight
+    def height: Int = { screenHeight }.ensuring(height => height >= 0)
   
     // Top-left position of the camera clip.
     private var _cameraX: Float = 0
     private var _cameraY: Float = 0
     private var _cameraWidth: Float = screenWidth.toFloat
+    require(_cameraWidth >= 0f)
     private var _cameraHeight: Float = screenHeight.toFloat
+    require(_cameraHeight >= 0f)
 
     def cameraX: Float = _cameraX
     def cameraY: Float = _cameraY
-    def cameraWidth: Float = _cameraWidth
-    def cameraHeight: Float = _cameraHeight
+    def cameraWidth: Float = { _cameraWidth }.ensuring(width => width >= 0f)
+    def cameraHeight: Float = { _cameraHeight }.ensuring(height => height >= 0f)
 
     /** Set the world camera.
       *
@@ -94,6 +101,7 @@ trait ViewportComponent {
       * The camera origin (x,y) is set at the top-left.
       */
     def setCamera(x: Float, y: Float, w: Float, h: Float): Unit = {
+      require(w > 0f && h > 0f)
       _cameraX = x
       _cameraY = y
 
@@ -222,6 +230,7 @@ trait ViewportComponent {
       * }
       * }}}
       */
+    @immediate
     def withViewport(canvas: Graphics.Canvas)(body: => Unit): Unit = {
       // It would be nice to move this into Canvas and remove the dependency
       // to the CanvasProvider, thus moving Viewport outside the Cake. But

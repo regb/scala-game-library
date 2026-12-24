@@ -1,5 +1,7 @@
 package sgl.engine.gameobject.render2d
 
+import stainless.lang.StaticChecks._
+
 import sgl.engine.gameobject.spatial2d.{GameObject2D, Spatial2D}
 import sgl.engine.gameobject.{Color, ComponentOf, TypedObject}
 import sgl.geometry.Vec2
@@ -18,6 +20,7 @@ final class Camera2D(
     var active: Boolean = true,
     var priority: Int = 0
 ) extends ComponentOf(obj) with Rendered2D {
+  require(viewportSize.x > 0f && viewportSize.y > 0f)
 
   /** Where the camera is, in world units: its object's position, if it has one. */
   def position: Vec2 =
@@ -47,7 +50,9 @@ sealed trait SpriteVisual
 object SpriteVisual {
   final case class Texture(texture: Texture2D, u0: Float = 0f, v0: Float = 0f, u1: Float = 1f, v1: Float = 1f) extends SpriteVisual
   final case class Triangle(color: Color) extends SpriteVisual
-  final case class Circle(color: Color, segments: Int = 18) extends SpriteVisual
+  final case class Circle(color: Color, segments: Int = 18) extends SpriteVisual {
+    require(segments >= 3)
+  }
 }
 
 /** Draws a visual, whatever it is, multiplied by `color`. */
@@ -75,7 +80,10 @@ final case class TileQuad(
     u1: Float,
     v1: Float,
     color: Color = Color.White
-)
+) {
+  require(width >= 0f)
+  require(height >= 0f)
+}
 
 final class Tilemap(
     obj: GameObject2D,

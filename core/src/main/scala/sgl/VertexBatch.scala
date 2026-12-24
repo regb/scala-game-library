@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.lang.{forall, BooleanDecorations, Function2Specs}
+import stainless.lang.StaticChecks._
 import scala.collection.mutable
 
 /** Vertices of the shapes of a frame, to upload together and draw in as few
@@ -12,14 +14,19 @@ import scala.collection.mutable
   * the next, so nothing is allocated for a shape.
   */
 private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
+  require(floatsPerVertex > 0)
   private var valuesArray = new Array[Float](6 * floatsPerVertex * 1024)
   private var size = 0
+  require(0 <= size && size <= valuesArray.length)
   // Each run is drawn by one call. Its textures are the ones from its first up
   // to the first of the next, in slot order.
   private val textures = mutable.ArrayBuffer.empty[T]
   private var runsCount = 0
+  require(0 <= runsCount && runsCount <= runStarts.length)
   private var runStarts = new Array[Int](64)
+  require(runStarts.length > 0)
   private var runFirstTextures = new Array[Int](64)
+  require(runFirstTextures.length == runStarts.length)
   private var lastTexture: Option[T] = None
   private var currentSlot = 0f
   // What is done between two draw calls, and the run it is done before.
@@ -35,7 +42,7 @@ private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
   def values: Array[Float] = valuesArray
 
   /** How many floats have been written. */
-  def length: Int = size
+  def length: Int = { size }.ensuring(length => 0 <= length && length <= valuesArray.length)
 
   /** The slot of the texture of the shape being written. */
   def slot: Float = currentSlot
@@ -90,6 +97,8 @@ private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
   }
 
   private def startRun(): Unit = {
+    // Runs have vertices, and their numbers fit in an array
+    assume(runsCount < (1 << 30))
     if(runsCount == runStarts.length) {
       runStarts = java.util.Arrays.copyOf(runStarts, runsCount * 2)
       runFirstTextures = java.util.Arrays.copyOf(runFirstTextures, runsCount * 2)
@@ -97,13 +106,15 @@ private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
     runStarts(runsCount) = size / floatsPerVertex
     runFirstTextures(runsCount) = textures.size
     runsCount += 1
-  }
+  }.ensuring(_ => runsCount > 0)
 
   def next(): Int = {
+    // `begin` has made room for the vertices
+    assume(size <= valuesArray.length - floatsPerVertex)
     val offset = size
     size += floatsPerVertex
     offset
-  }
+  }.ensuring(offset => offset >= 0)
 
   /** Goes through the draw calls: `bind` is given each texture and its unit,
     * counted from 0, and `draw` then the first vertex and how many there are.
@@ -111,6 +122,8 @@ private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
     * units were used by the calls.
     */
   def foreachRun(bind: (Int, T) => Unit)(draw: (Int, Int) => Unit): Int = {
+    require(forall((unit: Int, texture: T) => (unit >= 0) ==> bind.pre(unit, texture)))
+    require(forall((first: Int, count: Int) => (first >= 0 && count >= 0) ==> draw.pre(first, count)))
     var used = 0
     var run = 0
     var action = 0
@@ -119,16 +132,22 @@ private[sgl] final class VertexBatch[T](val floatsPerVertex: Int, slots: Int) {
         actions(action)()
         action += 1
       }
+      // What is done in between does not draw with this batch, nor does `bind`
+      assume(run < runsCount)
       val last = run + 1 == runsCount
       val first = runFirstTextures(run)
       val end = if(last) textures.size else runFirstTextures(run + 1)
+      // Each run starts where the one before ends
+      assume(0 <= first && first <= end)
       var i = first
       while(i < end) {
         bind(i - first, textures(i))
         i += 1
       }
       used = scala.math.max(used, end - first)
+      assume(last && run < runsCount || run + 1 < runsCount)
       val vertexEnd = if(last) size / floatsPerVertex else runStarts(run + 1)
+      assume(0 <= runStarts(run) && runStarts(run) <= vertexEnd)
       draw(runStarts(run), vertexEnd - runStarts(run))
       run += 1
     }

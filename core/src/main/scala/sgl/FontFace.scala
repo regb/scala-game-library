@@ -1,5 +1,10 @@
 package sgl
 
+import stainless.annotation._
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** A font: what its characters measure, and what draws them.
   *
   * Measures are in the units of the size they are asked at, and are linear in
@@ -24,10 +29,13 @@ final class FontFace private[sgl] (
     * was given fallbacks. None of them has fallbacks itself.
     */
   private[sgl] val members: Array[FontFace] = if(chain == null) Array(this) else chain
+  StaticChecks.require(members.length > 0)
 
   // What is drawn for a character that none has, and which member draws it.
   private[sgl] val fallback: Int = if(memberFor(0xfffd) >= 0) 0xfffd else '?'.toInt
+  StaticChecks.require(fallback >= 0)
   private[sgl] val fallbackMember: Int = scala.math.max(memberFor(fallback), 0)
+  StaticChecks.require(0 <= fallbackMember && fallbackMember < members.length)
   private val fallbackAdvance: Float = scala.math.max(members(fallbackMember).ownAdvance(fallback), 0f)
 
   // Advances of the first code points, where most text is. NaN is not asked yet.
@@ -36,22 +44,31 @@ final class FontFace private[sgl] (
   @volatile private var closed = false
 
   /** From the baseline up to the top of the tallest characters. */
-  def ascent(size: Float): Float = metrics.ascent * size
+  def ascent(size: Float): Float = { StaticChecks.require(size >= 0f); metrics.ascent * size }.ensuring(res => !(size <= Float.MaxValue) || res >= 0f)
 
   /** From the baseline down to the bottom of the lowest characters. */
-  def descent(size: Float): Float = metrics.descent * size
+  def descent(size: Float): Float = { StaticChecks.require(size >= 0f); metrics.descent * size }.ensuring(res => !(size <= Float.MaxValue) || res >= 0f)
 
   /** From the top of a line to the top of the next one. */
-  def lineHeight(size: Float): Float = metrics.lineHeight * size
+  def lineHeight(size: Float): Float = {
+    StaticChecks.require(size >= 0f)
+    metrics.lineHeight * size
+  }.ensuring(height => height >= 0f)
 
   /** Whether the font, or one of its fallbacks, has the character. */
-  def has(codePoint: Int): Boolean = memberFor(codePoint) >= 0
+  def has(codePoint: Int): Boolean = { StaticChecks.require(codePoint >= 0); memberFor(codePoint) >= 0 }
 
   /** How far a character moves the pen. */
-  def advance(codePoint: Int, size: Float): Float = unitAdvance(codePoint) * size
+  def advance(codePoint: Int, size: Float): Float = {
+    StaticChecks.require(codePoint >= 0 && size >= 0f && size <= Float.MaxValue)
+    unitAdvance(codePoint) * size
+  }.ensuring(advance => advance >= 0f)
 
   /** The width of a text on one line. */
-  def width(text: String, size: Float): Float = unitWidth(text) * size
+  def width(text: String, size: Float): Float = {
+    StaticChecks.require(size >= 0f && size <= Float.MaxValue)
+    unitWidth(text) * size
+  }.ensuring(width => width >= 0f)
 
   /** This font, with others to take the characters it lacks from: each
     * character is drawn and measured with the first font that has it, this one
@@ -103,10 +120,11 @@ final class FontFace private[sgl] (
       index += 1
     }
     -1
-  }
+  }.ensuring(member => -1 <= member && member < members.length)
 
   /** The advance at size 1. */
-  private[sgl] def unitAdvance(codePoint: Int): Float =
+  @extern // it is what `metrics` says, or that of the fallback
+  private[sgl] def unitAdvance(codePoint: Int): Float = {
     if(codePoint >= 0 && codePoint < FontFace.FirstCodePoints) {
       val known = firstAdvances(codePoint)
       if(known == known) known
@@ -116,6 +134,7 @@ final class FontFace private[sgl] (
         found
       }
     } else lookupAdvance(codePoint)
+  }.ensuring(advance => 0f <= advance && advance <= 1e6f)
 
   private def lookupAdvance(codePoint: Int): Float = {
     val member = memberFor(codePoint)
@@ -145,6 +164,7 @@ final class FontFace private[sgl] (
     value
   }
 
+  @extern // a sum of advances
   private[sgl] def unitWidth(text: String): Float = {
     var width = 0f
     var index = 0
@@ -154,7 +174,7 @@ final class FontFace private[sgl] (
       index += FontFace.codePointLength(codePoint)
     }
     width
-  }
+  }.ensuring(width => 0f <= width && width <= 1e30f)
 }
 
 object FontFace {
@@ -179,16 +199,16 @@ object FontFace {
         0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00)
       else first
     } else first
-  }
+  }.ensuring(codePoint => codePoint >= 0)
 
   private[sgl] def codePointLength(codePoint: Int): Int = if(codePoint >= 0x10000) 2 else 1
 }
 
 /** What a font measures at size 1, the same on every platform. */
 private[sgl] trait FontMetrics {
-  def ascent: Float
-  def descent: Float
-  def lineHeight: Float
+  def ascent: Float = { AbstractMethodBody[Float]() }.ensuring(res => 0f <= res && res <= 1e6f)
+  def descent: Float = { AbstractMethodBody[Float]() }.ensuring(res => 0f <= res && res <= 1e6f)
+  def lineHeight: Float = { AbstractMethodBody[Float]() }.ensuring(height => 0f < height && height <= 1e6f)
 
   /** How far a code point moves the pen, or a negative number if the font does not have it. */
   def advance(codePoint: Int): Float
@@ -199,13 +219,17 @@ private[sgl] trait FontMetrics {
   */
 private[sgl] trait GlyphRasterizer {
   /** The only pixel size it has glyphs at, if it cannot scale them. */
-  def fixedPixelSize: Option[Int] = None
+  @pure
+  def fixedPixelSize: Option[Int] = { None: Option[Int] }.ensuring(res => res.forall(_ > 0))
 
   /** The glyph of a code point of the font, for an em square of that many
     * pixels, without hinting. A glyph that draws nothing, such as a space, has
     * no width or no height.
     */
-  def rasterize(codePoint: Int, pixelSize: Int): GlyphBitmap
+  def rasterize(codePoint: Int, pixelSize: Int): GlyphBitmap = {
+    StaticChecks.require(codePoint >= 0 && pixelSize > 0)
+    AbstractMethodBody[GlyphBitmap]()
+  }
 
   def close(): Unit = {}
 }

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- "?old" is a browser without requestAnimationFrame, on a computer whose clock is set back all the time. -->
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="margin: 0">
+  <canvas id="game"></canvas>
+  <script type="module">
+    import { {{MAIN_CLASS}} } from "./{{JS_PATH}}";
+    if(location.search === "?old") {
+      window.requestAnimationFrame = undefined;
+      let now = 1.0e12;
+      Date.now = () => now -= 1000;
+    }
+    {{MAIN_CLASS}}.run(document.getElementById("game"));
+  </script>
+</body>
+</html>

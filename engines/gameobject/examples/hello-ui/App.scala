@@ -1,6 +1,7 @@
 package sgl.examples.gameobject.helloui
 package core
 
+import stainless.lang.StaticChecks
 import sgl._
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.render2d._
@@ -14,6 +15,7 @@ final class Settings {
   var volume = 7f
   var sound = true
   var mark = 0
+  StaticChecks.require(0 <= mark && mark < 4)
   var clicks = 0
   var saved = 0f
 }
@@ -22,6 +24,8 @@ final class Settings {
   * It says how large it is, draws itself, and is told when it is pressed.
   */
 final class Swatch(colors: Vector[Ink], chosen: Int)(choose: Int => Unit) extends Widget {
+  require(0 <= chosen && chosen < colors.size)
+
   override def catches: Boolean = true
   override def focusable: Boolean = true
   override protected def measureContent(ui: Interface, maxWidth: Float, maxHeight: Float): Size = Size(28f, 28f)
@@ -42,6 +46,7 @@ final class Swatch(colors: Vector[Ink], chosen: Int)(choose: Int => Unit) extend
 trait AbstractApp extends OpenGLGameObjectApp {
   val settings = new Settings
   private val marks = Vector(Ink.rgb(0xf0705f), Ink.rgb(0x7fd67a), Ink.rgb(0x6cb4ff), Ink.rgb(0xf2c14e))
+  StaticChecks.require(marks.size == 4)
 
   /** The interface is described from the settings, again whenever a control was used. */
   val interface: InterfaceModule = InterfaceModule() {
@@ -75,7 +80,10 @@ trait AbstractApp extends OpenGLGameObjectApp {
         Grid(2, Seq(
           Label("Name"), TextField("name", settings.name, hint = "Who plays")(settings.name = _),
           Label("Volume"), Row(Slider(settings.volume, 0f, 10f, 1f)(settings.volume = _).key("volume"), Label(settings.volume.toInt.toString)),
-          Label("Mark"), new Swatch(marks, settings.mark)(settings.mark = _).key("mark").align(0f)
+          Label("Mark"), new Swatch(marks, settings.mark)({ mark =>
+            assume(0 <= mark && mark < marks.size) // the widget chooses one of its colors
+            settings.mark = mark
+          }).key("mark").align(0f)
         ), growing = Set(1)),
         Check("Sound", settings.sound)(settings.sound = _).key("sound"),
         Label("Players").bold,

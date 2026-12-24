@@ -2,6 +2,7 @@ package sgl
 package awt
 
 import java.awt.event._
+import stainless.annotation.contracts.changesStable
 import sgl.util._
 
 import scala.collection.mutable.{Queue, HashSet}
@@ -36,6 +37,7 @@ trait AWTInputProvider {
 
   private val typedText = new AWTTypedText
 
+  @changesStable
   def processInputEvents(): Unit = {
     while(inputEventsQueue.nonEmpty) {
       val event = inputEventsQueue.dequeue()

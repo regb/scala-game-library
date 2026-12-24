@@ -1,5 +1,7 @@
 package sgl.engine.gameobject.extras
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 import java.util.Random
 
 import sgl.engine.gameobject.{Color, ComponentOf, GameContext, GameModule, GameSetup, GameSystem, Globals, RequiresGlobals, Scope, Stage, SystemId, World}
@@ -53,17 +55,21 @@ final class Particles(random: Random = new Random) {
 
   // Particles are kept in the order they were sent, which is also how they are painted.
   private var specs = new Array[ParticleSpec](InitialCapacity)
+  StaticChecks.require(specs.length <= Int.MaxValue / Stride)
   private var values = new Array[Float](InitialCapacity * Stride)
+  StaticChecks.require(values.length == specs.length * Stride)
   private var count = 0
+  StaticChecks.require(0 <= count && count <= specs.length)
 
   def alive: Int = count
 
   /** Sends that many particles from a position. */
   def emit(spec: ParticleSpec, position: Vec2, number: Int): Unit = {
+    StaticChecks.require(number >= 0)
     require(number >= 0, s"Cannot send $number particles")
     reserve(number)
     var i = 0
-    while(i < number) {
+    (while(i < number) {
       val angle = spec.direction + (random.nextFloat() * 2f - 1f) * spec.spread
       val speed = lerp(spec.minSpeed, spec.maxSpeed, random.nextFloat())
       val at = count * Stride
@@ -76,21 +82,25 @@ final class Particles(random: Random = new Random) {
       values(at + VelocityY) = scala.math.sin(angle).toFloat * speed
       count += 1
       i += 1
-    }
+    }).invariant(i <= number && number - i <= specs.length - count)
   }
 
   private def reserve(number: Int): Unit = {
+    StaticChecks.require(number >= 0)
     val needed = count.toLong + number
+    // More would not fit in an array, and is refused below
+    StaticChecks.assume(needed <= Int.MaxValue / (2 * Stride))
     if(needed > specs.length) {
       val capacity = scala.math.max(needed, specs.length * 2L)
       require(capacity * Stride <= Int.MaxValue, s"Cannot keep $needed particles")
       specs = java.util.Arrays.copyOf(specs, capacity.toInt)
       values = java.util.Arrays.copyOf(values, capacity.toInt * Stride)
     }
-  }
+  }.ensuring(_ => number <= specs.length - count)
 
   /** Moves every particle, and drops those that have lived their life. */
   def update(dt: Float): Unit = {
+    StaticChecks.require(dt >= 0f)
     require(dt >= 0f, s"Particles cannot go back in time, by $dt seconds")
     var kept = 0
     var i = 0
@@ -121,6 +131,7 @@ final class Particles(random: Random = new Random) {
 
   // What is dropped must not keep its spec, and the texture of it, reachable.
   private def truncate(size: Int): Unit = {
+    StaticChecks.require(0 <= size && size <= count)
     var i = size
     while(i < count) {
       specs(i) = null
@@ -177,6 +188,7 @@ final class ParticleEmitter(
     var z: Float = 0f,
     random: Random = new Random
 ) extends ComponentOf(obj) with RequiresGlobals {
+  StaticChecks.require(initialRate >= 0f && initialRate < Float.PositiveInfinity)
   private val spatial: Spatial2D = obj.spatial
   private var due = 0f
   private var currentRate = 0f
@@ -192,9 +204,13 @@ final class ParticleEmitter(
   }
 
   /** Sends that many particles now. */
-  def burst(number: Int): Unit = particles.emit(spec, spatial.global.position, number)
+  def burst(number: Int): Unit = {
+    StaticChecks.require(number >= 0)
+    particles.emit(spec, spatial.global.position, number)
+  }
 
   private[gameobject] def advance(dt: Float): Unit = {
+    StaticChecks.require(dt >= 0f)
     particles.update(dt)
     due += currentRate * dt
     val number = due.toInt

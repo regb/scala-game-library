@@ -1,5 +1,8 @@
 package sgl
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** Canonical font metrics and glyph masks shared by Canvas backends. */
 private[sgl] object PortableFont {
   val SourcePixelSize: Float = 48f
@@ -23,6 +26,8 @@ private[sgl] object PortableFont {
       glyphEntries: Vector[(Int, Glyph)],
       encodedAlphaRle: String
   ) {
+    StaticChecks.require(0f <= ascent && ascent <= 1000f && 0f <= descent && descent <= 1000f && 1f <= lineHeight && lineHeight <= 1000f)
+
     private val glyphs = glyphEntries.toMap
 
     def glyph(codePoint: Int): Glyph =
@@ -82,9 +87,13 @@ private[sgl] object PortableFont {
     new FontFace(metrics, rasterizer, shared = true)
   }
 
-  def scale(size: Int): Float = size.toFloat / SourcePixelSize
+  def scale(size: Int): Float = {
+    StaticChecks.require(0 < size && size <= 1048576)
+    size.toFloat / SourcePixelSize
+  }.ensuring(res => 0f < res && res <= 21846f)
 
   def measure(value: String, face: Face, size: Int): Float = {
+    StaticChecks.require(0 < size && size <= 1048576)
     val factor = scale(size)
     var width = 0f
     var index = 0

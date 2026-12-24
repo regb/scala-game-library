@@ -1,6 +1,7 @@
 package sgl
 package tiled
 
+import stainless.lang.StaticChecks._
 import sgl.assets.{AssetRuntime, DrawableAsset}
 import sgl.util.Loader
 
@@ -105,10 +106,12 @@ trait TiledMapRendererComponent {
 
     /** Update the width of the drawing area. */
     def setDrawingWidth(w: Int): Unit = {
+      require(w >= 0)
       this.width = w
     }
     /** Update the height of the drawing area. */
     def setDrawingHeight(h: Int): Unit = {
+      require(h >= 0)
       this.height = h
     }
 
@@ -118,6 +121,7 @@ trait TiledMapRendererComponent {
       * tiles.
       */
     def render(canvas: Graphics.Canvas, totalTime: Long): Unit = {
+      require(totalTime >= 0L)
 
       if(backgroundColorPaint.nonEmpty)
         canvas.drawRect(x.toFloat, y.toFloat, width.toFloat, height.toFloat, backgroundColorPaint.get)

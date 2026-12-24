@@ -1,6 +1,8 @@
 package sgl
 package util
 
+import stainless.lang.StaticChecks._
+
 /** The provider for the platform-specific Scheduler.
   *
   * A scheduler should be unique per game and is platform
@@ -62,6 +64,7 @@ trait SingleThreadSchedulerProvider extends SchedulerProvider {
       * Return true if the task queue is empty.
       */
     def run(ms: Long): Boolean = {
+      require(0L <= ms && ms <= 1000000000L)
       logger.trace("Running SingleThreadScheduler with taskQueue size of: " + taskQueue.size)
       val endTime = System.nanoTime + ms*1000L*1000L
       var remaining = endTime - System.nanoTime

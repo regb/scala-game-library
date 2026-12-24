@@ -3,6 +3,7 @@ package lwjgl
 
 import sgl.util.LoggingProvider
 import sgl.util.Loader
+import stainless.lang.StaticChecks
 
 import java.io.ByteArrayOutputStream
 import javax.sound.sampled.{AudioFormat, AudioInputStream, AudioSystem, UnsupportedAudioFileException}
@@ -148,6 +149,7 @@ trait LwjglAudioProvider extends AudioProvider {
     )
 
     class Sound private[LwjglAudio] (buffer: SharedBuffer, loop: Int, rate: Float) extends AbstractSound {
+      StaticChecks.require(loop >= -1 && 0.5f <= rate && rate <= 2f)
       type PlayedSound = Playback
 
       private val ownedPlaybacks = mutable.Set.empty[Playback]
@@ -230,6 +232,7 @@ trait LwjglAudioProvider extends AudioProvider {
       private var source: Int = 0
       private var looping = false
       private var volume = 1f
+      StaticChecks.require(0f <= volume && volume <= 1f)
       private var disposed = false
       musics += this
 

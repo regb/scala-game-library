@@ -8,6 +8,7 @@ import scala.scalajs.js
 import scala.util.{Failure, Success}
 
 import sgl.util._
+import stainless.lang.StaticChecks
 
 trait Html5AudioProvider extends AudioProvider {
   this: Html5SystemProvider with Html5InputProvider with LoggingProvider =>
@@ -103,6 +104,7 @@ trait Html5AudioProvider extends AudioProvider {
     }
 
     class Html5Sound(pool: SoundTagPool, loop: Int = 0, rate: Float = 1f) extends AbstractSound {
+      StaticChecks.require(loop >= -1 && 0.5f <= rate && rate <= 2f)
 
       type PlayedSound = SoundTagInstance
       private val activeTags = scala.collection.mutable.Set.empty[SoundTagInstance]

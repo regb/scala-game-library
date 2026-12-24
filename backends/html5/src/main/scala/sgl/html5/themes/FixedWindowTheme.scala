@@ -3,6 +3,7 @@ package themes
 
 import org.scalajs.dom
 import dom.html
+import stainless.lang.StaticChecks
 
 /** The canvas has a fixed size in CSS pixels.
   *
@@ -22,6 +23,7 @@ trait FixedWindowTheme extends Theme {
 
   /** The canvas always use these (width,height) (in CSS pixels). */
   val frameSize: (Int, Int)
+  StaticChecks.require(0 < frameSize._1 && frameSize._1 <= 32768 && 0 < frameSize._2 && frameSize._2 <= 32768)
 
   /** Whether the theme styles the body and centers the canvas on the page. */
   val centerOnPage: Boolean = true

@@ -1,6 +1,7 @@
 package sgl.examples.gameobject.tabletop
 package core
 
+import stainless.lang.StaticChecks._
 import sgl.Input
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.render3d._
@@ -19,6 +20,7 @@ trait AbstractApp extends OpenGLGameObjectApp {
 
   protected val cameraPose: Transform3D = Transform3D.lookAt(Vec3(3.3f, 7.4f, 11.5f), Vec3(0f, -0.7f, 0.15f))
   protected val fieldOfView: Float = 43f.toRadians
+  require(0f < fieldOfView && fieldOfView < 3f)
 
   private object Tabletop extends Scene {
     override def load(context: GameContext)(using Scope): Unit = {
@@ -39,6 +41,7 @@ trait AbstractApp extends OpenGLGameObjectApp {
 
       // A lamp is a pedestal, a glowing bulb and a point light above it.
       def lamp(name: String, base: Vec3, color: Color, range: Float, intensity: Float): PointLight3D = {
+        require(range >= 0f && intensity >= 0f)
         val stand = context.spawn3D(name, Transform3D(position = base))
         context.spawn3D(s"$name pedestal", Transform3D(position = Vec3(0f, 0.29f, 0f), scale = Vec3(0.55f, 0.58f, 0.55f)))
           .attach(new MeshRenderer(_, box, trim)).childOf(stand)

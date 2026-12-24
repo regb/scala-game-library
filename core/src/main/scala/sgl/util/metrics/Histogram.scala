@@ -1,5 +1,7 @@
 package sgl.util.metrics
 
+import stainless.lang.StaticChecks
+
 class Histogram(_name: String, buckets: Array[Float]) extends Metrics(_name) {
 
   private val upperBounds = buckets.clone()
@@ -15,11 +17,13 @@ class Histogram(_name: String, buckets: Array[Float]) extends Metrics(_name) {
   // the last element being all the values larger that the last element of the
   // bucket.
   private val counts: Array[Int] = Array.fill(upperBounds.length + 1)(0)
+  StaticChecks.require(counts.length > 0 && counts.length - 1 == upperBounds.length)
   private var sum = 0f
   private var c = 0
 
   /** Add an observation to the histogram. */
   def observe(v: Float): Unit = {
+    StaticChecks.require(!v.isNaN)
     require(!v.isNaN, "Histogram observations cannot be NaN")
     c += 1
     sum += v
@@ -80,6 +84,7 @@ object Histogram {
     * intermediate deltas.
     */
   def linear(name: String, from: Float, to: Float, count: Int): Histogram = {
+    StaticChecks.require(from < to && 0 < count && count <= 1048576)
     require(count > 0, "Histogram bucket count must be positive")
     require(from < to, "Histogram lower bound must be less than upper bound")
     val delta: Float = (to - from) / count

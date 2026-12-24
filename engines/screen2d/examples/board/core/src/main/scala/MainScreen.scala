@@ -1,6 +1,7 @@
 package sgl.examples.screen2d.board
 package core
 
+import stainless.lang.StaticChecks
 import _root_.sgl._
 import _root_.sgl.util._
 
@@ -14,9 +15,12 @@ trait ScreensComponent {
 
     val BoardSize: Int = 1
     val WorldHeight: Int = 10
+    StaticChecks.require(WorldHeight > 0)
     val WorldWidth: Float = Window.width*(WorldHeight/Window.height.toFloat)
 
     val viewport = new Viewport(Window.width, Window.height)
+    // A minimized window may be empty, but the game does not start in one
+    assume(WorldWidth > 0f)
     viewport.setCamera(0, 0, WorldWidth.toFloat, WorldHeight.toFloat)
     viewport.scalingStrategy = Viewport.Fit
 

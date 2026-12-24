@@ -38,6 +38,9 @@ scala_test(
         "//backends/desktop-jvm-shared",
         "//backends/lwjgl-shared:sgl-lwjgl-shared",
         "//core:sgl-core",
+        "@maven//:org_lwjgl_lwjgl",
+        "@maven//:org_lwjgl_lwjgl_opengl",
+        "@maven//:org_lwjgl_lwjgl_stb",
         "@maven//:org_scalatest_scalatest_3",
     ],
 )

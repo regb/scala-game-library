@@ -7,6 +7,8 @@ import java.awt.Dimension
 import java.awt.Toolkit
 import java.awt
 
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
 import sgl.Insets
 import sgl.util.LoggingProvider
 
@@ -34,6 +36,8 @@ trait AWTWindowProvider extends WindowProvider {
     * to simulate a mobile display cutout, system bars, or gesture regions.
     */
   val SimulatedSafeAreaInsets: Option[(Int, Int, Int, Int)] = None
+  StaticChecks.require(SimulatedSafeAreaInsets.forall(insets => 0 <= insets._1 && insets._1 <= 1048576 && 0 <= insets._2 && insets._2 <= 1048576 &&
+    0 <= insets._3 && insets._3 <= 1048576 && 0 <= insets._4 && insets._4 <= 1048576))
 
   class ApplicationFrame(canvas: awt.Canvas) extends JFrame {
     
@@ -67,10 +71,22 @@ trait AWTWindowProvider extends WindowProvider {
   var gameCanvas: awt.Canvas = null
   var applicationFrame: ApplicationFrame = null
 
+  // AWT may resize the canvas at any time, on its own thread: the game sees the new size in the next frame.
+  private var windowWidth = 0
+  private var windowHeight = 0
+  StaticChecks.require(0 <= windowWidth && windowWidth <= 1048576)
+  StaticChecks.require(0 <= windowHeight && windowHeight <= 1048576)
+
+  @changesStable
+  private[awt] def updateWindowSize(): Unit = {
+    windowWidth = gameCanvas.getWidth
+    windowHeight = gameCanvas.getHeight
+  }
+
   class AWTWindow extends AbstractWindow {
 
-    override def width: Int = gameCanvas.getWidth
-    override def height: Int = gameCanvas.getHeight
+    override def width: Int = windowWidth
+    override def height: Int = windowHeight
 
     override def copyText(text: String): Unit =
       java.awt.Toolkit.getDefaultToolkit.getSystemClipboard.setContents(new java.awt.datatransfer.StringSelection(text), null)
@@ -84,6 +100,8 @@ trait AWTWindowProvider extends WindowProvider {
       case Some((left, top, right, bottom)) =>
         require(left >= 0 && top >= 0 && right >= 0 && bottom >= 0,
           "Simulated safe-area insets must be non-negative")
+        // Checked when it runs, as this depends on the window
+        StaticChecks.assume(left + right <= width && top + bottom <= height)
         require(left + right <= width && top + bottom <= height,
           "Simulated safe-area insets must fit within the AWT game window")
         Insets(left, top, right, bottom)
@@ -111,4 +129,5 @@ trait AWTWindowProvider extends WindowProvider {
   /** Override this if you want to force an arbitrary PPI. Typically it's useful for testing how your game will adapt
    *  to multiple screen densities, instead of testing on multiple platforms. */
   val ScreenForcePPI: scala.Option[Float] = None
+  StaticChecks.require(ScreenForcePPI.forall(ppi => 0f < ppi && ppi <= 100000f))
 }

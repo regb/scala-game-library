@@ -1,6 +1,8 @@
 package sgl
 package scene
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 import scala.collection.mutable.HashMap
 
 trait SceneGraphComponent {
@@ -26,6 +28,8 @@ trait SceneGraphComponent {
     * graphics and other platform features.
     */
   class SceneGraph(width: Int, height: Int, val viewport: Viewport) extends InputProcessor {
+    require(width >= 0)
+    require(height >= 0)
     // TODO: should width and height also be float? What do they mean exactly?
 
     /*
@@ -149,7 +153,7 @@ trait SceneGraphComponent {
       }
     }
 
-    def update(dt: Long): Unit = root.update(dt)
+    def update(dt: Long): Unit = { require(dt >= 0L); root.update(dt) }
   
     def render(canvas: Graphics.Canvas): Unit = {
       viewport.withViewport(canvas){
@@ -205,6 +209,8 @@ trait SceneGraphComponent {
   abstract class SceneNode(
     var x: Float, var y: Float, var width: Float, var height: Float
   ) {
+    require(width >= 0f)
+    require(height >= 0f)
 
     def right = x+width
     def bottom = y+height
@@ -240,7 +246,10 @@ trait SceneGraphComponent {
     //  scaleY *= scale
     //}
   
-    def update(dt: Long): Unit
+    def update(dt: Long): Unit = {
+      require(dt >= 0L)
+      AbstractMethodBody[Unit]()
+    }
 
     def render(canvas: Graphics.Canvas): Unit
   
@@ -335,6 +344,8 @@ trait SceneGraphComponent {
     * be rendered last (to end up on top).
     */
   class SceneGroup(_x: Float, _y: Float, w: Float, h: Float) extends SceneNode(_x, _y, w, h) {
+    require(w >= 0f)
+    require(h >= 0f)
   
     // Nodes are stored in reversed order to when they were added to the scene
     private var nodes: List[SceneNode] = List()

@@ -1,5 +1,9 @@
 package sgl
 
+import stainless.annotation._
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** Provide helpers for common graphics operations.
   *
   * This is designed as a separate module to the CanvasProvider,
@@ -46,6 +50,8 @@ private[sgl] trait GraphicsHelpersComponent {
         * fill the specified area.
         */
       def drawRepeatedBitmap(region: BitmapRegion, x: Float, y: Float, width: Float, height: Float): Unit = {
+        StaticChecks.require(0 <= region.x && 0 <= region.y && region.width > 0 && region.height > 0 && 0f <= width &&
+          width <= 1048576f && 0f <= height && height <= 1048576f)
         // We need to clip the drawing area because the drawBitmap does not provide
         // a way to control subpixel are in the bitmap space, which would be needed
         // to exactly map the image to the drawing region.
@@ -88,15 +94,19 @@ private[sgl] trait GraphicsHelpersComponent {
         * This will use the size of the bitmap region to draw as is (no scaling) in the canvas.
         */
       def drawBitmap(region: BitmapRegion, x: Float, y: Float): Unit = {
+        StaticChecks.require(0 <= region.x && 0 <= region.y && 0 <= region.width && 0 <= region.height)
         this.drawBitmap(region.bitmap, x, y, region.x, region.y, region.width, region.height)
       }
 
       /** Draw the region scaled by a factor s at the point (x,y) on the canvas.  */
       def drawBitmap(region: BitmapRegion, x: Float, y: Float, s: Float): Unit = {
+        StaticChecks.require(s >= 0f && 0 <= region.x && 0 <= region.y && 0 <= region.width && 0 <= region.height)
         this.drawBitmap(region.bitmap, x, y, region.x, region.y, region.width, region.height, s, 1f)
       }
 
       def drawBitmap(region: BitmapRegion, x: Float, y: Float, s: Float, alpha: Float): Unit = {
+        StaticChecks.require(0 <= region.x && 0 <= region.y && 0 <= region.width && 0 <= region.height && s >= 0f &&
+          0f <= alpha && alpha <= 1f)
         this.drawBitmap(region.bitmap, x, y, region.x, region.y, region.width, region.height, s, alpha)
       }
 
@@ -105,6 +115,8 @@ private[sgl] trait GraphicsHelpersComponent {
         * This will scale the bitmap region to fit the rectangle.
         */
       def drawBitmap(region: BitmapRegion, x: Float, y: Float, w: Float, h: Float, alpha: Float): Unit = {
+        StaticChecks.require(0 <= region.x && 0 <= region.y && 0 <= region.width && 0 <= region.height && w >= 0f && h >= 0f &&
+          0f <= alpha && alpha <= 1f)
         this.drawBitmap(region.bitmap, x, y, w, h, region.x, region.y, region.width, region.height, alpha)
       }
 
@@ -125,6 +137,8 @@ private[sgl] trait GraphicsHelpersComponent {
         minFontSize: Option[Int] = None,
         maxLines: Option[Int] = None
       ): TextLayout = {
+        StaticChecks.require(box.width > 0 && box.height >= 0 && maxLines.forall(_ > 0) && minFontSize.forall(n => 0 < n &&
+          n <= paint.font.size))
         require(box.width > 0, "Text box width must be greater than zero")
         require(box.height >= 0, "Text box height must not be negative")
         require(maxLines.forall(_ > 0), "maxLines must be greater than zero")
@@ -207,8 +221,13 @@ private[sgl] trait GraphicsHelpersComponent {
       * the entire bitmap
       */
     case class BitmapRegion(
-      val bitmap: Bitmap, val x: Int, val y: Int,
+      val bitmap: Bitmap,
+      val x: Int, val y: Int,
       val width: Int, val height: Int) extends Renderable {
+      StaticChecks.require(x >= 0)
+      StaticChecks.require(y >= 0)
+      StaticChecks.require(width >= 0)
+      StaticChecks.require(height >= 0)
 
       def render(canvas: Canvas): Unit = {
         canvas.drawBitmap(this, 0, 0)
@@ -232,7 +251,10 @@ private[sgl] trait GraphicsHelpersComponent {
         * Split the bitmap at the starting (x,y) position, extracting BitmapRegion of size
         * widthxheight, for nbColumns columns and nbRows rows.
         */
+      @extern // that the coordinates do not overflow is not proved
       def split(bitmap: Bitmap, x: Int, y: Int, width: Int, height: Int, nbColumns: Int, nbRows: Int): Array[BitmapRegion] = {
+        StaticChecks.require(0 <= x && 0 <= y && 0 <= width && 0 <= height && 0 <= nbColumns && nbColumns <= 4096 &&
+          0 <= nbRows && nbRows <= 4096)
         var cx = x
         var cy = y
         val result = new Array[BitmapRegion](nbColumns * nbRows)
@@ -245,7 +267,7 @@ private[sgl] trait GraphicsHelpersComponent {
           cy += height
         }
         result
-      }
+      }.ensuring(res => res.length == nbColumns * nbRows)
     }
 
     /** Stores (and render) a transformation of a BitmapRegion.
@@ -419,6 +441,8 @@ private[sgl] trait GraphicsHelpersComponent {
       frames: Array[F],
       var playMode: Animation.PlayMode = Animation.Normal
     ) {
+      StaticChecks.require(frameDuration > 0L)
+      StaticChecks.require(frames.length > 0)
 
       /*
        * An idea is that instead of a single frameDuration paramete we would have one frameDuration for
@@ -449,6 +473,7 @@ private[sgl] trait GraphicsHelpersComponent {
         * @param time the total elapsed time since the beginning of the animation.
         */
       def currentFrame(time: Long): F = {
+        StaticChecks.require(time >= 0)
         frames(currentFrameIndex(time))
       }
 
@@ -459,6 +484,7 @@ private[sgl] trait GraphicsHelpersComponent {
         * playing.
         */
       def currentFrameIndex(time: Long): Int = {
+        StaticChecks.require(time >= 0)
         val frameNumber: Int = ((time/frameDuration) % Int.MaxValue).toInt
         playMode match {
           case Animation.Normal =>
@@ -477,7 +503,7 @@ private[sgl] trait GraphicsHelpersComponent {
               frames.length - (index % frames.size) - 1
             }
         }
-      }
+      }.ensuring(res => 0 <= res && res < frames.size)
 
       /** If a single run (no loop) of the animation is finished. */
       def isFinished(time: Long): Boolean = time > animationDuration
@@ -532,6 +558,7 @@ private[sgl] trait GraphicsHelpersComponent {
         * The frameDuration is computed by dividing the total by the number of frames.
         */
       def fromTotalDuration[F](totalDuration: Long, frames: Array[F], playMode: Animation.PlayMode): Animation[F] = {
+        StaticChecks.require(frames.size > 0 && totalDuration >= frames.size)
         new Animation(totalDuration/frames.length, frames, playMode)
       }
     }

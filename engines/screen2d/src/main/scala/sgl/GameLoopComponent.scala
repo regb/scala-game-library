@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.lang.StaticChecks._
+
 import util._
 
 /** Definitions related to the Game Loop.
@@ -27,9 +29,13 @@ trait GameLoopComponent {
     * an arbitrary speed for the setInterval.
     */
   val TargetFps: Option[Int] = Some(30)
+  require(TargetFps.forall(_ > 0))
 
   // Convert an FPS to its corresponding frame period in in milliseconds.
-  def framePeriod(fps: Int): Long = (1000.0 / fps.toDouble).toLong
+  def framePeriod(fps: Int): Long = {
+    require(fps > 0)
+    (1000.0 / fps.toDouble).toLong
+  }.ensuring(period => period >= 0L)
 
   /** Configure a maximum delta time (in ms) that the game loop will handle.
     *
@@ -53,6 +59,7 @@ trait GameLoopComponent {
     * accepting the frame dropped, but not losing actual data.
     */
   val MaxLoopStepDelta: Option[Long] = None
+  require(MaxLoopStepDelta.forall(_ > 0L))
 
   /** Interface to hook into the game loop
     *
@@ -108,6 +115,7 @@ trait GameLoopComponent {
   
   //this core loop step seems to be common to all platforms
   def gameLoopStep(dt: Long, canvas: Graphics.Canvas): Unit = {
+    require(dt >= 0L)
     gameLoopListener.onStepStart()
 
     val rdt = MaxLoopStepDelta.map(m => dt min m).getOrElse(dt)

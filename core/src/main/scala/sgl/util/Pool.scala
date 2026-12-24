@@ -1,5 +1,7 @@
 package sgl.util
 
+import stainless.lang.StaticChecks._
+
 import scala.collection.mutable.Queue
 
 /** Object pool utility.
@@ -12,6 +14,7 @@ import scala.collection.mutable.Queue
  * use.
  */
 class Pool[T](create: () => T, size: Int) {
+  require(size >= 0)
   private val pool: Queue[T] = Queue.fill(size)(create())
 
   def acquire(): T = {

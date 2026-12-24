@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.annotation._
+
 /** Provides a local save for the game progress.
   *
   * This is an abstraction over a local persistence system,
@@ -19,6 +21,7 @@ trait AbstractSave {
   //can be easily defined with put/get primitives, but concrete
   //save implementations could override with a more "efficient" implementation
   //(typically, only using one disk operation instead of read+write)
+  @pure
   def getIntOrElse(name: String, default: Int): Int = getInt(name).getOrElse(default)
 
   /** always increment the corresponding int value.
@@ -40,6 +43,7 @@ trait AbstractSave {
 
   def putLong(name: String, value: Long): Unit
   def getLong(name: String): Option[Long]
+  @pure
   def getLongOrElse(name: String, default: Long): Long = getLong(name).getOrElse(default)
   def incLong(name: String, increment: Long = 1): Long = {
     val current = getLongOrElse(name, 0)
@@ -50,10 +54,12 @@ trait AbstractSave {
 
   def putBoolean(name: String, value: Boolean): Unit
   def getBoolean(name: String): Option[Boolean]
+  @pure
   def getBooleanOrElse(name: String, default: Boolean): Boolean = getBoolean(name).getOrElse(default)
 
   def putString(name: String, value: String): Unit
   def getString(name: String): Option[String]
+  @pure
   def getStringOrElse(name: String, default: String): String = getString(name).getOrElse(default)
 }
 

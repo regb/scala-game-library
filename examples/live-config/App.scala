@@ -1,6 +1,8 @@
 package sgl.examples.liveconfig
 package core
 
+import stainless.annotation._
+
 import sgl.dev.{ConfigCodec, LiveConfig, SettingsAsset}
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.extras.{TextOverlay, TextOverlayModule}
@@ -27,9 +29,13 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
   /** Settings, with the defaults used when the file does not name them. */
   final class Tuning {
     val config = new LiveConfig
+    @extern // the preconditions depend on the registered values
     val speed = config.register("hero.speed", 120.0, ConfigCodec.double, (v: Double) => v >= 0 && v <= 2000)
+    @extern
     val size = config.register("hero.size", 64.0, ConfigCodec.double, (v: Double) => v >= 4 && v <= 400)
+    @extern
     val background = config.register("background", Color(0.06f, 0.09f, 0.16f, 1f), Tuning.color)
+    @extern
     val title = config.register("title", "HOT RELOAD", ConfigCodec.string)
   }
   object Tuning {

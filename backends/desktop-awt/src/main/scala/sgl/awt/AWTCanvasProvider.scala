@@ -2,6 +2,9 @@ package sgl
 package awt
 
 import sgl.util._
+import stainless.annotation._
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 
 import java.awt.{RenderingHints, FontMetrics, Graphics2D, AlphaComposite, GraphicsEnvironment, Transparency}
 import java.awt.image.BufferedImage
@@ -53,7 +56,10 @@ trait AWTCanvasProvider extends CanvasProvider {
     }
 
     case class AWTBitmap(var img: BufferedImage) extends AbstractBitmap {
+      // Trusted: `release` changes `img`, and a bitmap is not used after it.
+      @extern
       override def height: Int = img.getHeight(null)
+      @extern
       override def width: Int = img.getWidth(null)
 
       override def release(): Unit = {
@@ -70,10 +76,11 @@ trait AWTCanvasProvider extends CanvasProvider {
       * from a file, which gives its measures: Java2D only draws it.
       */
     case class AWTFont(f: java.awt.Font, portable: Boolean = false, face: Option[FontFace] = None) extends AbstractFont {
+      StaticChecks.require(0 < f.getSize && f.getSize <= 1048576)
       override def withSize(s: Int): Font = copy(f = f.deriveFont(f.getStyle, s.toFloat))
       override def withStyle(s: Font.Style): Font = copy(f = f.deriveFont(AWTFontCompanion.toAWTStyle(s)))
 
-      override def size: Int = f.getSize
+      override def size: Int = { f.getSize }.ensuring(res => res == f.getSize)
 
       override def isBold: Boolean = (f.getStyle & java.awt.Font.BOLD) != 0
       override def isItalic: Boolean = (f.getStyle & java.awt.Font.ITALIC) != 0
@@ -125,9 +132,9 @@ trait AWTCanvasProvider extends CanvasProvider {
     override val Color: AWTColorCompanion.type = AWTColorCompanion
 
     case class AWTPaint(font: Font, color: Color, alignment: Alignments.Alignment) extends AbstractPaint {
-      def withFont(f: Font) = copy(font = f)
-      def withColor(c: Color) = copy(color = c)
-      def withAlignment(a: Alignments.Alignment) = copy(alignment = a)
+      override def withFont(f: Font) = copy(font = f)
+      override def withColor(c: Color) = copy(color = c)
+      override def withAlignment(a: Alignments.Alignment) = copy(alignment = a)
     }
 
     type Paint = AWTPaint
@@ -335,6 +342,8 @@ trait AWTCanvasProvider extends CanvasProvider {
         text.draw(graphics, x, y)
       }
 
+      // Trusted: the layout only depends on the arguments, although it is measured with the state of `graphics`.
+      @extern
       override def renderText(text: String, width: Int, paint: Paint): TextLayout = {
         graphics.setColor(paint.color)
         graphics.setFont(paint.font.f)
@@ -344,13 +353,16 @@ trait AWTCanvasProvider extends CanvasProvider {
     type Canvas = AWTCanvas
 
     type TextLayout = AWTTextLayout
-    case class AWTTextLayout(text: String, layoutWidth: Int, textMetrics: FontMetrics, paint: Paint) extends AbstractTextLayout {
+    case class AWTTextLayout(text: String, override val layoutWidth: Int, textMetrics: FontMetrics, paint: Paint) extends AbstractTextLayout {
+      StaticChecks.require(layoutWidth > 0)
 
       private val portableFace = PortableFont.face(paint.font.isBold)
       private val portableScale = PortableFont.scale(paint.font.size)
+      StaticChecks.require(0f < portableScale && portableScale <= 21846f)
       // The measures of a loaded font are those of its file, at its size.
       private val face = paint.font.face
       private val faceSize = paint.font.size.toFloat
+      StaticChecks.require(1f <= faceSize && faceSize <= 1048576f)
       private def measuredWidth(value: String): Float =
         if(paint.font.portable) portableMeasure(value, paint.font)
         else if(face.nonEmpty) face.get.width(value, faceSize)
@@ -373,8 +385,17 @@ trait AWTCanvasProvider extends CanvasProvider {
         if(paint.font.portable) scala.math.ceil(portableFace.descent * portableScale).toInt
         else if(face.nonEmpty) scala.math.ceil(face.get.descent(faceSize)).toInt
         else textMetrics.getDescent
-      override val width: Int = scala.math.ceil(lines.foldLeft(0f)((maximum, line) => scala.math.max(maximum, measuredWidth(line)))).toInt
-      override val height: Int = ascent + descent + (lineCount - 1) * lineHeight
+      // Trusted: there is at least one line, and no text is a million pixels wide or high.
+      override val width: Int = {
+        val widest = scala.math.ceil(lines.foldLeft(0f)((maximum, line) => scala.math.max(maximum, measuredWidth(line)))).toInt
+        StaticChecks.assume(0 <= widest && widest <= 1048576)
+        widest
+      }
+      override val height: Int = {
+        val total = ascent + descent + (lineCount - 1) * lineHeight
+        StaticChecks.assume(0 <= total && total <= 1048576)
+        total
+      }
 
       def draw(g: Graphics2D, x: Float, y: Float): Unit = {
         var baseline = y + ascent

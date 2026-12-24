@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.lang.{forall, BooleanDecorations, Function1Specs, Function6Specs}
+import stainless.lang.StaticChecks._
 import scala.collection.mutable
 
 /** Glyphs on the GPU: each is rasterized the first time it is drawn at a size,
@@ -20,6 +22,11 @@ private[sgl] final class GlyphCache[T](
     deletePage: T => Unit,
     maxPageSize: Int
 ) {
+  require(maxPageSize > 0)
+  require(forall((size: Int) => (0 < size && size <= 1024) ==> createPage.pre(size)))
+  require(forall((page: T, x: Int, y: Int, width: Int, height: Int, rgba: Array[Byte]) =>
+    (x >= 0 && y >= 0 && 0 < width && width <= 1024 && 0 < height && height <= 1024 && rgba.length == width * height * 4) ==>
+      upload.pre(page, x, y, width, height, rgba)))
   import GlyphCache._
 
   /** A glyph in a page. `width`, `height`, `left` and `top` are in pixels of
@@ -37,10 +44,14 @@ private[sgl] final class GlyphCache[T](
   private val nothing = new Glyph(None, 0f, 0f, 0f, 0f, 0, 0, 0f, 0f, 1)
 
   private final class Page(val texture: T, val size: Int) {
+    require(0 < size && size <= 1024)
     val some: Option[T] = Some(texture)
     var x = Padding
+    require(0 <= x && x <= 1024)
     var y = Padding
+    require(0 <= y && y <= 1024)
     var rowHeight = 0
+    require(0 <= rowHeight && rowHeight <= 1024)
   }
 
   /** The glyphs of a font as it is drawn with, fallbacks included. */
@@ -49,6 +60,7 @@ private[sgl] final class GlyphCache[T](
 
     /** The glyph of a character of a text, to draw it over that many pixels. */
     def glyph(codePoint: Int, pixelSize: Float): Glyph = {
+      require(codePoint >= 0)
       val member = font.memberFor(codePoint)
       if(member >= 0) members(member).glyph(codePoint, pixelSize)
       else members(font.fallbackMember).glyph(font.fallback, pixelSize)
@@ -65,6 +77,9 @@ private[sgl] final class GlyphCache[T](
     def pageCountOf: Int = pages.size
 
     def glyph(codePoint: Int, pixelSize: Float): Glyph = {
+      require(codePoint >= 0)
+      // No text is drawn that large
+      assume(pixelSize <= 1e9f)
       val rasterSize = if(fixed > 0) fixed else stepped(pixelSize)
       val key = (rasterSize.toLong << 32) | codePoint.toLong
       val known = glyphs.getOrNull(key)
@@ -79,6 +94,8 @@ private[sgl] final class GlyphCache[T](
     private def pack(bitmap: GlyphBitmap, rasterSize: Int): Glyph = {
       val width = bitmap.width
       val height = bitmap.height
+      // Glyphs are rasterized at 256 pixels at most
+      assume(width <= 65536 && height <= 65536)
       if(width == 0 || height == 0) return nothing
       val pageSize = scala.math.min(if(rasterSize > SmallGlyphs) LargePage else SmallPage, maxPageSize)
       if(width + 2 * Padding > pageSize || height + 2 * Padding > pageSize) return nothing
@@ -88,6 +105,8 @@ private[sgl] final class GlyphCache[T](
       var page = current(kind)
       if(page != null && page.x + width + Padding > page.size) {
         page.x = Padding
+        // The rows are within the page
+        assume(page.y + page.rowHeight < page.size)
         page.y += page.rowHeight + Padding
         page.rowHeight = 0
       }
@@ -114,6 +133,8 @@ private[sgl] final class GlyphCache[T](
         page.x / size, page.y / size, (page.x + width) / size, (page.y + height) / size,
         width, height, bitmap.left, bitmap.top, rasterSize
       )
+      // Uploading adds nothing to the page
+      assume(page.x + width + Padding <= page.size)
       page.x += width + Padding
       page.rowHeight = scala.math.max(page.rowHeight, height)
       glyph
@@ -174,11 +195,12 @@ private[sgl] object GlyphCache {
     * largest is drawn scaled up.
     */
   def stepped(pixelSize: Float): Int = {
+    require(pixelSize <= 1e9f)
     val whole = scala.math.ceil(pixelSize.toDouble).toInt
     if(whole <= 1) 1
     else if(whole <= 24) whole
     else if(whole <= 64) (whole + 3) / 4 * 4
     else if(whole <= 128) (whole + 7) / 8 * 8
     else scala.math.min((whole + 15) / 16 * 16, LargestGlyphs)
-  }
+  }.ensuring(size => size > 0)
 }

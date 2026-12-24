@@ -3,6 +3,8 @@ package html5
 
 import sgl.util._
 import themes._
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
 
 import scala.scalajs.js
 import js.annotation.JSExport
@@ -16,6 +18,7 @@ trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with H
   this: Application with LoggingProvider =>
 
   val TargetFps: Option[Int] = Some(30)
+  StaticChecks.require(TargetFps.forall(fps => fps > 0))
   val theme: Theme
 
   private var currentFrameCanvas: Option[Graphics.Canvas] = None
@@ -65,6 +68,7 @@ trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with H
   def prepareCanvas(canvas: html.Canvas): Unit = themes.CanvasLayout.prepare(canvas, theme)
 
   @JSExport
+  @changesStable
   def run(canvas: html.Canvas): Unit = {
     if(loopRunning || applicationDisposed) throw new IllegalStateException("HTML5 application can only be run once")
     loopRunning = true
@@ -110,6 +114,7 @@ trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with H
 
   private val Html5MaxLoopStepDelta: Option[Long] = Some(1000L)
 
+  @changesStable
   def startGameLoop(): Unit = {
 
     val canvas: Graphics.Canvas = Graphics.Html5Canvas(htmlCanvas)
@@ -121,9 +126,13 @@ trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with H
     create()
 
     var lastTime: Option[Double] = None
+    StaticChecks.require(lastTime.forall(time => 0.0 <= time && time <= 1.0e16))
     def frameCode(now: Double): Unit = {
       if(!loopRunning) return
-      val elapsedMillis = now - lastTime.getOrElse(now)
+      // Trusted: browsers give a time in milliseconds
+      StaticChecks.assume(0.0 <= now && now <= 1.0e16)
+      // The clock of the computer, which the fallback reads, may be set back.
+      val elapsedMillis = scala.math.max(0.0, now - lastTime.getOrElse(now))
       val shouldRender = !requestAnimationFrameSupported || lastTime.isEmpty || targetFramePeriod.forall(period => elapsedMillis >= period.toDouble)
       if(shouldRender) {
         val cappedMillis = Html5MaxLoopStepDelta.map(m => elapsedMillis min m.toDouble).getOrElse(elapsedMillis)
@@ -159,6 +168,7 @@ trait Html5CanvasApp extends Html5WindowProvider with Html5SystemProvider with H
   override protected def onHtml5WindowFocus(): Unit = resume()
 
   @JSExport
+  @changesStable
   def stop(): Unit = {
     if(applicationDisposed) return
     loopRunning = false

@@ -1,6 +1,8 @@
 package sgl.examples.gameobject.asteroids
 package core
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 import sgl._
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.extras._
@@ -44,6 +46,7 @@ final class Velocity(obj: TypedObject[Spatial2D], var value: Vec2) extends Compo
   override def update(context: GameContext)(using Scope): Unit = {
     val dt = context.dt
     val p = spatial.local.position + value * dt
+    assume(p.x == p.x && p.y == p.y) // no velocity is infinite
     spatial.local = spatial.local.copy(position = Velocity.wrap(p))
   }
 }
@@ -53,10 +56,11 @@ object Velocity {
 
 
   def wrap(p: Vec2): Vec2 = {
+    StaticChecks.require(p.x == p.x && p.y == p.y) // not NaN
     val x = if(p.x < -HalfWidth) HalfWidth else if(p.x > HalfWidth) -HalfWidth else p.x
     val y = if(p.y < -HalfHeight) HalfHeight else if(p.y > HalfHeight) -HalfHeight else p.y
     Vec2(x, y)
-  }
+  }.ensuring(res => -HalfWidth <= res.x && res.x <= HalfWidth && -HalfHeight <= res.y && res.y <= HalfHeight)
 }
 
 final class Lifetime(override val owner: GameObject, var seconds: Double) extends Component with Updatable {
@@ -67,6 +71,7 @@ final class Lifetime(override val owner: GameObject, var seconds: Double) extend
 }
 
 final class Collider(obj: TypedObject[Spatial2D], var radius: Float) extends ComponentOf(obj) {
+  StaticChecks.require(radius >= 0f)
   private val spatial = obj.spatial
 
   def overlaps(other: Collider): Boolean = {
@@ -81,6 +86,7 @@ final class Player(obj: TypedObject[Spatial2D & Velocity & Collider]) extends Co
   private val spatial = obj.spatial
   private val velocity = obj.get[Velocity]
   private var fireCooldown = 0f
+  StaticChecks.require(0f <= fireCooldown && fireCooldown <= 1f)
 
   override def update(context: GameContext)(using Scope): Unit = {
     val dt = context.dt
@@ -126,7 +132,12 @@ final class Bullet(obj: TypedObject[Collider]) extends ComponentOf(obj) {
 
 final case class AsteroidRandom(random: sgl.util.RandomProvider#Random)
 
-final class ScoreState(override val owner: GameObject, var score: Int = 0, var highScore: Int = 0) extends Component
+final class ScoreState(override val owner: GameObject, 
+    var score: Int = 0,
+    var highScore: Int = 0) extends Component {
+  StaticChecks.require(score >= 0)
+  StaticChecks.require(highScore >= 0)
+}
 
 final class ScoreHud(obj: TypedObject[TextOverlay]) extends ComponentOf(obj) with Updatable {
   private val overlay = obj.get[TextOverlay]
@@ -194,7 +205,9 @@ object CollisionSystem extends GameSystem {
         bullet.destroy()
         asteroid.destroy()
         val score = context.world.requireSingle[ScoreState]
-        score.score += 100
+        val points = score.score
+        assume(points <= Int.MaxValue - 100)
+        score.score = points + 100
         score.highScore = score.highScore max score.score
         AsteroidSpawner.spawn(context.world, nextAsteroidId)
         nextAsteroidId += 1

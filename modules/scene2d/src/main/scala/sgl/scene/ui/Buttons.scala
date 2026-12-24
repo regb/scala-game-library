@@ -2,13 +2,18 @@ package sgl
 package scene
 package ui
 
+import stainless.lang.StaticChecks._
+
 trait ButtonsComponent {
   this: CanvasProvider with WindowProvider with SystemProvider with ViewportComponent with SceneComponent =>
 
   import Graphics._
 
-  abstract class Button(_x: Float, _y: Float, _width: Float, _height: Float)
+  abstract class Button(_x: Float, _y: Float,
+    _width: Float, _height: Float)
     extends SceneNode(_x, _y, _width, _height) {
+    require(_width >= 0f)
+    require(_height >= 0f)
 
     private var pressed: Boolean = false
 
@@ -63,6 +68,7 @@ trait ButtonsComponent {
     val textPaint = defaultPaint.withColor(textColor)
 
     def drawBox(canvas: Canvas, x: Float, y: Float, width: Float, height: Float): Unit = {
+      require(width >= 0f && height >= 0f)
       canvas.drawRect(x, y, width, height, fillPaint)
       canvas.drawLine(x, y, x+width, y, borderPaint)
       canvas.drawLine(x+width, y, x+width, y+height, borderPaint)
@@ -72,8 +78,12 @@ trait ButtonsComponent {
 
   }
 
-  class TextButton(_x: Float, _y: Float, _width: Float, _height: Float, label: String, regularTheme: ButtonTheme, pressedTheme: ButtonTheme)
+  class TextButton(_x: Float, _y: Float,
+    _width: Float, _height: Float,
+    label: String, regularTheme: ButtonTheme, pressedTheme: ButtonTheme)
     extends Button(_x, _y, _width, _height) {
+    require(_width >= 0f)
+    require(_height >= 0f)
 
     // The verticalPadding is there to handle the location where we should draw
     // the label. As the drawString renders a string from the bottom left, and

@@ -1,5 +1,10 @@
 package sgl.engine.gameobject.render2d
 
+import stainless.annotation._
+import stainless.annotation.contracts.immediate
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
+
 import sgl.{FontFace, TextWrapping}
 import sgl.engine.gameobject.Color
 import sgl.geometry.Vec2
@@ -40,13 +45,16 @@ object Render2D {
   */
 trait Painter2D {
   /** Position of the active 2D camera, in world units. */
+  @pure
   def camera: Vec2
 
   /** Size of what the camera shows, in world units. */
-  def viewport: Vec2
+  @pure
+  def viewport: Vec2 = { AbstractMethodBody[Vec2]() }.ensuring(size => size.x >= 0f && size.y >= 0f)
 
   /** Size of the screen, in pixels. */
-  def screenSize: Vec2
+  @pure
+  def screenSize: Vec2 = { AbstractMethodBody[Vec2]() }.ensuring(size => size.x >= 0f && size.y >= 0f)
 
   def triangle(a: Vec2, b: Vec2, c: Vec2, color: Color): Unit
 
@@ -69,20 +77,26 @@ trait Painter2D {
   /** Only shows what `body` draws inside of a rectangle, along the axes of the
     * screen. Clips within clips show what is inside of all of them.
     */
+  @immediate
   def clip(position: Vec2, size: Vec2)(body: => Unit): Unit
 
   /** One line of text in the font built into SGL, `position` being the top
     * left of its line box. `size` is the font size, in the units of the
     * drawing. See [[Text2D]] to measure or wrap text.
     */
-  def text(value: String, position: Vec2, size: Float, color: Color = Color.White, bold: Boolean = false): Unit =
+  def text(value: String, position: Vec2, size: Float, color: Color = Color.White, bold: Boolean = false): Unit = {
+    require(size >= 0f)
     text(value, position, size, color, FontFace.default(bold))
+  }
 
   /** One line of text in a font, such as one loaded with `Renderer.loadFont`.
     * Glyphs are made for the pixels the text covers, so it is sharp at any
     * size. In a drawing that is kept, they are made for a unit being a pixel.
     */
-  def text(value: String, position: Vec2, size: Float, color: Color, font: FontFace): Unit
+  def text(value: String, position: Vec2, size: Float, color: Color, font: FontFace): Unit = {
+    require(size >= 0f)
+    AbstractMethodBody[Unit]()
+  }
 
   /** A textured rectangle of that size around a center, turned by `rotation`
     * radians: what most drawings of a game are. Unlike [[image]] it allocates
@@ -97,7 +111,10 @@ trait Painter2D {
   ): Unit
 
   /** A filled rectangle from its top left corner, allocating nothing. */
-  def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit
+  def rect(x: Float, y: Float, width: Float, height: Float, color: Color): Unit = {
+    require(width >= 0f && height >= 0f)
+    AbstractMethodBody[Unit]()
+  }
 
   /** A rectangle from its top left corner, filled with a color for each of its
     * corners, between which they are blended: a gradient. It allocates nothing.
@@ -105,7 +122,10 @@ trait Painter2D {
   def gradient(
       x: Float, y: Float, width: Float, height: Float,
       topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color
-  ): Unit
+  ): Unit = {
+    require(width >= 0f && height >= 0f)
+    AbstractMethodBody[Unit]()
+  }
 
   /** A textured rectangle from its top left corner, with a color for each of
     * its corners, between which they are blended: shades, gradients, and edges
@@ -119,14 +139,19 @@ trait Painter2D {
   ): Unit
 
   /** A line of some thickness. */
-  def line(x0: Float, y0: Float, x1: Float, y1: Float, thickness: Float, color: Color): Unit
+  def line(x0: Float, y0: Float, x1: Float, y1: Float, thickness: Float, color: Color): Unit = {
+    require(thickness >= 0f)
+    AbstractMethodBody[Unit]()
+  }
 
   /** Adds what `draw` paints to what is below, instead of covering it: for
     * light, sparks and glows. Additive drawings share draw calls with others.
     */
+  @immediate
   def additive(draw: => Unit): Unit
 
   /** Runs what `draw` paints through an effect, with four numbers for it. */
+  @immediate
   def effect(effect: Effect2D, a: Float = 0f, b: Float = 0f, c: Float = 0f, d: Float = 0f)(draw: => Unit): Unit
 
   /** Draws what was baked, scaled, then moved by an offset, and multiplied by a
@@ -150,7 +175,10 @@ final class Effect2D private[gameobject] () {
   * the screen, such as an interface, stay sharp. A world with 3D drawings does
   * not glow.
   */
-final case class Bloom(intensity: Float, threshold: Float = 0.75f)
+final case class Bloom(intensity: Float, threshold: Float = 0.75f) {
+  require(intensity >= 0f)
+  require(threshold >= 0f)
+}
 
 /** A drawing that stays on the GPU: painted once, then drawn as it is for
   * little more than the cost of one draw call, however much there is to it.
@@ -176,18 +204,34 @@ final class Baked2D private[gameobject] (private[gameobject] val draw: Painter2D
   * font, they are those of the font built into SGL.
   */
 object Text2D {
-  def width(value: String, size: Float, bold: Boolean = false): Float = width(value, size, FontFace.default(bold))
-  def width(value: String, size: Float, font: FontFace): Float = font.width(value, size)
+  def width(value: String, size: Float, bold: Boolean = false): Float = {
+    require(size >= 0f && size <= Float.MaxValue)
+    width(value, size, FontFace.default(bold))
+  }.ensuring(width => width >= 0f)
+  def width(value: String, size: Float, font: FontFace): Float = {
+    require(size >= 0f && size <= Float.MaxValue)
+    font.width(value, size)
+  }.ensuring(width => width >= 0f)
 
   /** From the top of a line to the top of the next one. */
-  def lineHeight(size: Float, bold: Boolean = false): Float = lineHeight(size, FontFace.default(bold))
-  def lineHeight(size: Float, font: FontFace): Float = font.lineHeight(size)
+  def lineHeight(size: Float, bold: Boolean = false): Float = {
+    require(size >= 0f && size <= Float.MaxValue)
+    lineHeight(size, FontFace.default(bold))
+  }.ensuring(height => height >= 0f)
+  def lineHeight(size: Float, font: FontFace): Float = {
+    require(size >= 0f && size <= Float.MaxValue)
+    font.lineHeight(size)
+  }.ensuring(height => height >= 0f)
 
   /** The lines of a text that has to fit in a width. Breaks between words when
     * it can, and where the text has line breaks.
     */
-  def wrap(value: String, maxWidth: Float, size: Float, bold: Boolean = false): Vector[String] =
+  def wrap(value: String, maxWidth: Float, size: Float, bold: Boolean = false): Vector[String] = {
+    require(maxWidth > 0f && size >= 0f && size <= Float.MaxValue)
     wrap(value, maxWidth, size, FontFace.default(bold))
-  def wrap(value: String, maxWidth: Float, size: Float, font: FontFace): Vector[String] =
+  }
+  def wrap(value: String, maxWidth: Float, size: Float, font: FontFace): Vector[String] = {
+    require(maxWidth > 0f && size >= 0f && size <= Float.MaxValue)
     TextWrapping.wrap(value, maxWidth, font.width(_, size)).lines.map(_.replaceAll("\\s+$", ""))
+  }
 }

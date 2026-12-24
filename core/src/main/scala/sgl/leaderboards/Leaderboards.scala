@@ -1,6 +1,9 @@
 package sgl
 package leaderboards
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
+
 /** Online leaderboards, such as Google Play Games Services.
   *
   * Games get an implementation from their platform wiring (for example
@@ -47,7 +50,10 @@ abstract class AbstractLeaderboards {
   /** Loads the best entries (up to `maxResults`, at most 25 on Play Games).
     * Calls back with Left(reason) when the request fails. */
   def loadTopScores(leaderboardId: String, span: LeaderboardSpan, maxResults: Int,
-                    onResult: Either[String, Seq[LeaderboardEntry]] => Unit): Unit
+                    onResult: Either[String, Seq[LeaderboardEntry]] => Unit): Unit = {
+    require(maxResults > 0)
+    AbstractMethodBody[Unit]()
+  }
 
   /** Opens the service's own leaderboard screen, if it has one. Returns
     * false when it cannot (not available, or not signed in). */

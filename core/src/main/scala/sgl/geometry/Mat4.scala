@@ -1,6 +1,9 @@
 package sgl.geometry
 
+import stainless.lang.StaticChecks._
+
 final case class Mat4(values: Array[Float]) {
+  require(values.length == 16)
   def *(that: Mat4): Mat4 = Mat4.multiply(this, that)
 
   /** The matrix undoing this one. A camera's view matrix is the inverse of

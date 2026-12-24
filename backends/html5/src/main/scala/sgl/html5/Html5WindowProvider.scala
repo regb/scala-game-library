@@ -4,6 +4,7 @@ package html5
 import org.scalajs.dom
 
 import sgl.util.{DefaultLoader, Loader}
+import stainless.annotation.extern
 
 import scala.scalajs.js
 
@@ -17,11 +18,17 @@ trait Html5WindowProvider extends WindowProvider {
   def htmlCanvas: dom.html.Canvas
 
   class Html5Window extends AbstractWindow {
+    // Trusted: the canvas of the game is only resized between two frames, when the browser tells of a new size.
+    @extern
     override def width: Int = htmlCanvas.width
+    @extern
     override def height: Int = htmlCanvas.height
 
     private def document = js.Dynamic.global.document
+    // Trusted: a browser runs a frame to its end before it changes these.
+    @extern
     override def canFullscreen: Boolean = !js.isUndefined(document.fullscreenEnabled) && document.fullscreenEnabled.asInstanceOf[Boolean]
+    @extern
     override def isFullscreen: Boolean = !js.isUndefined(document.fullscreenElement) && document.fullscreenElement != null
     override def setFullscreen(fullscreen: Boolean): Unit = if(canFullscreen && fullscreen != isFullscreen) {
       // The page rather than the canvas, whose size is up to the theme.

@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.annotation.contracts.stable
+import stainless.lang.StaticChecks._
 import scala.collection.mutable.HashMap
 
 trait InputConfigurationListener {
@@ -168,6 +170,7 @@ object Input {
   }
 
   private val keyStates = new HashMap[Keys.Key, Boolean]
+  @stable
   def isKeyPressed(key: Keys.Key): Boolean = {
     keyStates.getOrElse(key, false)
   }
@@ -177,7 +180,9 @@ object Input {
   private val touchPressedX: Array[Int] = Array.fill(10)(0)
   private val touchPressedY: Array[Int] = Array.fill(10)(0)
 
+  @stable
   def isTouched(p: Int = 0): Boolean = {
+    require(0 <= p && p < 10)
     touchPressed(p)
   }
 
@@ -187,7 +192,9 @@ object Input {
     * If the pointer was lifted, this will be the last known when it was lifted.
     * If it never touched, or if there's no touch pointer, this will be 0.
     */
+  @stable
   def touchX(p: Int = 0): Int = {
+    require(0 <= p && p < 10)
     touchPressedX(p)
   }
 
@@ -197,7 +204,9 @@ object Input {
     * If the pointer was lifted, this will be the last known when it was lifted.
     * If it never touched, or if there's no touch pointer, this will be 0.
     */
+  @stable
   def touchY(p: Int = 0): Int = {
+    require(0 <= p && p < 10)
     touchPressedY(p)
   }
 
@@ -206,23 +215,28 @@ object Input {
   private var _mouseY = 0
 
   /** Whether the left button, the one that points, is down. */
+  @stable
   def isMousePressed: Boolean = isMousePressed(MouseButtons.Left)
 
   /** Whether a button of the mouse is down. */
+  @stable
   def isMousePressed(button: MouseButtons.MouseButton): Boolean = pressedMouseButtons.contains(button)
   /** Return the current x-coordinate for the mouse. Default to 0 if no mouse or
    *  no position detected yet
    */
+  @stable
   def mouseX: Int = {
     _mouseX
   }
   /** Return the current y-coordinate for the mouse. Default to 0 if no mouse or
    *  no position detected yet
    */
+  @stable
   def mouseY: Int = {
     _mouseY
   }
   /** Whether the left button of the mouse or the first touch is down. */
+  @stable
   def isPointerPressed: Boolean = isTouched(0) || isMousePressed
 
   /*

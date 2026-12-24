@@ -3,6 +3,7 @@ package sgl.lwjgl
 import sgl.{DesktopSystemProvider, OpenGLProvider}
 import sgl.assets.{DrawableAsset, RawImageAsset, TextureFilter}
 import sgl.util.{DefaultLoader, Loader}
+import stainless.lang.StaticChecks
 
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.{GL11C, GL13C, GL14C, GL15C, GL20C, GL30C}
@@ -121,12 +122,14 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
     override def bufferDataFloat(target: Int, data: Array[Float], usage: Int): Unit = GL15C.glBufferData(target, data, usage)
 
     // Off the heap, and kept from one upload to the next.
-    private var uploadBuffer = org.lwjgl.BufferUtils.createFloatBuffer(0)
+    private var uploadBuffer = BufferUtils.createFloatBuffer(0)
     override def bufferDataFloat(target: Int, data: Array[Float], length: Int, usage: Int): Unit = {
-      if(uploadBuffer.capacity < length) uploadBuffer = org.lwjgl.BufferUtils.createFloatBuffer(math.max(length, uploadBuffer.capacity * 2))
-      val _ = uploadBuffer.clear()
-      uploadBuffer.put(data, 0, length).flip()
-      GL15C.glBufferData(target, uploadBuffer, usage)
+      val kept = uploadBuffer
+      val buffer = if(kept.capacity >= length) kept else BufferUtils.createFloatBuffer(math.max(length, kept.capacity * 2))
+      uploadBuffer = buffer
+      val _ = buffer.clear()
+      buffer.put(data, 0, length).flip()
+      GL15C.glBufferData(target, buffer, usage)
     }
     override def bufferDataShort(target: Int, data: Array[Short], usage: Int): Unit = GL15C.glBufferData(target, data, usage)
     override def bufferDataInt(target: Int, data: Array[Int], usage: Int): Unit = GL15C.glBufferData(target, data, usage)
@@ -264,7 +267,9 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
       promise.loader
     }
 
-    private case class DecodedTexture(width: Int, height: Int, pixels: java.nio.ByteBuffer)
+    private case class DecodedTexture(width: Int, height: Int, pixels: java.nio.ByteBuffer) {
+      StaticChecks.require(width > 0 && height > 0 && width.toLong * height.toLong * 4L <= pixels.capacity.toLong)
+    }
 
     private def decodeTexture(name: String, encoded: Array[Byte]): DecodedTexture = {
       val encodedBuffer = BufferUtils.createByteBuffer(encoded.length)
@@ -279,7 +284,10 @@ trait LwjglOpenGLProvider extends OpenGLProvider {
         STBImage.stbi_set_flip_vertically_on_load(false)
         val pixels = STBImage.stbi_load_from_memory(encodedBuffer, w, h, c, 4)
         if(pixels == null) throw new RuntimeException("Could not load texture " + name + ": " + STBImage.stbi_failure_reason())
-        DecodedTexture(w.get(0), h.get(0), pixels)
+        val (width, height) = (w.get(0), h.get(0))
+        // Trusted: STB decodes an image into four bytes for each of its pixels
+        StaticChecks.assume(width > 0 && height > 0 && width.toLong * height.toLong * 4L <= pixels.capacity.toLong)
+        DecodedTexture(width, height, pixels)
       } finally stack.pop()
     }
 

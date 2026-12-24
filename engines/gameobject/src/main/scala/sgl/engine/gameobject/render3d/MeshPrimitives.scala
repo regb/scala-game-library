@@ -1,7 +1,10 @@
 package sgl.engine.gameobject.render3d
 
+import stainless.lang.StaticChecks._
+
 object MeshPrimitives {
   def sphere(segments: Int, rings: Int): MeshData = {
+    require(3 <= segments && 2 <= rings && (segments + 1L) * (rings + 1L) <= 65535L)
     val vertices = scala.collection.mutable.ArrayBuffer.empty[Float]
     var ring = 0
     while(ring <= rings) {

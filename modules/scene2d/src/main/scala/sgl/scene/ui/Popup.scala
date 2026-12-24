@@ -2,6 +2,8 @@ package sgl
 package scene
 package ui
 
+import stainless.lang.StaticChecks._
+
 trait PopupsComponent extends ButtonsComponent {
   this: CanvasProvider with WindowProvider with SystemProvider with ViewportComponent with SceneComponent =>
 
@@ -26,6 +28,8 @@ trait PopupsComponent extends ButtonsComponent {
     * method.
     */
   class Popup(_width: Float, _height: Float, inner: SceneNode) extends SceneNode(0, 0, _width, _height) {
+    require(_width >= 0f)
+    require(_height >= 0f)
 
     val backgroundColor = Color.Transparent
 
@@ -69,7 +73,12 @@ trait PopupsComponent extends ButtonsComponent {
     * commonly used in a popup style, where it blocks all other interaction and
     * waits until the user clicked one of the choice.
     */
-  class Dialog(_width: Float, label: String, options: List[(String, () => Unit)], fontSize: Int, fontColor: Color) extends SceneNode(0, 0, _width, 0) {
+  class Dialog(_width: Float, label: String,
+    options: List[(String, () => Unit)],
+    fontSize: Int, fontColor: Color) extends SceneNode(0, 0, _width, 0) {
+    require(_width >= 0f)
+    require(options.nonEmpty)
+    require(fontSize > 0)
 
     val leftMargin = Window.dp2px(32)
     val topMargin = Window.dp2px(32)
@@ -154,6 +163,8 @@ trait PopupsComponent extends ButtonsComponent {
     * transition effect, one can override the update method.
     */
   class DialogPopup(_width: Float, _height: Float, dialog: Dialog) extends Popup(_width, _height, dialog) {
+    require(_width >= 0f)
+    require(_height >= 0f)
 
     override def update(dt: Long): Unit = {
       super.update(dt)

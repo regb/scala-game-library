@@ -1,5 +1,9 @@
 package sgl
 
+import stainless.annotation._
+import stainless.annotation.contracts.stable
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 import sgl.util.Loader
 
 /** Immutable distances from the edges of a region, in pixels.
@@ -98,7 +102,8 @@ trait WindowProvider {
       * are technically the smallest unit that can display a color, and
       * thus the lowest-level control we can possibly have.
       */
-    def width: Int 
+    @stable
+    def width: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576) 
 
     /** The height of the window, in pixels.
       *
@@ -106,7 +111,8 @@ trait WindowProvider {
       * are technically the smallest unit that can display a color, and
       * thus the lowest-level control we can possibly have.
       */
-    def height: Int
+    @stable
+    def height: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576)
 
     /** Distances from the window edges that are unsafe for content, in pixels.
       *
@@ -123,12 +129,18 @@ trait WindowProvider {
       * as a software keyboard. The value may change with window size, orientation,
       * or system UI, so games should not cache it.
       */
-    def safeArea: Insets = Insets.Zero
+    @stable
+    def safeArea: Insets = {
+      Insets.Zero
+    }.ensuring(res => 0 <= res.left && 0 <= res.top && 0 <= res.right && 0 <= res.bottom && res.left <= width &&
+      res.right <= width - res.left && res.top <= height && res.bottom <= height - res.top)
 
     /** Whether the game can go to the full screen and back by itself. */
+    @stable
     def canFullscreen: Boolean = false
 
     /** Whether it is on the full screen. */
+    @stable
     def isFullscreen: Boolean = false
 
     /** Goes to the full screen or back to a window, where it can. The game is
@@ -163,13 +175,15 @@ trait WindowProvider {
       * tight control. SGL actually uses the logicalPpi, which is rounded to a
       * bucket, for scaling calculation.
       */
-    def xppi: Float
+    @stable
+    def xppi: Float = { AbstractMethodBody[Float]() }.ensuring(res => 0f < res && res <= 100000f)
 
     /** The exact vertical number of pixels per inch.
       *
       * See [[xppi]] for more details.
       */
-    def yppi: Float
+    @stable
+    def yppi: Float = { AbstractMethodBody[Float]() }.ensuring(res => 0f < res && res <= 100000f)
 
     /** The screen ppi (dpi) used for scaling device-independent pixels.
       *
@@ -202,7 +216,8 @@ trait WindowProvider {
       * draw a 32x32 rectangle, you compute 32*logicalPpi/160f to get the
       * scaled rectangle widthxheight in the screen ppi.
       */
-    def logicalPpi: Float
+    @stable
+    def logicalPpi: Float = { AbstractMethodBody[Float]() }.ensuring(res => 0f < res && res <= 100000f)
 
     /*
      * Because of the variying ppi, we use the notion of DIP, or
@@ -233,9 +248,17 @@ trait WindowProvider {
     //	     such pattern.
 
     /** Convert an amount of DIP to the same amount of pixel. */
-    def dp2px(x: Int): Int = (x*Window.logicalPpi/160f).toInt
+    @pure
+    def dp2px(x: Int): Int = {
+      require(-1048576 <= x && x <= 1048576)
+      (x*Window.logicalPpi/160f).toInt
+    }.ensuring(res => if(x >= 0) res >= 0 else res <= 0)
     /** Convert an amount of DIP to the same amount of pixel. */
-    def dp2px(x: Float): Float = x*Window.logicalPpi/160f
+    @pure
+    def dp2px(x: Float): Float = {
+      require(-1048576f <= x && x <= 1048576f)
+      x*Window.logicalPpi/160f
+    }.ensuring(res => if(x >= 0f) res >= 0f else res <= 0f)
   }
 
   /** the unique window hosting the game.
