@@ -23,6 +23,7 @@ class Vec2Suite extends AnyFunSuite {
     assert(Vec2(3, 4).length === 5f)
     assert(Vec2(3, 4).norm === 5f)
     assert(Vec2.Zero.length === 0f)
+    assert(Vec2.UnitX + Vec2.UnitY === Vec2.One && Vec2.UnitX.dot(Vec2.UnitY) === 0f)
 
     assert(Vec2(1, 2).dot(Vec2(3, -4)) === -5f)
     assert(Vec2(1, 2).dotProduct(Vec2(3, -4)) === -5f)

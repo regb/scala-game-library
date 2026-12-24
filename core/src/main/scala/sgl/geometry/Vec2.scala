@@ -63,4 +63,7 @@ final case class Vec2(x: Float, y: Float) {
 
 object Vec2 {
   val Zero: Vec2 = Vec2(0f, 0f)
+  val One: Vec2 = Vec2(1f, 1f)
+  val UnitX: Vec2 = Vec2(1f, 0f)
+  val UnitY: Vec2 = Vec2(0f, 1f)
 }

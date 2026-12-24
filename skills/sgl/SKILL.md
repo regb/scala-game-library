@@ -83,7 +83,14 @@ Follow this loop on every change rather than guessing whether rendering or gamep
 ## Vectors
 
 `sgl.geometry.Vec2` and `Vec3` are immutable and share `+`, `-`, `*` by a `Float`, `length`, `dot`,
-`normalized`, `lerp`, `moveTowards` and `Zero`. `Vec3` also has `cross` (right-handed: X cross Y is Z).
+`normalized`, `lerp`, `moveTowards`, `Zero`, `One`, `UnitX` and `UnitY`. `Vec3` also has `UnitZ` and
+`cross` (right-handed: X cross Y is Z).
+
+## Plain shapes
+
+In a `Render2D` `screen` or `world` drawing, the painter has `rect`, `rectOutline`, `circle`, `ring`,
+`ellipse` and `line`, next to `triangle`, `quad`, `image` and `text`. Outlines and rings are drawn
+inside of the size they are given. Pass more `segments` than the default 32 for a large circle.
 
 ## GameObject 3D
 

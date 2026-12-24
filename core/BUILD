@@ -28,9 +28,28 @@ scala_library(
     ],
 )
 
+# The providers of the tests, for the tests of other packages.
+TEST_PROVIDERS = [
+    "src/test/scala/sgl/TestCanvasProvider.scala",
+    "src/test/scala/sgl/TestSystemProvider.scala",
+]
+
+scala_library(
+    name = "sgl-core-test-providers",
+    testonly = True,
+    srcs = TEST_PROVIDERS,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":sgl-core",
+    ],
+)
+
 scala_test(
     name = "sgl-core-tests",
-    srcs = glob(["src/test/scala/**/*.scala"]),
+    srcs = glob(
+        ["src/test/scala/**/*.scala"],
+        exclude = TEST_PROVIDERS,
+    ),
     data = [
         "//third_party/fonts/noto-sans:NotoSans-Bold.ttf",
         "//third_party/fonts/noto-sans:NotoSans-Regular.ttf",
@@ -39,6 +58,7 @@ scala_test(
     visibility = ["//visibility:public"],
     deps = [
         ":sgl-core",
+        ":sgl-core-test-providers",
         "//engines:sgl-screen2d",
         "@maven//:org_scalatest_scalatest_3",
     ],

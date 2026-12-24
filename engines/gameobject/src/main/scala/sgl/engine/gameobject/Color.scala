@@ -1,6 +1,8 @@
 package sgl.engine.gameobject
 
-/** A color as four components between 0 and 1, alpha not premultiplied. */
+/** A color as four components between 0 and 1, alpha not premultiplied. `r`,
+  * `g`, `b` and `a` are short names of `red`, `green`, `blue` and `alpha`.
+  */
 final case class Color(red: Float, green: Float, blue: Float, alpha: Float = 1f) {
   /** Short names of the components. */
   def r: Float = red
