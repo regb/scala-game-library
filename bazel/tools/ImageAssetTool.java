@@ -5,8 +5,11 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import javax.imageio.ImageIO;
 
 /** Small, headless image transformer used by SGL Bazel asset rules. */
@@ -68,12 +71,16 @@ public final class ImageAssetTool {
 
     private static void iosIcon(String[] args) throws IOException {
         if (args.length != 4) usage();
+        // ImageIO picks a decoder by content, so a JPEG named .png would be read, compression artifacts included.
+        if (!isPng(args[1])) throw new IllegalArgumentException("iOS app icon source must be a PNG image: " + args[1]);
         BufferedImage source = read(args[1]);
         if (source.getWidth() != 1024 || source.getHeight() != 1024) {
-            throw new IllegalArgumentException("iOS app icon source must be 1024x1024");
+            throw new IllegalArgumentException(
+                "iOS app icon source must be 1024x1024, but it is " + source.getWidth() + "x" + source.getHeight() + ": " + args[1]
+            );
         }
         if (source.getColorModel().hasAlpha()) {
-            throw new IllegalArgumentException("iOS app icon source must not contain an alpha channel");
+            throw new IllegalArgumentException("iOS app icon source must not contain an alpha channel: " + args[1]);
         }
         int size = Integer.parseInt(args[2]);
         if (size <= 0 || size > 1024) throw new IllegalArgumentException("Invalid iOS app icon size: " + size);
@@ -134,6 +141,13 @@ public final class ImageAssetTool {
             }
         }
         write(output, outputPath);
+    }
+
+    private static boolean isPng(String path) throws IOException {
+        byte[] signature = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+        try (InputStream input = Files.newInputStream(Path.of(path))) {
+            return Arrays.equals(input.readNBytes(signature.length), signature);
+        }
     }
 
     private static BufferedImage read(String path) throws IOException {

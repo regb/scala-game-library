@@ -33,6 +33,7 @@ public final class ImageAssetToolTest {
             require(extrudedImage.getRGB(0, 0) == 0xffff0000, "Left edge was not extruded");
             require(extrudedImage.getRGB(7, 3) == 0xff0000ff, "Right edge was not extruded");
 
+            iosIconTests(directory);
             atlasTests(directory);
         } finally {
             try (var paths = Files.walk(directory)) {
@@ -45,6 +46,25 @@ public final class ImageAssetToolTest {
                 });
             }
         }
+    }
+
+    private static void iosIconTests(Path directory) throws Exception {
+        String output = directory.resolve("icon.png").toString();
+        BufferedImage opaque = new BufferedImage(1024, 1024, BufferedImage.TYPE_INT_RGB);
+
+        Path small = directory.resolve("icon-small.png");
+        ImageIO.write(new BufferedImage(512, 1024, BufferedImage.TYPE_INT_RGB), "png", small.toFile());
+        expectFailure("must be 1024x1024, but it is 512x1024", () -> ImageAssetTool.main(new String[] {"ios-icon", small.toString(), "60", output}));
+
+        Path alpha = solid(directory, "icon-alpha.png", 1024, 1024, 0xffff0000);
+        expectFailure("alpha channel", () -> ImageAssetTool.main(new String[] {"ios-icon", alpha.toString(), "60", output}));
+
+        Path text = write(directory, "icon-text.png", "not an image");
+        expectFailure("must be a PNG", () -> ImageAssetTool.main(new String[] {"ios-icon", text.toString(), "60", output}));
+
+        Path jpeg = directory.resolve("icon-jpeg.png");
+        ImageIO.write(opaque, "jpg", jpeg.toFile());
+        expectFailure("must be a PNG", () -> ImageAssetTool.main(new String[] {"ios-icon", jpeg.toString(), "60", output}));
     }
 
     private static void atlasTests(Path directory) throws Exception {
