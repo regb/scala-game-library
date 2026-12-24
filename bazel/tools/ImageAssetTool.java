@@ -84,16 +84,54 @@ public final class ImageAssetTool {
         }
         int size = Integer.parseInt(args[2]);
         if (size <= 0 || size > 1024) throw new IllegalArgumentException("Invalid iOS app icon size: " + size);
-        BufferedImage output = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
-        Graphics2D graphics = output.createGraphics();
+        write(shrink(source, size), args[3]);
+    }
+
+    /**
+     * Shrinks a square image to size x size, where each pixel is the average of all the source pixels it covers.
+     * The interpolations of Graphics2D only read the few pixels around a point, and lose thin lines at the size of an icon.
+     */
+    private static BufferedImage shrink(BufferedImage source, int size) {
+        int sourceSize = source.getWidth();
+        // Drawn rather than read with getRGB, which changes the values of a grayscale image.
+        BufferedImage rgb = new BufferedImage(sourceSize, sourceSize, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = rgb.createGraphics();
         try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            graphics.drawImage(source, 0, 0, size, size, null);
+            graphics.drawImage(source, 0, 0, null);
         } finally {
             graphics.dispose();
         }
-        write(output, args[3]);
+        int[] pixels = rgb.getRGB(0, 0, sourceSize, sourceSize, null, 0, sourceSize);
+
+        BufferedImage output = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        long area = (long) sourceSize * sourceSize;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                long red = 0, green = 0, blue = 0;
+                // In units of 1/size of a source pixel, so that partly covered pixels have whole weights.
+                for (int sourceY = y * sourceSize / size; sourceY * size < (y + 1) * sourceSize; sourceY++) {
+                    int height = overlap(sourceY, size, y, sourceSize);
+                    for (int sourceX = x * sourceSize / size; sourceX * size < (x + 1) * sourceSize; sourceX++) {
+                        long weight = (long) height * overlap(sourceX, size, x, sourceSize);
+                        int pixel = pixels[sourceY * sourceSize + sourceX];
+                        red += weight * (pixel >> 16 & 0xff);
+                        green += weight * (pixel >> 8 & 0xff);
+                        blue += weight * (pixel & 0xff);
+                    }
+                }
+                output.setRGB(x, y, average(red, area) << 16 | average(green, area) << 8 | average(blue, area));
+            }
+        }
+        return output;
+    }
+
+    /** The length shared by the index-th interval of one length and the otherIndex-th interval of another. */
+    private static int overlap(int index, int length, int otherIndex, int otherLength) {
+        return Math.min((index + 1) * length, (otherIndex + 1) * otherLength) - Math.max(index * length, otherIndex * otherLength);
+    }
+
+    private static int average(long sum, long weight) {
+        return (int) ((sum + weight / 2) / weight);
     }
 
     private static void extrude(String[] args) throws IOException {
