@@ -65,6 +65,20 @@ public final class ImageAssetToolTest {
         Path jpeg = directory.resolve("icon-jpeg.png");
         ImageIO.write(opaque, "jpg", jpeg.toFile());
         expectFailure("must be a PNG", () -> ImageAssetTool.main(new String[] {"ios-icon", jpeg.toString(), "60", output}));
+
+        // Lines of 4 pixels out of 64: a sixteenth of the light has to be left at any size.
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) opaque.setRGB(x, y, x % 64 < 4 ? 0xffffff : 0);
+        Path lines = directory.resolve("icon-lines.png");
+        ImageIO.write(opaque, "png", lines.toFile());
+        for (int size : new int[] {20, 87, 167, 1024}) {
+            ImageAssetTool.main(new String[] {"ios-icon", lines.toString(), Integer.toString(size), output});
+            BufferedImage icon = ImageIO.read(directory.resolve("icon.png").toFile());
+            require(icon.getWidth() == size && icon.getHeight() == size, "Unexpected icon dimensions");
+            double light = 0;
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) light += icon.getRGB(x, y) & 0xff;
+            light /= size * size;
+            require(Math.abs(light - 255 / 16.0) < 0.5, "Thin lines were lost at " + size + ": " + light);
+        }
     }
 
     private static void atlasTests(Path directory) throws Exception {
