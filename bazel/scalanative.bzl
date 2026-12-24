@@ -182,7 +182,8 @@ def scala_native_static_library(name, target_compatible_with = [], **kwargs):
     """Links a Scala Native archive for an iOS SDK on a macOS executor."""
     _scala_native_static_library(
         name = name,
-        target_compatible_with = target_compatible_with + ["@platforms//os:macos"],
+        # A Label, so that it resolves in SGL's module and not in the module of the caller.
+        target_compatible_with = target_compatible_with + [Label("@platforms//os:macos")],
         **kwargs
     )
 
