@@ -1,7 +1,12 @@
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.nio.file.Files;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 
 public final class IOSAppIconsTest {
@@ -23,11 +28,19 @@ public final class IOSAppIconsTest {
     expected.put("AppIcon-83.5@2x.png", 167);
     expected.put("AppIcon-1024.png", 1024);
 
-    if (args.length != expected.size()) {
-      throw new AssertionError("Expected " + expected.size() + " icon paths, got " + args.length);
+    Map<String, Integer> sizes = Map.copyOf(expected);
+
+    if (args.length != expected.size() + 1) {
+      throw new AssertionError("Expected " + expected.size() + " icon paths and Contents.json, got " + args.length);
     }
+    File contents = null;
     for (String path : args) {
       File file = new File(path);
+      if (!file.getParentFile().getName().equals("AppIcon.appiconset")) throw new AssertionError(path + " is not in AppIcon.appiconset");
+      if (file.getName().equals("Contents.json")) {
+        contents = file;
+        continue;
+      }
       Integer size = expected.remove(file.getName());
       if (size == null) throw new AssertionError("Unexpected icon " + file.getName());
       BufferedImage image = ImageIO.read(file);
@@ -38,5 +51,34 @@ public final class IOSAppIconsTest {
       if (image.getColorModel().hasAlpha()) throw new AssertionError(file.getName() + " contains alpha");
     }
     if (!expected.isEmpty()) throw new AssertionError("Missing icons: " + expected.keySet());
+    if (contents == null) throw new AssertionError("Missing Contents.json");
+    checkContents(Files.readString(contents.toPath()), sizes);
+  }
+
+  /** Each entry has to match the pixels of its file, and each file has to be used, or actool warns about it. */
+  private static void checkContents(String json, Map<String, Integer> sizes) {
+    Set<String> entries = new HashSet<>();
+    Set<String> used = new HashSet<>();
+    Matcher images = Pattern.compile("\\{[^{}]*\"filename\"[^{}]*\\}").matcher(json);
+    while (images.find()) {
+      String image = images.group();
+      String filename = field(image, "filename");
+      String size = field(image, "size");
+      String scale = field(image, "scale");
+      double points = Double.parseDouble(size.substring(0, size.indexOf('x')));
+      int pixels = (int) Math.round(points * Integer.parseInt(scale.replace("x", "")));
+      if (!Integer.valueOf(pixels).equals(sizes.get(filename))) throw new AssertionError("Wrong size in " + image);
+      if (!entries.add(field(image, "idiom") + " " + size + " " + scale)) throw new AssertionError("Duplicate entry " + image);
+      used.add(filename);
+    }
+    if (!used.equals(sizes.keySet())) throw new AssertionError("Contents.json only uses " + used);
+    // 8 for the iPhone, 9 for the iPad, and the App Store.
+    if (entries.size() != 18) throw new AssertionError("Expected 18 entries, got " + entries);
+  }
+
+  private static String field(String image, String name) {
+    Matcher matcher = Pattern.compile("\"" + name + "\": *\"([^\"]*)\"").matcher(image);
+    if (!matcher.find()) throw new AssertionError("Missing " + name + " in " + image);
+    return matcher.group(1);
   }
 }
