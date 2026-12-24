@@ -1,12 +1,18 @@
 package sgl.geometry
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 class Polygon(val vertices: Vector[Vec2]) {
   require(vertices.size > 2)
 
-  def nbEdges: Int = vertices.size
+  def nbEdges: Int = { vertices.size }.ensuring(res => res > 2)
 
-  def edgeStart(i: Int): Vec2 = vertices(i)
-  def edgeEnd(i: Int): Vec2 = vertices((i+1) % vertices.size)
+  def edgeStart(i: Int): Vec2 = { StaticChecks.require(0 <= i && i < vertices.size); vertices(i) }
+  def edgeEnd(i: Int): Vec2 = {
+    StaticChecks.require(0 <= i && i < vertices.size && i < 2147483647)
+    vertices((i+1) % vertices.size)
+  }
 
   def boundingBox: Rect = {
     var top: Float = Float.MaxValue
@@ -35,5 +41,5 @@ class Polygon(val vertices: Vector[Vec2]) {
 }
 
 object Polygon {
-  def apply(vertices: Vector[Vec2]) = new Polygon(vertices)
+  def apply(vertices: Vector[Vec2]) = { StaticChecks.require(vertices.size > 2); new Polygon(vertices) }
 }

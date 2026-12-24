@@ -1,6 +1,7 @@
 package sgl.examples.gameobject.solar
 package core
 
+import stainless.lang.StaticChecks._
 import sgl.{AudioProvider, Input, InputProcessor, PointerInputProcessor}
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.render2d.Texture2D
@@ -200,7 +201,9 @@ object YRotationSystem extends GameSystem {
 final class OrbitCameraController {
   var yaw: Float = 0f
   var pitch: Float = -0.28f
+  require(-1.35f <= pitch && pitch <= 1.35f)
   var distance: Float = 8f
+  require(distance > 0f)
   var targetHeight: Float = 0.35f
 
   private var dragging = false
@@ -233,8 +236,10 @@ final class OrbitCameraController {
   /** Orientation of the pivot the camera hangs from. */
   def rotation: Quaternion = Quaternion.rotationY(-yaw) * Quaternion.rotationX(-pitch)
 
-  private def clamp(value: Float, min: Float, max: Float): Float =
+  private def clamp(value: Float, min: Float, max: Float): Float = {
+    require(min <= max && value == value) // not NaN
     scala.math.max(min, scala.math.min(max, value)).toFloat
+  }.ensuring(res => min <= res && res <= max)
 }
 
 

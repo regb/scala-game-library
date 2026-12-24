@@ -2,6 +2,8 @@ package sgl
 package html5
 
 import sgl.util._
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.ensuring
 
 import scala.scalajs.js
 import org.scalajs.dom
@@ -13,11 +15,16 @@ trait Html5CanvasProvider extends CanvasProvider {
 
   object Html5Graphics extends Graphics {
 
-    private def dpiToRatio(dpi: String): Double = dpi match {
-      case "mdpi" => 1d
-      case "hdpi" => 1.5d
-      case "xhdpi" => 2d
-    }
+    private def dpiToRatio(dpi: String): Double = {
+      dpi match {
+        case "ldpi" => 0.75d
+        case "hdpi" => 1.5d
+        case "xhdpi" => 2d
+        case "xxhdpi" => 3d
+        case "xxxhdpi" => 4d
+        case _ => 1d
+      }
+    }.ensuring(res => 0.75d <= res && res <= 4d)
 
     private def bestDPIs(pixelRatio: Double): List[String] = {
       if(pixelRatio == 1d) List("mdpi", "hdpi", "xhdpi")
@@ -64,6 +71,13 @@ trait Html5CanvasProvider extends CanvasProvider {
      * a scaled image to be used in the rest of the system.
      */
     case class Html5Bitmap(image: HTMLImageElement, scaling: Double) extends AbstractBitmap {
+      StaticChecks.require(0.0 <= scaling && scaling <= 32.0)
+
+      // At least one pixel: a canvas of no pixels can't be drawn, and throws an exception.
+      override val width: Int = scala.math.max(1, (image.width*scaling).toInt)
+      override val height: Int = scala.math.max(1, (image.height*scaling).toInt)
+      StaticChecks.require(width >= 1 && height >= 1)
+
       val canvas = dom.document.createElement("canvas").asInstanceOf[html.Canvas]
       canvas.width = this.width
       canvas.height = this.height
@@ -72,9 +86,6 @@ trait Html5CanvasProvider extends CanvasProvider {
       val eps = 0.01
       ctx.drawImage(image, eps, eps, image.width-2*eps, image.height-2*eps, 0, 0, canvas.width, canvas.height)
       //ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-
-      override def height: Int = (image.height*scaling).toInt
-      override def width: Int = (image.width*scaling).toInt
 
       override def release(): Unit = {}
     }
@@ -89,7 +100,8 @@ trait Html5CanvasProvider extends CanvasProvider {
     /** `face` is that of a font loaded from a file, which gives its measures:
       * the browser only draws it.
       */
-    case class Html5Font(family: String, style: Font.Style, size: Int, face: Option[FontFace] = None) extends AbstractFont {
+    case class Html5Font(family: String, style: Font.Style, override val size: Int, face: Option[FontFace] = None) extends AbstractFont {
+      StaticChecks.require(0 < size && size <= 1048576)
       override def withSize(s: Int): Font = copy(size = s)
       override def withStyle(s: Font.Style): Font = copy(style = s)
 
@@ -148,9 +160,9 @@ trait Html5CanvasProvider extends CanvasProvider {
         case Alignments.Center => "center"
         case Alignments.Right => "right"
       }
-      def withFont(f: Font) = copy(font = f)
-      def withColor(c: Color) = copy(color = c)
-      def withAlignment(a: Alignments.Alignment) = copy(alignment = a)
+      override def withFont(f: Font) = copy(font = f)
+      override def withColor(c: Color) = copy(color = c)
+      override def withAlignment(a: Alignments.Alignment) = copy(alignment = a)
 
       def prepareContext(ctx: Ctx2D): Unit = {
         ctx.fillStyle = color
@@ -315,7 +327,8 @@ trait Html5CanvasProvider extends CanvasProvider {
     type Canvas = Html5Canvas
 
     type TextLayout = Html5TextLayout
-    case class Html5TextLayout(text: String, layoutWidth: Int, context: Ctx2D, paint: Paint) extends AbstractTextLayout {
+    case class Html5TextLayout(text: String, override val layoutWidth: Int, context: Ctx2D, paint: Paint) extends AbstractTextLayout {
+      StaticChecks.require(layoutWidth > 0)
 
       paint.prepareContext(context)
       private val wrapped = TextWrapping.wrap(text, layoutWidth.toFloat, value => paint.measure(context, value))
@@ -327,13 +340,23 @@ trait Html5CanvasProvider extends CanvasProvider {
       // The lines of a loaded font are those of its file, at its size.
       private val face = paint.font.face
       private val faceSize = paint.font.size.toFloat
+      StaticChecks.require(1f <= faceSize && faceSize <= 1048576f)
       override val lineHeight: Int = face.fold(paint.font.size)(f => scala.math.ceil(f.lineHeight(faceSize)).toInt)
       override val ascent: Int = scala.math.ceil(face.fold(paint.font.size * 0.8f)(_.ascent(faceSize))).toInt
       override val descent: Int = face.fold(scala.math.max(0, lineHeight - ascent))(f => scala.math.ceil(f.descent(faceSize)).toInt)
-      override val width: Int = scala.math.ceil(lines.foldLeft(0f) { (maximum, line) =>
-        scala.math.max(maximum, paint.measure(context, line))
-      }).toInt
-      override val height: Int = ascent + descent + (lineCount - 1) * lineHeight
+      // Trusted: there is at least one line, and no text is a million pixels wide or high.
+      override val width: Int = {
+        val widest = scala.math.ceil(lines.foldLeft(0f) { (maximum, line) =>
+          scala.math.max(maximum, paint.measure(context, line))
+        }).toInt
+        StaticChecks.assume(0 <= widest && widest <= 1048576)
+        widest
+      }
+      override val height: Int = {
+        val total = ascent + descent + (lineCount - 1) * lineHeight
+        StaticChecks.assume(0 <= total && total <= 1048576)
+        total
+      }
 
       def draw(ctx: Ctx2D, x: Float, y: Float): Unit = {
         paint.prepareContext(ctx)

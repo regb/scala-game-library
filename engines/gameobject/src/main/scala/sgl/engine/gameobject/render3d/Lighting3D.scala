@@ -1,5 +1,7 @@
 package sgl.engine.gameobject.render3d
 
+import stainless.lang.StaticChecks
+
 import sgl.engine.gameobject.{Color, ComponentOf}
 import sgl.engine.gameobject.spatial3d.GameObject3D
 
@@ -13,7 +15,9 @@ import sgl.engine.gameobject.spatial3d.GameObject3D
   * for the whole game, or `context.setGlobal` for one scene. It also turns the
   * scene lighting on by itself.
   */
-final case class AmbientLight3D(color: Color = Color.White, intensity: Float = 0.2f)
+final case class AmbientLight3D(color: Color = Color.White, intensity: Float = 0.2f) {
+  StaticChecks.require(intensity >= 0f)
+}
 
 /** Fog that what is drawn in 3D fades into with its distance from the camera: none up to
   * `start` world units away, then more and more of `color` up to `end`, from
@@ -44,7 +48,9 @@ final class DirectionalLight3D(
     var intensity: Float = 1f,
     var active: Boolean = true,
     var shadows: Option[ShadowMap3D] = None
-) extends ComponentOf(obj) with Rendered3D
+) extends ComponentOf(obj) with Rendered3D {
+  StaticChecks.require(intensity >= 0f)
+}
 
 /** Light from its object's world position, which fades by
   * `(1 - distance / range)^2` and is gone beyond `range` world units. It casts
@@ -60,7 +66,10 @@ final class PointLight3D(
     var color: Color = Color.White,
     var intensity: Float = 1f,
     var active: Boolean = true
-) extends ComponentOf(obj) with Rendered3D
+) extends ComponentOf(obj) with Rendered3D {
+  StaticChecks.require(range >= 0f)
+  StaticChecks.require(intensity >= 0f)
+}
 
 object PointLight3D {
   /** How many point lights a frame uses: the mesh shader has room for four. */

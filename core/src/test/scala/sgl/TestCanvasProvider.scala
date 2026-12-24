@@ -85,7 +85,7 @@ trait TestCanvasProvider extends CanvasProvider {
     type Paint = TestPaint
     override def defaultPaint: Paint = new TestPaint(Font.Default, Color.Black, Alignments.Left)
 
-    final class TestTextLayout(val text: String, val layoutWidth: Int, val paint: Paint) extends AbstractTextLayout {
+    final class TestTextLayout(val text: String, override val layoutWidth: Int, val paint: Paint) extends AbstractTextLayout {
       private def measure(value: String): Float = value.length * paint.font.size / 2f
       private val wrapped = TextWrapping.wrap(text, layoutWidth.toFloat, measure)
       override val lines: Vector[String] = wrapped.lines

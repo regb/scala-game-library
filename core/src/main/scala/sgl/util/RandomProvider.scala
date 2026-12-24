@@ -1,6 +1,10 @@
 package sgl
 package util
 
+import stainless.annotation._
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
+
 /** An abstract provider for the Random object.
   *
   * Random is designed to be both simple to start using, by providing
@@ -18,16 +22,19 @@ trait RandomProvider {
     def nextBoolean(): Boolean
 
     /** Return a uniformly distributed value between 0 (inclusive) and 1.0 (exclusive). */
-    def nextDouble(): Double
+    def nextDouble(): Double = { AbstractMethodBody[Double]() }.ensuring(res => 0.0 <= res && res < 1.0)
 
     /** Return a normally (gaussian) distributed value with mean 0 and standard deviation 1.0. */
     def nextGaussian(): Double
 
     /** Return a uniformly distributed value between 0 (inclusive) and 1.0 (exclusive). */
-    def nextFloat(): Double
+    def nextFloat(): Double = { AbstractMethodBody[Double]() }.ensuring(res => 0.0 <= res && res < 1.0)
 
     /** Return a uniformly distributed value between 0 (inclusive) and n (exclusive). */
-    def nextInt(n: Int): Int
+    def nextInt(n: Int): Int = {
+      require(n > 0)
+      AbstractMethodBody[Int]()
+    }.ensuring(res => 0 <= res && res < n)
 
     /** Return a uniformly distributed Int value. */
     def nextInt(): Int
@@ -56,15 +63,17 @@ trait RandomProvider {
 
     /** Returns a uniformly distributed value between min (inclusive) and max (exclusive). */
     def nextDouble(min: Double, max: Double): Double = {
+      require(-1.0e300 <= min && min <= max && max <= 1.0e300)
       val diff = max - min
       min + nextDouble()*diff
-    }
+    }.ensuring(res => min <= res) // the sum is rounded, which may give `max` or slightly more
 
     /** Returns a uniformly distributed value between min (inclusive) and max (exclusive). */
     def nextInt(min: Int, max: Int): Int = {
+      require(min < max && (min >= 0 || max <= min + 2147483647))
       val diff = max - min
       min + nextInt(diff)
-    }
+    }.ensuring(res => min <= res && res < max)
 
     /** Set the seed of the random generator.
       *
@@ -110,9 +119,12 @@ trait DefaultRandomProvider extends RandomProvider {
   
   class JavaUtilRandomBasedRandom(random: java.util.Random) extends Random {
     override def nextBoolean(): Boolean = random.nextBoolean()
+    @extern // of java.util.Random
     override def nextDouble(): Double = random.nextDouble()
     override def nextGaussian(): Double = random.nextGaussian()
+    @extern // of java.util.Random
     override def nextFloat(): Double = random.nextFloat()
+    @extern // of java.util.Random
     override def nextInt(n: Int): Int = random.nextInt(n)
     override def nextInt(): Int = random.nextInt()
     override def nextLong(): Long = random.nextLong()

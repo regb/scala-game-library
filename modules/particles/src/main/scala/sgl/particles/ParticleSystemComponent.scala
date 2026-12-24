@@ -1,6 +1,8 @@
 package sgl
 package particles
 
+import stainless.lang.StaticChecks._
+
 trait ParticleSystemComponent {
   this: CanvasProvider with SystemProvider =>
 
@@ -67,12 +69,14 @@ trait ParticleSystemComponent {
 
     // Returns random value between min and max, both inclusive.
     def random(min: Double, max: Double): Double = {
+      require(min <= max)
       val diff = max - min
       min + random.nextDouble()*diff
     }
 
     // Returns random value between min and max, both inclusive.
     def random(min: Int, max: Int): Int = {
+      require(min <= max)
       val diff = max - min
       min + (random.nextDouble()*diff).toInt
     }

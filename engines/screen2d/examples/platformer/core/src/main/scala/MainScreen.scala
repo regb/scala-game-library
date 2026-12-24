@@ -1,6 +1,8 @@
 package sgl.examples.screen2d.platformer
 package core
 
+import stainless.lang.StaticChecks
+
 import sgl._
 import sgl.geometry._
 import util._
@@ -39,22 +41,28 @@ trait MainScreenComponent extends ViewportComponent with TiledMapRendererCompone
     private var oldPlayerRect = Rect(0, 0, 0, 0)
     private var playerAnimation: Animation[BitmapRegion] = _
     private var goalEllipse = Ellipse(0, 0, 0, 0)
+    StaticChecks.require(goalEllipse.width >= 0f && goalEllipse.height >= 0f)
     private var solidCollisionLayers: Vector[TileLayer] = _
     override def onLoaded(): Unit = {
       map = levelLoader.value.get.get
       tiledMapRenderer = tiledMapRendererLoader.value.get.get
+      assume(map.totalWidth > 0 && map.totalHeight > 0) // data of the level
       viewport.setCamera(0, 0, map.totalWidth.toFloat, map.totalHeight.toFloat)
       viewport.scalingStrategy = Viewport.Fit
       val objectLayer = map.objectLayer("GameObjects")
       playerRect = objectLayer("player").asInstanceOf[TiledMapRect].rect
       oldPlayerRect = playerRect.clone
       playerAnimation = new Animation(200, BitmapRegion.split(playerLoader.value.get.get, 0, 0, 30, 60, 3, 1), Animation.Loop)
-      goalEllipse = objectLayer("goal").asInstanceOf[TiledMapEllipse].ellipse
+      val goal = objectLayer("goal").asInstanceOf[TiledMapEllipse].ellipse
+      assume(goal.width >= 0f && goal.height >= 0f) // data of the level
+      goalEllipse = goal
       solidCollisionLayers = map.tileLayers.filter(_.properties.find(_.name == "collision_type").flatMap(_.stringValue).exists(_ == "solid"))
     }
 
     private var totalTime: Long = 0
+    StaticChecks.require(totalTime >= 0L)
     override def fixedUpdate(): Unit = {
+      assume(totalTime <= Long.MaxValue - dt) // not after 292 million years
       totalTime += dt
 
       if(Input.isKeyPressed(Input.Keys.Left)) {

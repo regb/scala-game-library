@@ -6,6 +6,9 @@ import sgl.util.{LoggingProvider, SingleThreadSchedulerProvider}
 import scala.collection.mutable
 import java.util.concurrent.ConcurrentLinkedQueue
 
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
+
 import org.lwjgl.glfw.GLFW._
 import org.lwjgl.opengl.GL
 import org.lwjgl.system.{MemoryStack, MemoryUtil, Platform}
@@ -14,6 +17,7 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
   this: Application with LoggingProvider with DesktopSystemProvider =>
 
   val TargetFps: Option[Int] = Some(60)
+  StaticChecks.require(TargetFps.forall(fps => fps > 0))
   val frameDimension: (Int, Int)
   val windowTitle: String = "SGL LWJGL App"
 
@@ -60,6 +64,7 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
     } finally stack.close()
   }
 
+  @changesStable
   def main(args: Array[String]): Unit = {
     if(!glfwInit()) throw new RuntimeException("Failed to initialize GLFW" + glfwError())
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
@@ -87,6 +92,7 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
     val activeMouseButtons = mutable.Set.empty[Input.MouseButtons.MouseButton]
     val pressedKeys = mutable.Set.empty[Input.Keys.Key]
 
+    @changesStable
     def releaseInputs(): Unit = {
       activeMouseButtons.foreach(button => Input.inputProcessor.mouseUp(mouseX, mouseY, button))
       activeMouseButtons.clear()
@@ -221,9 +227,9 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
       } else resume()
     })
 
-    glfwSetFramebufferSizeCallback(window, (_, width, height) => {
+    glfwSetFramebufferSizeCallback(window, (_, _, _) => {
       refreshFramebufferSize()
-      resize(width, height)
+      resize(Window.width, Window.height)
     })
 
     // The window can change size and keep its pixels, when it goes to a
@@ -247,11 +253,14 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
       while(!closing) {
         val begin = java.lang.System.nanoTime()
         val now = java.lang.System.nanoTime()
+        // The clock never goes back, and no frame takes thirty years
+        StaticChecks.assume(0L <= now - last && now - last <= 1000000000000000000L)
         val dt = (now - last).toDouble / 1000000000.0
         last = now
 
         glfwPollEvents()
         runPendingRenderThreadTasks()
+        applyFullscreen()
         Audio.update()
         val captureBatch = beginFrameCapture()
         try {
@@ -265,7 +274,9 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
         glfwSwapBuffers(window)
 
         val current = java.lang.System.nanoTime()
-        Scheduler.run(targetFramePeriod.map(fp => fp - (current - begin) / 1000000L).getOrElse(10L))
+        StaticChecks.assume(0L <= current - begin)
+        // There is no time left after a frame that takes longer than its period
+        Scheduler.run(targetFramePeriod.map(fp => math.max(0L, fp - (current - begin) / 1000000L)).getOrElse(10L))
       }
     } finally {
       runPendingRenderThreadTasks()

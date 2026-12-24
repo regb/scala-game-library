@@ -12,7 +12,7 @@ trait ProxySystemProvider extends SystemProvider with PartsResourcePathProvider 
 
   object ProxySystem extends System {
     def exit(): Unit = PlatformProxy.systemProxy.exit()
-    def currentTimeMillis: Long = PlatformProxy.systemProxy.currentTimeMillis
+    override def currentTimeMillis: Long = PlatformProxy.systemProxy.currentTimeMillis
     def nanoTime: Long = PlatformProxy.systemProxy.nanoTime
     def loadText(asset: sgl.assets.TextAsset): Loader[Array[String]] =
       PlatformProxy.systemProxy.loadText(joinResource(PlatformProxy.resourcesRoot, asset.resourceName)).transform {

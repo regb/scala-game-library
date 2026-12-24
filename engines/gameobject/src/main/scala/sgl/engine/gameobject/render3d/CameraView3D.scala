@@ -1,5 +1,6 @@
 package sgl.engine.gameobject.render3d
 
+import stainless.lang.StaticChecks
 import sgl.geometry.{Mat4, Ray3, Vec2, Vec3}
 
 /** A point of the screen, and how far in front of the camera the point of the
@@ -76,7 +77,10 @@ final class CameraView3D private[render3d] (camera: Camera3D, val screenSize: Ve
     val x = if(shown) (2f * point.x / screenSize.x - 1f) * halfWidth else 0f
     val y = if(shown) (1f - 2f * point.y / screenSize.y) * halfHeight else 0f
     // Turned to the world, without the camera's position.
-    def turned(row: Int): Float = placed(row) * x + placed(4 + row) * y - placed(8 + row)
+    def turned(row: Int): Float = {
+      StaticChecks.require(0 <= row && row < 4)
+      placed(row) * x + placed(4 + row) * y - placed(8 + row)
+    }
     val direction = Vec3(turned(0), turned(1), turned(2))
     val eye = Vec3(placed(12), placed(13), placed(14))
     Ray3(eye + direction * near, direction.normalized)
@@ -84,6 +88,8 @@ final class CameraView3D private[render3d] (camera: Camera3D, val screenSize: Ve
 }
 
 private object CameraView3D {
-  def row(m: Array[Float], row: Int, p: Vec3): Float =
+  def row(m: Array[Float], row: Int, p: Vec3): Float = {
+    StaticChecks.require(m.length == 16 && 0 <= row && row < 4)
     m(row) * p.x + m(4 + row) * p.y + m(8 + row) * p.z + m(12 + row)
+  }
 }

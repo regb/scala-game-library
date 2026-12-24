@@ -1,6 +1,8 @@
 package sgl.examples.hello.canvas
 package core
 
+import stainless.lang.StaticChecks._
+
 import _root_.sgl._
 import _root_.sgl.util._
 
@@ -22,6 +24,7 @@ trait AbstractApp extends Application with AssetsProvider {
 
   private var loaded = false
   private var elapsedSeconds = 0.0
+  require(elapsedSeconds >= 0.0)
   private var x = 0f
   private var y = 0f
   private var autoX = 0f
@@ -84,6 +87,7 @@ trait AbstractApp extends Application with AssetsProvider {
   }
 
   private def update(dt: Double): Unit = {
+    require(dt >= 0.0)
     if(!loaded) {
       ensureLoadingStarted()
       if(characterBitmapLoader.isLoaded && musicLoader.isLoaded && beepLoader.isLoaded && titleFontLoader.isLoaded) finishLoading()

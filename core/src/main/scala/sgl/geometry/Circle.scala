@@ -1,5 +1,7 @@
 package sgl.geometry
 
+import stainless.lang.StaticChecks
+
 case class Circle(x: Float, y: Float, radius: Float) {
   require(radius >= 0)
 
@@ -30,7 +32,10 @@ case class Circle(x: Float, y: Float, radius: Float) {
 }
 
 object Circle {
-  def apply(center: Vec2, radius: Float): Circle = Circle(center.x, center.y, radius)
+  def apply(center: Vec2, radius: Float): Circle = {
+    StaticChecks.require(radius >= 0f)
+    Circle(center.x, center.y, radius)
+  }
 }
 
 

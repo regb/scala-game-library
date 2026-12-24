@@ -1,6 +1,8 @@
 package sgl.examples.hello.scalagl
 package core
 
+import stainless.lang.StaticChecks._
+
 import _root_.sgl.{Application, AudioProvider, Input, InputProcessor, OpenGLProvider, PointerInputProcessor, SystemProvider}
 import _root_.sgl.util.Loader
 
@@ -210,6 +212,7 @@ trait AbstractApp extends Application with AssetsProvider {
   }
 
   private def drawFace(faceIndex: Int, texture: Option[OpenGL.Texture]): Unit = {
+    require(0 <= faceIndex && faceIndex < 6)
     texture match {
       case Some(tex) =>
         OpenGL.activeTexture(OpenGL.Texture0)
@@ -327,32 +330,35 @@ trait AbstractApp extends Application with AssetsProvider {
 }
 
 object Mat4 {
-  def translation(x: Float, y: Float, z: Float): Array[Float] = Array[Float](
-    1f, 0f, 0f, 0f,
-    0f, 1f, 0f, 0f,
-    0f, 0f, 1f, 0f,
-    x,  y,  z,  1f,
-  )
+  def translation(x: Float, y: Float, z: Float): Array[Float] = {
+    Array[Float](
+      1f, 0f, 0f, 0f,
+      0f, 1f, 0f, 0f,
+      0f, 0f, 1f, 0f,
+      x,  y,  z,  1f,
+    )
+  }.ensuring(res => res.length == 16)
 
   def rotationX(angle: Float): Array[Float] = {
     val c = scala.math.cos(angle).toFloat
     val s = scala.math.sin(angle).toFloat
     Array[Float](1f, 0f, 0f, 0f, 0f, c, s, 0f, 0f, -s, c, 0f, 0f, 0f, 0f, 1f)
-  }
+  }.ensuring(res => res.length == 16)
 
   def rotationY(angle: Float): Array[Float] = {
     val c = scala.math.cos(angle).toFloat
     val s = scala.math.sin(angle).toFloat
     Array[Float](c, 0f, -s, 0f, 0f, 1f, 0f, 0f, s, 0f, c, 0f, 0f, 0f, 0f, 1f)
-  }
+  }.ensuring(res => res.length == 16)
 
   def perspective(fovyRadians: Float, aspect: Float, near: Float, far: Float): Array[Float] = {
     val f = (1.0 / scala.math.tan(fovyRadians / 2.0)).toFloat
     val nf = 1f / (near - far)
     Array[Float](f / aspect, 0f, 0f, 0f, 0f, f, 0f, 0f, 0f, 0f, (far + near) * nf, -1f, 0f, 0f, 2f * far * near * nf, 0f)
-  }
+  }.ensuring(res => res.length == 16)
 
   def multiply(a: Array[Float], b: Array[Float]): Array[Float] = {
+    require(a.length == 16 && b.length == 16)
     val out = new Array[Float](16)
     var col = 0
     while(col < 4) {
@@ -364,7 +370,7 @@ object Mat4 {
       col += 1
     }
     out
-  }
+  }.ensuring(res => res.length == 16)
 }
 
 object Wiring {

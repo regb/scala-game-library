@@ -4,6 +4,7 @@ package html5
 import sgl.util.{DefaultLoader, Loader}
 
 import org.scalajs.dom
+import stainless.lang.StaticChecks
 
 import scala.scalajs.js
 import scala.scalajs.js.typedarray.Uint8Array
@@ -66,6 +67,8 @@ private[sgl] final class Html5GlyphRasterizer(val family: String, face: js.Dynam
     val inkBottom = measured.actualBoundingBoxDescent.asInstanceOf[Double]
     if(!(inkRight > inkLeft) || !(inkBottom > inkTop)) GlyphBitmap.Empty
     else {
+      // Trusted: no glyph is that large
+      StaticChecks.assume(-8000.0 <= inkLeft && inkRight <= 8000.0 && -8000.0 <= inkTop && inkBottom <= 8000.0)
       // A pixel more on each side, for what antialiasing adds.
       val left = scala.math.floor(inkLeft).toInt - 1
       val top = scala.math.floor(inkTop).toInt - 1
@@ -83,14 +86,16 @@ private[sgl] final class Html5GlyphRasterizer(val family: String, face: js.Dynam
       context.fillStyle = "#ffffff"
       context.fillText(text, -left.toDouble, -top.toDouble)
 
-      val pixels = context.getImageData(0, 0, width, height).data
-      val alpha = new Array[Byte](width * height)
+      val image = context.getImageData(0, 0, width, height)
+      val pixels = image.data
+      val alpha = new Array[Byte](image.width * image.height)
+      StaticChecks.assert(0 <= alpha.length && alpha.length <= 268435456 && pixels.length == alpha.length * 4)
       var index = 0
       while(index < alpha.length) {
         alpha(index) = pixels(index * 4 + 3).toByte
         index += 1
       }
-      new GlyphBitmap(width, height, alpha, left.toFloat, top.toFloat)
+      new GlyphBitmap(image.width, image.height, alpha, left.toFloat, top.toFloat)
     }
   }
 

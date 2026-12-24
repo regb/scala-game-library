@@ -1,5 +1,8 @@
 package sgl.ui
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
+
 /** A color of an interface, with how opaque it is.
   *
   * `Ink.rgb(0xff8800)` is an orange as written in a paint program or CSS, and
@@ -61,7 +64,10 @@ enum Typeface {
 trait Surface {
   def rect(x: Float, y: Float, width: Float, height: Float, color: Ink): Unit
   def gradient(x: Float, y: Float, width: Float, height: Float, top: Ink, bottom: Ink): Unit
-  def line(x0: Float, y0: Float, x1: Float, y1: Float, thickness: Float, color: Ink): Unit
+  def line(x0: Float, y0: Float, x1: Float, y1: Float, thickness: Float, color: Ink): Unit = {
+    require(thickness >= 0f)
+    AbstractMethodBody[Unit]()
+  }
   def image(name: String, x: Float, y: Float, width: Float, height: Float, tint: Ink = Ink.White): Unit
   /** An image of which the corners keep their size and the middle is stretched.
     * `border` is the part of the image that is corner, from 0 to 0.5, and
@@ -70,12 +76,21 @@ trait Surface {
   def nine(name: String, x: Float, y: Float, width: Float, height: Float, border: Float, size: Float, tint: Ink = Ink.White): Unit
   def hasImage(name: String): Boolean
   /** Writes a line of text, its top left at the point. */
-  def text(value: String, x: Float, y: Float, size: Float, color: Ink, typeface: Typeface): Unit
+  def text(value: String, x: Float, y: Float, size: Float, color: Ink, typeface: Typeface): Unit = {
+    require(0f <= size && size <= Float.MaxValue)
+    AbstractMethodBody[Unit]()
+  }
   /** Draws only what is within a box. */
   def clipped(x: Float, y: Float, width: Float, height: Float)(draw: => Unit): Unit
 
-  def textWidth(value: String, size: Float, typeface: Typeface): Float
-  def lineHeight(size: Float, typeface: Typeface): Float
+  def textWidth(value: String, size: Float, typeface: Typeface): Float = {
+    require(0f <= size && size <= Float.MaxValue)
+    AbstractMethodBody[Float]()
+  }.ensuring(width => width >= 0f)
+  def lineHeight(size: Float, typeface: Typeface): Float = {
+    require(0f <= size && size <= Float.MaxValue)
+    AbstractMethodBody[Float]()
+  }.ensuring(height => height >= 0f)
 }
 
 /** The looks of an interface, and the few measures of how it is used. The

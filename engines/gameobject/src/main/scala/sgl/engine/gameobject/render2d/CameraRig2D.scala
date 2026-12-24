@@ -1,5 +1,8 @@
 package sgl.engine.gameobject.render2d
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 import sgl.engine.gameobject.{ComponentOf, GameContext, GameSystem, Scope, ScreenSize, SystemId, TypedObject}
 import sgl.engine.gameobject.spatial2d.Spatial2D
 import sgl.geometry.Vec2
@@ -68,13 +71,14 @@ final class CameraRig2D(
   /** The zoom it glides to. */
   def goalZoom: Float = targetZoom
   /** The size of what the camera shows now, in world units. */
-  def view: Vec2 = screen * unitsPerPixel(shownSpan)
+  @stainless.annotation.extern // sizes and zooms are far from the smallest and largest numbers
+  def view: Vec2 = { screen * unitsPerPixel(shownSpan) }.ensuring(size => size.x > 0f && size.y > 0f)
   /** How many pixels of the screen a unit of the world takes, now. */
   def pixelsPerUnit: Float = 1f / unitsPerPixel(shownSpan)
 
   def lookAt(point: Vec2): Unit = target = point
 
-  def zoomTo(zoom: Float): Unit = targetZoom = clampZoom(zoom)
+  def zoomTo(zoom: Float): Unit = { StaticChecks.require(zoom > 0f); targetZoom = clampZoom(zoom) }
 
   /** Is where it glides to, at once. */
   def jump(): Unit = {
@@ -101,6 +105,7 @@ final class CameraRig2D(
     * is under it stays under it, as with a mouse wheel or a pinch.
     */
   def zoomAbout(factor: Float, screenPoint: Vec2): Unit = {
+    StaticChecks.require(factor > 0f)
     val before = unitsPerPixel(1f / targetZoom)
     targetZoom = clampZoom(targetZoom * factor)
     target = target + (screenPoint - screen * 0.5f) * (before - unitsPerPixel(1f / targetZoom))

@@ -1,5 +1,6 @@
 package sgl.engine.gameobject.extras
 
+import stainless.lang.StaticChecks._
 import sgl.FontFace
 import sgl.engine.gameobject.{Color, ComponentOf, GameSetup, GameContext, GameModule, Globals, RequiresGlobals, Scope, Stage, GameSystem, SystemId, TypedObject, World}
 import sgl.engine.gameobject.render2d.{Painter2D, Render2D}
@@ -31,17 +32,22 @@ final class TextOverlay(
     var order: Int = 0,
     var font: FontFace = FontFace.default()
 ) extends ComponentOf(obj) with RequiresGlobals {
+  require(0f <= size && size <= 10000f)
   override def requiredGlobals: Vector[Class[?]] =
     super.requiredGlobals :+ Globals.keyOf[TextOverlayModule.type]
 
   /** The space between the box and its text, on every side. */
-  def padding: Float = size / 2f
+  def padding: Float = { size / 2f }.ensuring(padding => 0f <= padding && padding <= 5000f)
 
   /** The width of the box, for the lines it has now. */
-  def width: Float = lines.foldLeft(0f)((widest, line) => scala.math.max(widest, font.width(line, size))) + padding * 2f
+  @stainless.annotation.extern // the widest of the lines
+  def width: Float = {
+    lines.foldLeft(0f)((widest, line) => scala.math.max(widest, font.width(line, size))) + padding * 2f
+  }.ensuring(width => width >= 0f)
 
   /** The height of the box, for the lines it has now. */
-  def height: Float = lines.size.toFloat * font.lineHeight(size) + padding * 2f
+  @stainless.annotation.extern // the font size is far from the largest number
+  def height: Float = { lines.size.toFloat * font.lineHeight(size) + padding * 2f }.ensuring(height => height >= 0f)
 }
 
 object TextOverlaySystem extends GameSystem {

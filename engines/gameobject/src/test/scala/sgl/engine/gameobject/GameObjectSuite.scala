@@ -214,6 +214,45 @@ class GameObjectSuite extends AnyFunSuite {
     assert(error.getMessage.contains("keep being created"))
   }
 
+  test("an object that a destroy action creates is destroyed with its scope") {
+    for(end <- Seq[(World, Scope) => Unit](_.destroyScope(_), (world, _) => world.dispose())) {
+      val world = new World
+      val scene = world.createScope("scene")
+      var late: Option[GameObject] = None
+      scene.onDestroy(() => late = Some(world.createObject("late")(using scene)))
+      end(world, scene)
+      assert(!scene.isActive && late.nonEmpty)
+      assert(!late.get.isAlive && world.objects.isEmpty)
+    }
+  }
+
+  test("a destroy action that another one registers runs next") {
+    for(end <- Seq[(World, Scope) => Unit](_.destroyScope(_), (world, _) => world.dispose())) {
+      val world = new World
+      val scene = world.createScope("scene")
+      val events = scala.collection.mutable.ArrayBuffer.empty[String]
+      scene.onDestroy(() => events += "last")
+      scene.onDestroy(() => {
+        events += "first"
+        scene.onDestroy(() => scene.onDestroy(() => events += "third"))
+        scene.onDestroy(() => events += "second")
+      })
+      end(world, scene)
+      assert(events.toVector === Vector("first", "second", "third", "last"))
+    }
+  }
+
+  test("a scope whose destroy actions keep registering others is reported") {
+    val world = new World
+    val scene = world.createScope("scene")
+    def again(): Unit = scene.onDestroy(() => again())
+    again()
+    val error = intercept[CompositionError] {
+      world.destroyScope(scene)
+    }
+    assert(error.getMessage.contains("never gets empty"))
+  }
+
   test("a rejected attach does not build the component") {
     val world = new World
     import world.given

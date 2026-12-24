@@ -1,5 +1,6 @@
 package sgl.examples.beacon
 
+import stainless.lang.StaticChecks._
 import sgl.Input
 import sgl.engine.gameobject._
 import sgl.engine.gameobject.render2d._
@@ -14,6 +15,7 @@ final case class Coast(stars: Set[Int], required: Int) extends Scene {
   override def load(context: GameContext)(using Scope): Unit = {
     val probe = context.world.globals.getOption[CoastProbe]
     var tile = 0
+    require(0 <= tile && tile <= 2)
     var remaining = stars
     var held = false
 
@@ -57,11 +59,16 @@ trait BeaconRun extends OpenGLGameObjectApp {
 
 private object Shore {
   def draw(p: Painter2D, tile: Int, stars: Set[Int], lit: Boolean): Unit = {
+    require(0 <= tile && tile <= 2)
     val scale = math.min(p.screenSize.x / 160f, p.screenSize.y / 80f)
     val left = (p.screenSize.x - 160f * scale) / 2f
     val top = (p.screenSize.y - 80f * scale) / 2f
     def box(x: Int, y: Int, w: Int, h: Int, rgb: Int): Unit = {
-      def channel(shift: Int): Float = ((rgb >> shift) & 255) / 255f
+      require(w >= 0 && h >= 0)
+      def channel(shift: Int): Float = {
+        require(0 <= shift && shift <= 16)
+        ((rgb >> shift) & 255) / 255f
+      }.ensuring(value => 0f <= value && value <= 1f)
       def at(i: Int, j: Int) = Vec2(left + i * scale, top + j * scale)
       p.quad(at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h), Color(channel(16), channel(8), channel(0)))
     }

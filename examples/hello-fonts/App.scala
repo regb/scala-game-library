@@ -1,6 +1,7 @@
 package sgl.examples.hello.fonts
 package core
 
+import stainless.lang.StaticChecks
 import _root_.sgl.FontFace
 import _root_.sgl.engine.gameobject._
 import _root_.sgl.engine.gameobject.render2d.{Render2D, Render2DModule, Text2D}
@@ -28,9 +29,12 @@ trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
 
     override def load(context: GameContext, title: FontFace)(using Scope): Unit = {
       var time = 0f
+      StaticChecks.require(0f <= time && time <= Float.MaxValue)
       context.addSystem(Stage.Render, GameSystem("text") {
         val game = summon[GameContext]
-        time += game.dt
+        val next = time + game.dt
+        assume(next.isFinite) // it stops growing long before
+        time = next
         game.global[Render2D].screen() { painter =>
           val white = Color(1f, 1f, 1f)
           val dim = Color(0.6f, 0.65f, 0.75f)

@@ -2,23 +2,32 @@ package sgl.lwjgl
 
 import sgl.WindowProvider
 import sgl.util.Loader
+import stainless.annotation.contracts.{changesStable, stable}
+import stainless.lang.StaticChecks
 
 /** Window dimensions shared by visible and headless LWJGL contexts. */
 trait LwjglWindowProvider extends WindowProvider {
   val frameDimension: (Int, Int)
   val ScreenForcePPI: Option[Float] = None
+  StaticChecks.require(ScreenForcePPI.forall(ppi => 0f < ppi && ppi <= 100000f))
 
   private var framebufferWidth: Int = 0
   private var framebufferHeight: Int = 0
+  StaticChecks.require(0 <= framebufferWidth && framebufferWidth <= 1048576)
+  StaticChecks.require(0 <= framebufferHeight && framebufferHeight <= 1048576)
 
+  /** A window that is minimized may have 0 pixels. */
+  @changesStable
   protected final def setFramebufferSize(width: Int, height: Int): Unit = {
-    require(width > 0 && height > 0, "Framebuffer dimensions must be positive")
+    StaticChecks.require(0 <= width && width <= 1048576 && 0 <= height && height <= 1048576)
     framebufferWidth = width
     framebufferHeight = height
   }
 
   // What a window on a desktop can do, and one that is not shown cannot.
+  @stable
   protected def windowCanFullscreen: Boolean = false
+  @stable
   protected def windowIsFullscreen: Boolean = false
   protected def windowSetFullscreen(fullscreen: Boolean): Unit = {}
   private var copied: Option[String] = None

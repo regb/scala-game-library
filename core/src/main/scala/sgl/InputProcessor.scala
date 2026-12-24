@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks._
 import Input._
 
 /** An InputProcessor interface that can be registered and will be invoked by the framework.
@@ -19,9 +21,11 @@ import Input._
   */
 trait InputProcessor {
 
+  @changesStable
   def keyDown(key: Keys.Key): Boolean = {
     false
   }
+  @changesStable
   def keyUp(key: Keys.Key): Boolean = {
     false
   }
@@ -31,6 +35,7 @@ trait InputProcessor {
     * platforms only repeat the last key that went down. The key has been down
     * all along: this is not followed by a `keyUp` of its own.
     */
+  @changesStable
   def keyRepeated(key: Keys.Key): Boolean = {
     false
   }
@@ -42,17 +47,21 @@ trait InputProcessor {
     * of too, by `keyDown` or `keyRepeated`. Keys that are shortcuts, with control
     * for example, type nothing.
     */
+  @changesStable
   def textInput(text: String): Boolean = {
     false
   }
 
   // Mouse events, no "drag" events as this is simply derived from down + moved events.
+  @changesStable
   def mouseMoved(x: Int, y: Int): Boolean = {
     false
   }
+  @changesStable
   def mouseDown(x: Int, y: Int, mouseButton: MouseButtons.MouseButton): Boolean = {
     false
   }
+  @changesStable
   def mouseUp(x: Int, y: Int, mouseButton: MouseButtons.MouseButton): Boolean = {
     false
   }
@@ -63,10 +72,12 @@ trait InputProcessor {
     * and browsers mostly in pixels, about 100 for a notch, or in lines. The
     * system can have them reversed, and scaled, by a setting of the user.
     */
+  @changesStable
   def mouseScrolled(amountX: Float, amountY: Float, unit: ScrollUnits.ScrollUnit): Boolean = {
     false
   }
 
+  @changesStable
   def systemAction(action: InputActions.Action): Boolean = {
     false
   }
@@ -78,13 +89,19 @@ trait InputProcessor {
    * could be called touchDragged, and maybe that's a better name?
    */
 
+  @changesStable
   def touchMoved(x: Int, y: Int, pointer: Int): Boolean = {
+    require(0 <= pointer && pointer < 10)
     false
   }
+  @changesStable
   def touchDown(x: Int, y: Int, pointer: Int): Boolean = {
+    require(0 <= pointer && pointer < 10)
     false
   }
+  @changesStable
   def touchUp(x: Int, y: Int, pointer: Int): Boolean = {
+    require(0 <= pointer && pointer < 10)
     false
   }
 

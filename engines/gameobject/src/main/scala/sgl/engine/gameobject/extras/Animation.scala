@@ -1,5 +1,6 @@
 package sgl.engine.gameobject.extras
 
+import stainless.lang.StaticChecks
 import sgl.engine.gameobject.{ComponentOf, GameContext, GameModule, GameSetup, GameSystem, Globals, RequiresGlobals, Scope, Stage, SystemId, TypedObject}
 import sgl.engine.gameobject.render2d.{SpriteRenderer, SpriteVisual}
 
@@ -23,6 +24,7 @@ final case class Animation[+A](frames: Vector[A], secondsPerFrame: Double, mode:
 
   /** The frame to show that many seconds after the start. */
   def at(seconds: Double): A = {
+    StaticChecks.require(seconds >= 0.0)
     require(seconds >= 0.0, s"An animation has no frame at $seconds seconds")
     val step = (seconds / secondsPerFrame).toLong
     val size = frames.size.toLong
@@ -50,7 +52,9 @@ final class SpriteAnimation(
 ) extends ComponentOf(obj) with RequiresGlobals {
   private val renderer = obj.get[SpriteRenderer]
   private var seconds = 0.0
+  StaticChecks.require(seconds >= 0.0)
   private var currentSpeed = 1f
+  StaticChecks.require(0f <= currentSpeed && currentSpeed <= Float.MaxValue)
   show()
 
   def animation: Animation[SpriteVisual] = current
@@ -59,6 +63,7 @@ final class SpriteAnimation(
   /** How many times faster than its frames say it plays: 0 stays on a frame. */
   def speed: Float = currentSpeed
   def speed_=(value: Float): Unit = {
+    StaticChecks.require(value <= Float.MaxValue)
     require(value >= 0f, s"An animation cannot play at a speed of $value")
     currentSpeed = value
   }
@@ -75,6 +80,7 @@ final class SpriteAnimation(
   }
 
   private[gameobject] def advance(dt: Float): Unit = {
+    StaticChecks.require(0f <= dt && dt <= 3600f)
     seconds += dt * currentSpeed
     show()
   }

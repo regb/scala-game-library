@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.lang.StaticChecks
+
 import sgl.util.{DefaultLoader, Loader}
 
 import scala.collection.mutable.ArrayBuffer
@@ -18,6 +20,7 @@ final class CapturedFrame(val width: Int, val height: Int, val rgba: Array[Byte]
     s"Expected ${width * height * CapturedFrame.BytesPerPixel} RGBA bytes, got ${rgba.length}")
 
   val rowStride: Int = width * CapturedFrame.BytesPerPixel
+  StaticChecks.require(rowStride > 0)
 }
 
 object CapturedFrame {

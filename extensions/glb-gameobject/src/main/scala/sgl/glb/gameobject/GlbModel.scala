@@ -1,5 +1,8 @@
 package sgl.glb.gameobject
 
+import stainless.annotation._
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
 import java.net.URI
 
 import scala.collection.mutable
@@ -149,7 +152,10 @@ object GlbModel {
       val clips: Vector[Clip]
   ) {
     /** The clip of that name in the file, the first one if several have it. */
-    def clip(name: String): Option[Clip] = clips.find(_.name == name)
+    @extern // each clip of a file is parsed for its nodes
+    def clip(name: String): Option[Clip] = {
+      clips.find(_.name == name)
+    }.ensuring(clip => clip.forall(_.rest.size == nodes.size))
 
     /** The box around the model, in its own space and with its nodes at rest:
       * what to scale or center it by. None for a model that draws nothing.
@@ -168,6 +174,7 @@ object GlbModel {
       * belong to the given scope, which is the one the model was loaded in, or
       * any scope for a model loaded in the global one.
       */
+    @extern // that the loop adds an object for each node
     def instantiate(
         parent: GameObject3D,
         name: String = "GLB instance",
@@ -192,7 +199,7 @@ object GlbModel {
           root.destroy()
           throw cause
       }
-    }
+    }.ensuring(res => res.nodes.size == nodes.size)
   }
 
   /** Reads a GLB 2.0 scene without loading its external images or using a

@@ -1,5 +1,7 @@
 package sgl
 
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 import sgl.assets.AudioAsset
 import sgl.util.Loader
 
@@ -66,7 +68,10 @@ trait AudioProvider {
         * @param volume volume value, from 0.0 to 1.0, act as a multiplier on
         *   the system current volume.
         */
-      def play(volume: Float): Option[PlayedSound]
+      def play(volume: Float): Option[PlayedSound] = {
+        require(0f <= volume && volume <= 1f)
+        AbstractMethodBody[Option[PlayedSound]]()
+      }
       def play(): Option[PlayedSound] = play(1f)
 
       /** Returns a cloned version of the Sound but in a different play configuration.
@@ -107,7 +112,10 @@ trait AudioProvider {
         * @param rate from 0.5 to 2, the play speed (from half to twice as fast
         *   as the original).
         */
-      def withConfig(loop: Int, rate: Float): Sound
+      def withConfig(loop: Int, rate: Float): Sound = {
+        require(loop >= -1 && 0.5f <= rate && rate <= 2f)
+        AbstractMethodBody[Sound]()
+      }
   
       /** Returns a cloned version of the sound but in a looped state.
         *
@@ -129,7 +137,7 @@ trait AudioProvider {
         * to set the state of the sound, unless you are willing to set the
         * state before every call to play).
         */
-      def looped(n: Int): Sound = withConfig(n, 1f)
+      def looped(n: Int): Sound = { require(n >= -1); withConfig(n, 1f) }
       def looped: Sound = looped(-1)
 
       // An interesting extension to the looped interface is how to combine several
@@ -267,7 +275,10 @@ trait AudioProvider {
         * The volume should be set prior to playing the music, otherwise
         * it's behavior is undefined.
         */
-      def setVolume(volume: Float): Unit
+      def setVolume(volume: Float): Unit = {
+        require(0f <= volume && volume <= 1f)
+        AbstractMethodBody[Unit]()
+      }
   
       /** Set the music to be looping or not.
         *

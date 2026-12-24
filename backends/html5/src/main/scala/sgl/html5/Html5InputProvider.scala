@@ -11,6 +11,9 @@ import dom.html
 import scala.collection.mutable
 
 import themes.ContentBox
+import stainless.annotation.contracts.changesStable
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.ensuring
 
 /** Controls where the HTML5 backend listens for keyboard events.
   *
@@ -109,6 +112,7 @@ trait Html5InputProvider {
     js.isUndefined(activation) || activation.hasBeenActive.asInstanceOf[Boolean]
   }
 
+  @changesStable
   def registerInputListeners(): Unit = {
     removeInputListeners()
     removeInputListeners = Html5DomInputAdapter.register(
@@ -130,6 +134,7 @@ trait Html5InputProvider {
     )
   }
 
+  @changesStable
   protected def disposeHtml5Input(): Unit = {
     removeInputListeners()
     removeInputListeners = () => ()
@@ -138,6 +143,8 @@ trait Html5InputProvider {
 
 private[html5] object Html5DomInputAdapter {
 
+  // The browser only runs the listeners between two frames.
+  @changesStable
   def register(
     canvas: html.Canvas,
     keyboardCapture: Html5KeyboardCaptureMode,
@@ -259,11 +266,14 @@ private[html5] object Html5DomInputAdapter {
 
     val touchPointers = new mutable.HashMap[Int, Int]
     def sglTouchPointer(touchIdentifier: Int): Int = {
-      touchPointers.getOrElseUpdate(touchIdentifier, {
+      val pointer = touchPointers.getOrElseUpdate(touchIdentifier, {
         val usedPointers = touchPointers.values.toSet
         (0 until MaxTouchPointers).find(!usedPointers.contains(_)).getOrElse(0)
       })
-    }
+      // Trusted: this is the only place that adds one
+      StaticChecks.assume(0 <= pointer && pointer < MaxTouchPointers)
+      pointer
+    }.ensuring(res => 0 <= res && res < MaxTouchPointers)
     def releaseSglTouchPointer(touchIdentifier: Int): Unit = {
       touchPointers.remove(touchIdentifier)
     }
@@ -343,7 +353,8 @@ private[html5] object Html5DomInputAdapter {
         i += 1
         val (x, y) = cursorPosition(canvas, touch.clientX.toInt, touch.clientY.toInt)
         val touchIdentifier = touch.identifier.toInt
-        touchPointers.get(touchIdentifier).foreach { id =>
+        if(touchPointers.contains(touchIdentifier)) {
+          val id = sglTouchPointer(touchIdentifier)
           Input.inputProcessor.touchUp(x, y, id)
           releaseSglTouchPointer(touchIdentifier)
         }

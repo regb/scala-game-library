@@ -133,6 +133,8 @@ trait HeadlessOpenGLApp extends LwjglWindowProvider
 
   final def start(): Unit = {
     if(started) throw new IllegalStateException("Headless application is already started")
+    require(frameDimension._1 > 0 && frameDimension._2 > 0 && frameDimension._1 <= 16384 && frameDimension._2 <= 16384,
+      "The frame must have between 1 and 16384 pixels on each side")
     ownerThread = Thread.currentThread()
     initializeEgl()
     setFramebufferSize(frameDimension._1, frameDimension._2)

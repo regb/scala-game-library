@@ -1,5 +1,7 @@
 package sgl.util
 
+import stainless.lang.StaticChecks
+
 // Not too sure how to export these functionalities, but for
 // a start we will just have a static object with one function
 // per tweening style (linear, quadratic, or any other crazy shapes).
@@ -98,6 +100,7 @@ object TweeningEquations {
    */
   
   def linear(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     require(duration > 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
@@ -105,6 +108,7 @@ object TweeningEquations {
   }
 
   def easeInQuad(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
     else {
@@ -113,6 +117,7 @@ object TweeningEquations {
     }
   }
   def easeOutQuad(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
     else {
@@ -122,6 +127,7 @@ object TweeningEquations {
     }
   }
   def easeInOutQuad(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
     else {
@@ -139,6 +145,7 @@ object TweeningEquations {
   // TODO: easeOutInQuad
 
   def easeInCube(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
     else {
@@ -147,6 +154,7 @@ object TweeningEquations {
     }
   }
   def easeOutCube(duration: Int, start: Float, end: Float)(elapsed: Int): Float = {
+    StaticChecks.require(duration > 0 && elapsed >= 0)
     if(elapsed <= 0) start
     else if(elapsed >= duration) end
     else {

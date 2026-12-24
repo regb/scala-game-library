@@ -5,6 +5,9 @@ import scala.reflect.ClassTag
 
 import sgl.util.Loader
 
+import stainless.lang.StaticChecks
+import stainless.lang.StaticChecks.{require => _, assert => _, assume => _, _}
+
 /** Stable identity for a game object. */
 final case class ObjectId(value: Int) extends AnyVal
 
@@ -254,14 +257,23 @@ final class Scope private[gameobject] (val id: ScopeId, val name: String, privat
   private var firstObject: GameObject = null
   private var lastObject: GameObject = null
 
+  // What to run when the scope is destroyed, last registered first.
+  private var destroyActions: List[() => Unit] = Nil
+
+  // Nothing outlives its scope: one that is no longer active has no object, and no action left to run.
+  StaticChecks.require(activeValue || firstObject == null)
+  StaticChecks.require(activeValue || destroyActions.isEmpty)
+
   private[gameobject] def add(obj: GameObject): Unit = {
+    StaticChecks.require(isActive)
     obj.previousInScope = lastObject
     if(lastObject == null) firstObject = obj else lastObject.nextInScope = obj
     lastObject = obj
   }
 
   private[gameobject] def remove(obj: GameObject): Unit = {
-    if(obj.previousInScope == null) firstObject = obj.nextInScope else obj.previousInScope.nextInScope = obj.nextInScope
+    if(obj.previousInScope != null) obj.previousInScope.nextInScope = obj.nextInScope
+    else if(firstObject != null) firstObject = obj.nextInScope
     if(obj.nextInScope == null) lastObject = obj.previousInScope else obj.nextInScope.previousInScope = obj.previousInScope
     obj.previousInScope = null
     obj.nextInScope = null
@@ -269,12 +281,16 @@ final class Scope private[gameobject] (val id: ScopeId, val name: String, privat
 
   // Not the ones whose destroy hooks are running.
   private[gameobject] def liveObjects: Vector[GameObject] =
-    Iterator.iterate(firstObject)(_.nextInScope).takeWhile(_ != null).filter(_.isAlive).toVector
+    Iterator.iterate(firstObject)(_.nextInScope).takeWhile(_ != null).toVector
 
-  private val destroyActions = mutable.ArrayBuffer.empty[() => Unit]
+  /** Whether nothing is left to destroy or to run. */
+  private[gameobject] def isEmpty: Boolean = firstObject == null && destroyActions.isEmpty
 
   def isActive: Boolean = activeValue
-  private[gameobject] def deactivate(): Unit = activeValue = false
+  private[gameobject] def deactivate(): Unit = {
+    StaticChecks.require(isEmpty)
+    activeValue = false
+  }.ensuring(_ => !isActive)
 
   // Set while the scene the scope belongs to is preloading: it can own assets
   // but not objects yet.
@@ -299,15 +315,19 @@ final class Scope private[gameobject] (val id: ScopeId, val name: String, privat
     */
   def onDestroy(action: () => Unit): Unit = {
     if(!activeValue) throw new CompositionError(s"Cannot register a destroy action on inactive scope $name")
-    destroyActions += action
+    destroyActions = action :: destroyActions
   }
 
-  // Runs and forgets the actions; every one runs even if another throws.
+  // Runs and forgets the actions; every one runs even if another throws. One
+  // that an action registers runs next. It runs as many as there are at first:
+  // some are left when actions keep registering others.
   private[gameobject] def runDestroyActions(): Option[Throwable] = {
     var failure: Option[Throwable] = None
-    val actions = destroyActions.toVector.reverse
-    destroyActions.clear()
-    actions.foreach { action =>
+    var count = destroyActions.size
+    while(count > 0 && destroyActions.nonEmpty) {
+      val action = destroyActions.head
+      destroyActions = destroyActions.tail
+      count -= 1
       try action()
       catch { case scala.util.control.NonFatal(error) => if(failure.isEmpty) failure = Some(error) }
     }
@@ -467,9 +487,9 @@ final class World {
       )
     }
     val obj = new GameObject(ObjectId(nextObjectId), name, scope, this)
+    scope.add(obj)
     nextObjectId += 1
     objectsById(obj.id.value) = obj
-    scope.add(obj)
     obj
   }
 
@@ -486,6 +506,7 @@ final class World {
     if(obj.world ne this) throw new CompositionError(s"Object ${obj.id.value} belongs to a different world")
     if(!obj.isAlive) return
     obj.markDestroyed()
+    obj.scope.remove(obj)
     val components = obj.components.entries.toVector
     var failure: Option[Throwable] = None
     components.foreach { case (_, component) =>
@@ -494,25 +515,41 @@ final class World {
     }
     components.foreach { case (key, component) => removeComponent(key, component) }
     objectsById.remove(obj.id.value)
-    obj.scope.remove(obj)
     failure.foreach(throw _)
   }
 
-  /** Destroys every object of a scope, including the ones an `onDestroy` hook
-    * creates in it along the way, then retires the scope. The global scope is
-    * emptied but stays usable.
+  /** Destroys every object of a scope and runs its destroy actions, including
+    * what these and the `onDestroy` hooks create or register in it along the
+    * way, then retires the scope. The global scope is emptied but stays usable.
     */
   def destroyScope(scope: Scope): Unit = {
     if(scope.world ne this) throw new CompositionError("Cannot destroy a scope belonging to another world")
     if(!scope.isActive) return
-    val objectsFailure = destroyAll(scope.liveObjects)
-    val actionsFailure = scope.runDestroyActions()
+    val failure = clear(scope)
     if(scope ne globalScope) {
       scope.deactivate()
       scopesBuffer -= scope
     }
-    objectsFailure.orElse(actionsFailure).foreach(throw _)
+    failure.foreach(throw _)
   }
+
+  // Destroys the objects of a scope and runs its actions, until there is none
+  // of either: an action may create an object, or register another action.
+  private def clear(scope: Scope): Option[Throwable] = {
+    var failure: Option[Throwable] = None
+    var rounds = 0
+    while(!scope.isEmpty) {
+      if(rounds == World.MaxDestroyRounds) {
+        throw new CompositionError(
+          s"Scope ${scope.name} never gets empty: its destroy actions keep creating objects or registering other actions")
+      }
+      val objectsFailure = destroyAll(scope.liveObjects)
+      val actionsFailure = scope.runDestroyActions()
+      if(failure.isEmpty) failure = objectsFailure.orElse(actionsFailure)
+      rounds += 1
+    }
+    failure
+  }.ensuring(_ => scope.isEmpty)
 
   // Destroys the selected objects until none is left, so that objects created
   // by a destroy hook are swept too. Every object is destroyed even if a hook
@@ -547,9 +584,9 @@ final class World {
     if(!activeValue) return
     var failure = destroyAll(objects)
     scopesBuffer.toVector.reverse.foreach { scope =>
-      val actionsFailure = scope.runDestroyActions()
-      if(failure.isEmpty) failure = actionsFailure
+      val scopeFailure = clear(scope)
       scope.deactivate()
+      if(failure.isEmpty) failure = scopeFailure
     }
     scopesBuffer.clear()
     activeValue = false

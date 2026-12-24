@@ -1,5 +1,9 @@
 package sgl
 
+import stainless.annotation._
+import stainless.annotation.contracts.immediate
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 import sgl.assets.{DrawableAsset, FontAsset}
 import util.Loader
 
@@ -90,13 +94,15 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * don't want to rely on the width of the bitmap but instead use a world
         * coordinates system and draw the bitmap into that system.
         */
-      def width: Int
+      @pure
+      def width: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576)
 
       /** The height in pixel of the bitmap, in memory.
         *
         * Same notes as for width.
         */
-      def height: Int
+      @pure
+      def height: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576)
 
       /** Release the bitmap resources.
         *
@@ -127,13 +133,21 @@ trait CanvasProvider extends GraphicsHelpersComponent {
 
     abstract class AbstractFont {
       /** Return the same font family and style but with a new point size. */
-      def withSize(size: Int): Font
+      @pure
+      def withSize(size: Int): Font = {
+        require(0 < size && size <= 1048576)
+        AbstractMethodBody[Font]()
+      }.ensuring(res => res.size == size)
+      @pure
       def withStyle(style: Font.Style): Font
 
       /** The point size specified by withSize. */
-      def size: Int
+      @pure
+      def size: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 < res && res <= 1048576)
 
+      @pure
       def isBold: Boolean
+      @pure
       def isItalic: Boolean
     }
     /** A typeface represents the typeface (font family) and style of a font 
@@ -144,7 +158,11 @@ trait CanvasProvider extends GraphicsHelpersComponent {
     type Font <: AbstractFont
 
     abstract class FontCompanion {
-      def create(family: String, style: Style, size: Int): Font
+      @pure
+      def create(family: String, style: Style, size: Int): Font = {
+        require(0 < size && size <= 1048576)
+        AbstractMethodBody[Font]()
+      }.ensuring(res => res.size == size)
 
       /** Load a font from a typed font asset.
         *
@@ -157,10 +175,15 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         */
       def load(asset: FontAsset): Loader[Font]
 
+      @pure
       def Default: Font
+      @pure
       def DefaultBold: Font
+      @pure
       def Monospace: Font
+      @pure
       def SansSerif: Font
+      @pure
       def Serif: Font
 
       sealed trait Style
@@ -175,27 +198,47 @@ trait CanvasProvider extends GraphicsHelpersComponent {
     abstract class ColorCompanion {
 
       /** RGB color code, each value from 0 to 255 */
-      def rgb(r: Int, g: Int, b: Int): Color
+      @pure
+      def rgb(r: Int, g: Int, b: Int): Color = {
+        require(0 <= r && r <= 255 && 0 <= g && g <= 255 && 0 <= b && b <= 255)
+        AbstractMethodBody[Color]()
+      }
 
       /** RGBA color code, each value from 0 to 255
         *
         * Alpha is also in the range 0-255, with 0 being fully
         * transparent, and 255 fully opaque
         */
-      def rgba(r: Int, g: Int, b: Int, a: Int): Color
+      @pure
+      def rgba(r: Int, g: Int, b: Int, a: Int): Color = {
+        require(0 <= r && r <= 255 && 0 <= g && g <= 255 && 0 <= b && b <= 255 && 0 <= a && a <= 255)
+        AbstractMethodBody[Color]()
+      }
 
+      @pure
       def Black: Color = rgb(0, 0, 0)
+      @pure
       def Blue: Color = rgb(0, 0, 255)
+      @pure
       def Cyan: Color = rgb(0, 255, 255)
+      @pure
       def DarkGray: Color = rgb(68, 68, 68)
+      @pure
       def Gray: Color = rgb(136, 136, 136)
+      @pure
       def Green: Color = rgb(0, 255, 0)
+      @pure
       def LightGray: Color = rgb(204, 204, 204)
+      @pure
       def Magenta: Color = rgb(255, 0, 255)
+      @pure
       def Red: Color = rgb(255, 0, 0)
+      @pure
       def White: Color = rgb(255, 255, 255)
+      @pure
       def Yellow: Color = rgb(255, 255, 0)
 
+      @pure
       def Transparent: Color = rgba(0, 0, 0, 0)
     }
     val Color: ColorCompanion
@@ -209,17 +252,26 @@ trait CanvasProvider extends GraphicsHelpersComponent {
     }
 
     trait AbstractPaint {
+      @pure
       def font: Font
-      def withFont(font: Font): Paint
+      @pure
+      def withFont(font: Font): Paint = { AbstractMethodBody[Paint]() }.ensuring(res => res.font.size == font.size)
 
+      @pure
       def color: Color
-      def withColor(color: Color): Paint
+      @pure
+      def withColor(color: Color): Paint = { AbstractMethodBody[Paint]() }.ensuring(res => res.font.size == font.size)
 
+      @pure
       def alignment: Alignments.Alignment
-      def withAlignment(alignment: Alignments.Alignment): Paint
+      @pure
+      def withAlignment(alignment: Alignments.Alignment): Paint = {
+        AbstractMethodBody[Paint]()
+      }.ensuring(res => res.font.size == font.size)
     }
 
     type Paint <: AbstractPaint
+    @pure
     def defaultPaint: Paint
 
     /** A reusable, width-constrained block of text.
@@ -229,16 +281,25 @@ trait CanvasProvider extends GraphicsHelpersComponent {
       * Explicit empty lines are included in `lines` and `lineCount`.
       */
     trait AbstractTextLayout {
-      def width: Int
-      def layoutWidth: Int
-      def height: Int
-      def lineCount: Int
-      def lineHeight: Int
-      def ascent: Int
-      def descent: Int
+      @pure
+      def width: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576)
+      @pure
+      def layoutWidth: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 < res)
+      @pure
+      def height: Int = { AbstractMethodBody[Int]() }.ensuring(res => 0 <= res && res <= 1048576)
+      @pure
+      def lineCount: Int = { AbstractMethodBody[Int]() }.ensuring(res => res >= 0)
+      @pure
+      def lineHeight: Int = { AbstractMethodBody[Int]() }.ensuring(res => res >= 0)
+      @pure
+      def ascent: Int = { AbstractMethodBody[Int]() }.ensuring(res => res >= 0)
+      @pure
+      def descent: Int = { AbstractMethodBody[Int]() }.ensuring(res => res >= 0)
+      @pure
       def lines: Seq[String]
 
       /** True when even a single character could not fit in `layoutWidth`. */
+      @pure
       def overflowed: Boolean
     }
     type TextLayout <: AbstractTextLayout
@@ -318,6 +379,7 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * The body will still apply mutations to the same canvas, so any
         * draw calls will be visible.
         */
+      @immediate
       def withSave[A](body: => A): A
 
       /** translate the origin by (x, y).
@@ -353,7 +415,10 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * The clip also does not impact the canvas dimensions, it's more of a
         * transparent layer that filters out draw calls outside of it.
         */
-      def clipRect(x: Float, y: Float, width: Float, height: Float): Unit
+      def clipRect(x: Float, y: Float, width: Float, height: Float): Unit = {
+        require(width >= 0f && height >= 0f)
+        AbstractMethodBody[Unit]()
+      }
 
       /*
        * Then the canvas provide standard drawing methods
@@ -382,12 +447,16 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         drawBitmap(bitmap, x, y, 0, 0, bitmap.width, bitmap.height, 1f, 1f)
 
       /** draw the bitmap at x and y with a scaling factor. */
-      def drawBitmap(bitmap: Bitmap, x: Float, y: Float, s: Float): Unit =
+      def drawBitmap(bitmap: Bitmap, x: Float, y: Float, s: Float): Unit = {
+        require(s >= 0f)
         drawBitmap(bitmap, x, y, 0, 0, bitmap.width, bitmap.height, s, 1f)
+      }
 
       /** draw the bitmap at x and y with a scaling factor and alpha transparency. */
-      def drawBitmap(bitmap: Bitmap, x: Float, y: Float, s: Float, alpha: Float): Unit =
+      def drawBitmap(bitmap: Bitmap, x: Float, y: Float, s: Float, alpha: Float): Unit = {
+        require(s >= 0f && 0f <= alpha && alpha <= 1f)
         drawBitmap(bitmap, x, y, 0, 0, bitmap.width, bitmap.height, s, alpha)
+      }
 
       /** draw a selected rectangle from the bitmap at canvas position dx and dy.
         *
@@ -399,8 +468,10 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * factor between 0 and 1 factor and alpha is the transparency between 0
         * and 1 (with 1 being fully opaque).
         */
-      def drawBitmap(bitmap: Bitmap, dx: Float, dy: Float, sx: Int, sy: Int, width: Int, height: Int, s: Float = 1f, alpha: Float = 1f): Unit =
+      def drawBitmap(bitmap: Bitmap, dx: Float, dy: Float, sx: Int, sy: Int, width: Int, height: Int, s: Float = 1f, alpha: Float = 1f): Unit = {
+        require(0 <= sx && 0 <= sy && 0 <= width && 0 <= height && s >= 0f && 0f <= alpha && alpha <= 1f)
         drawBitmap(bitmap, dx, dy, s*width, s*height, sx, sy, width, height, alpha)
+      }
 
       /** draw a rectangle from the bitmap to a rectangle in the canvas.
         *
@@ -413,13 +484,19 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * The source rectangle of the bitmap is drawned and scaled to fit the
         * destination rectangle in the canvas.
         */
-      def drawBitmap(bitmap: Bitmap, dx: Float, dy: Float, dw: Float, dh: Float, sx: Int, sy: Int, sw: Int, sh: Int, alpha: Float): Unit
+      def drawBitmap(bitmap: Bitmap, dx: Float, dy: Float, dw: Float, dh: Float, sx: Int, sy: Int, sw: Int, sh: Int, alpha: Float): Unit = {
+        require(dw >= 0f && dh >= 0f && 0 <= sx && 0 <= sy && 0 <= sw && 0 <= sh && 0f <= alpha && alpha <= 1f)
+        AbstractMethodBody[Unit]()
+      }
 
       // TODO: provide a way to control pencil thickness. Probably in Paint? Could also be just one extra argument, since it might not
       // be used in two many other places (although, font size feels slightly similar).
       def drawLine(x1: Float, y1: Float, x2: Float, y2: Float, paint: Paint): Unit
 
-      def drawRect(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit
+      def drawRect(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit = {
+        require(width >= 0f && height >= 0f)
+        AbstractMethodBody[Unit]()
+      }
 
       //only supported by Android API 21+
       //it would be nice to have a typesafe way to add those features with
@@ -434,13 +511,19 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * width is the full width of the oval to be drawn, and height
         * is the full height.
         */
-      def drawOval(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit
+      def drawOval(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit = {
+        require(width >= 0f && height >= 0f)
+        AbstractMethodBody[Unit]()
+      }
 
       /** Draw a circle centered at (x,y).
         * 
         * kx and y are the center coordinates.
         */
-      def drawCircle(x: Float, y: Float, radius: Float, paint: Paint): Unit = drawOval(x, y, 2*radius, 2*radius, paint)
+      def drawCircle(x: Float, y: Float, radius: Float, paint: Paint): Unit = {
+        require(radius >= 0f)
+        drawOval(x, y, 2*radius, 2*radius, paint)
+      }
 
       /** Draw one string with `y` as its baseline. */
       def drawString(str: String, x: Float, y: Float, paint: Paint): Unit
@@ -457,7 +540,11 @@ trait CanvasProvider extends GraphicsHelpersComponent {
         * Explicit newlines and empty lines are preserved. Backends split words
         * wider than the box at character boundaries.
         */
-      def renderText(text: String, width: Int, paint: Paint): TextLayout
+      @pure
+      def renderText(text: String, width: Int, paint: Paint): TextLayout = {
+        require(0 < width)
+        AbstractMethodBody[TextLayout]()
+      }.ensuring(res => res.layoutWidth == width)
     }
     type Canvas <: AbstractCanvas
 
@@ -469,6 +556,7 @@ trait CanvasProvider extends GraphicsHelpersComponent {
     * The canvas is only valid inside the dynamic scope of this call. Game code
     * must not store it and use it after `withFrameCanvas` returns.
     */
+  @immediate
   def withFrameCanvas[A](f: Graphics.Canvas => A): A
 
 }

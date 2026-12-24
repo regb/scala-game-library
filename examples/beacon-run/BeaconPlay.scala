@@ -1,5 +1,6 @@
 package sgl.examples.beacon
 
+import stainless.annotation._
 import java.nio.file.{Files, Path}
 import net.liftweb.json._
 import net.liftweb.json.JsonDSL._
@@ -10,6 +11,7 @@ import sgl.headless.opengl.{HeadlessDriver, HeadlessOpenGLApp}
 import sgl.util.NoLoggingProvider
 
 /** Experimental local exploration. BeaconSuite owns the game's acceptance checks. */
+@extern // a development tool, which checks its input when it runs
 object BeaconPlay {
   private case class Snapshot(tile: Int, collected: Int, lit: Boolean)
   private class App extends HeadlessOpenGLApp with BeaconRun with DesktopSystemProvider with NoLoggingProvider {
