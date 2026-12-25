@@ -75,10 +75,18 @@ public final class ImageAssetToolTest {
             BufferedImage icon = ImageIO.read(directory.resolve("icon.png").toFile());
             require(icon.getWidth() == size && icon.getHeight() == size, "Unexpected icon dimensions");
             double light = 0;
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) light += icon.getRGB(x, y) & 0xff;
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) light += ImageAssetTool.light(icon.getRGB(x, y) & 0xff);
             light /= size * size;
-            require(Math.abs(light - 255 / 16.0) < 0.5, "Thin lines were lost at " + size + ": " + light);
+            require(Math.abs(light - 1 / 16.0) < 0.002, "The lines do not have their light at " + size + ": " + light);
         }
+
+        // A size that needs no shrinking keeps every value.
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) opaque.setRGB(x, y, (x & 0xff) << 16 | (y & 0xff) << 8 | (x + y & 0xff));
+        Path values = directory.resolve("icon-values.png");
+        ImageIO.write(opaque, "png", values.toFile());
+        ImageAssetTool.main(new String[] {"ios-icon", values.toString(), "1024", output});
+        BufferedImage same = ImageIO.read(directory.resolve("icon.png").toFile());
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) require(same.getRGB(x, y) == opaque.getRGB(x, y), "The full size icon was changed");
     }
 
     private static void atlasTests(Path directory) throws Exception {

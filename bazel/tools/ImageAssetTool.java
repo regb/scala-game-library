@@ -88,7 +88,7 @@ public final class ImageAssetTool {
     }
 
     /**
-     * Shrinks a square image to size x size, where each pixel is the average of all the source pixels it covers.
+     * Shrinks a square image to size x size, where each pixel has the average light of all the source pixels it covers.
      * The interpolations of Graphics2D only read the few pixels around a point, and lose thin lines at the size of an icon.
      */
     private static BufferedImage shrink(BufferedImage source, int size) {
@@ -105,21 +105,23 @@ public final class ImageAssetTool {
 
         BufferedImage output = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
         long area = (long) sourceSize * sourceSize;
+        double[] light = new double[256];
+        for (int value = 0; value < light.length; value++) light[value] = light(value);
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
-                long red = 0, green = 0, blue = 0;
+                double red = 0, green = 0, blue = 0;
                 // In units of 1/size of a source pixel, so that partly covered pixels have whole weights.
                 for (int sourceY = y * sourceSize / size; sourceY * size < (y + 1) * sourceSize; sourceY++) {
                     int height = overlap(sourceY, size, y, sourceSize);
                     for (int sourceX = x * sourceSize / size; sourceX * size < (x + 1) * sourceSize; sourceX++) {
                         long weight = (long) height * overlap(sourceX, size, x, sourceSize);
                         int pixel = pixels[sourceY * sourceSize + sourceX];
-                        red += weight * (pixel >> 16 & 0xff);
-                        green += weight * (pixel >> 8 & 0xff);
-                        blue += weight * (pixel & 0xff);
+                        red += weight * light[pixel >> 16 & 0xff];
+                        green += weight * light[pixel >> 8 & 0xff];
+                        blue += weight * light[pixel & 0xff];
                     }
                 }
-                output.setRGB(x, y, average(red, area) << 16 | average(green, area) << 8 | average(blue, area));
+                output.setRGB(x, y, srgb(red / area) << 16 | srgb(green / area) << 8 | srgb(blue / area));
             }
         }
         return output;
@@ -130,8 +132,16 @@ public final class ImageAssetTool {
         return Math.min((index + 1) * length, (otherIndex + 1) * otherLength) - Math.max(index * length, otherIndex * otherLength);
     }
 
-    private static int average(long sum, long weight) {
-        return (int) ((sum + weight / 2) / weight);
+    /** The light of an sRGB value, from 0 to 1: the values themselves are not in proportion to it. */
+    static double light(int value) {
+        double v = value / 255.0;
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+
+    /** The sRGB value with a light from 0 to 1. */
+    private static int srgb(double light) {
+        double v = light <= 0.0031308 ? light * 12.92 : 1.055 * Math.pow(light, 1 / 2.4) - 0.055;
+        return (int) Math.round(v * 255);
     }
 
     private static void extrude(String[] args) throws IOException {
