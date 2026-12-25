@@ -5,10 +5,10 @@ import scala.scalanative.util.Scope
 
 object ScalaNativeLinker {
   def main(args: Array[String]): Unit = {
-    if (args.length < 10) {
+    if (args.length < 11) {
       System.err.println(
         "usage: ScalaNativeLinker <classpath> <application|library-static> <mainClass> " +
-          "<workDir> <output> <clang> <clang++> <targetTriple> <mode> <gc> [linkopts...]"
+          "<workDir> <output> <clang> <clang++> <targetTriple> <mode> <gc> <objects> [linkopts...]"
       )
       System.exit(2)
     }
@@ -27,7 +27,9 @@ object ScalaNativeLinker {
     val targetTriple = Option(args(7)).filter(_.nonEmpty)
     val mode = Mode(args(8))
     val gc = GC(args(9))
-    val linkopts = args.drop(10).toSeq
+    // Absolute, as clang does not run in the folder of the build.
+    val objects = args(10).split(":").filter(_.nonEmpty).map(path => Paths.get(path).toAbsolutePath.toString).toSeq
+    val linkopts = objects ++ args.drop(11)
     val baseName = output.getFileName.toString.stripSuffix(".a").stripSuffix(".bin")
 
     Files.createDirectories(workDir)
