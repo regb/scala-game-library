@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_library")
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel:scalanative.bzl", "scala_native_ios_static_library")
+load(":script_test.bzl", "script_test")
 
 scala_library(
     name = "exports",
@@ -34,10 +34,10 @@ scala_native_ios_static_library(
     deps = [":exports"],
 )
 
-sh_test(
+script_test(
     name = "swift_runtime_test",
     size = "enormous",
-    srcs = ["swift_runtime_test.sh"],
+    src = "swift_runtime_test.sh",
     data = [
         ":IOSSmoke.swift",
         ":ios_simulator",
