@@ -1,0 +1,61 @@
+# A trial, on its own branch: what of SGL builds and runs on a hosted macOS runner,
+# and whether Metal renders there. Every step goes on after a failure, to see all of it.
+name: macOS trial
+
+on:
+  push:
+    branches: [macos-ci-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Describe the machine
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          xcodebuild -version
+          system_profiler SPDisplaysDataType || true
+
+      - name: Render with Metal
+        continue-on-error: true
+        run: |
+          xcrun swiftc -O .github/macos-trial/metal-probe.swift -o "$RUNNER_TEMP/metal-probe"
+          "$RUNNER_TEMP/metal-probe"
+
+      - name: List iOS Simulator runtimes
+        continue-on-error: true
+        run: xcrun simctl list runtimes
+
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@0.19.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
+
+      - name: Build
+        continue-on-error: true
+        run: bazel build --keep_going //...
+
+      - name: Test
+        continue-on-error: true
+        run: bazel test --keep_going --test_output=errors //...
+
+      - name: Install native build dependencies
+        continue-on-error: true
+        run: brew install sdl2 sdl2_image freetype
+
+      # Expected to fail: the native backend asks for OpenGL ES, which macOS does not have.
+      - name: Build a native example
+        continue-on-error: true
+        run: bazel build //examples/snake:desktop-native
