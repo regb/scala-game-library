@@ -19,6 +19,7 @@ Every backend implements the core providers for one platform. Each backend has a
 | HTML5 Canvas | `sgl_html5_app` | Canvas 2D context | HTML5 audio | `localStorage` |
 | HTML5 WebGL | `sgl_html5_opengl_app` | WebGL 2, plus Canvas through `OpenGLCanvasProvider` | HTML5 audio | Not included |
 | Scala Native | `sgl_desktop_native_app` | SDL2 with OpenGL ES 3. `NativeApp` for Canvas, `NativeOpenGLApp` for OpenGL. | SDL2 audio | `file_save` or `save_component`, none by default |
+| Metal (macOS) | `sgl_desktop_metal_app` | Canvas, drawn with Metal. No OpenGL. | AVFoundation | `file_save` or `save_component`, none by default |
 | Android | `sgl_android_app` | Android Canvas or OpenGL ES 3.0 (`opengl = True`) | Android | SharedPreferences |
 | Headless | `//backends/headless-opengl` | OpenGL through Mesa EGL, without a display | Silent (`FakeAudioProvider`) | Not included |
 
@@ -27,6 +28,7 @@ bazel run //examples/hello-canvas:desktop-awt
 bazel run //examples/hello-scalagl:desktop-lwjgl
 bazel run //examples/hello-scalagl:html5            # http://localhost:8080
 bazel run //engines/gameobject/examples/asteroids:desktop-native
+bazel run //examples/snake:desktop-metal            # on a Mac
 bazel run //examples/snake:android-run              # installs and launches on a device
 ```
 
@@ -65,7 +67,7 @@ Useful options:
 - `pack_assets = True` bundles every asset into one binary pack.
 
 <Aside type="note" title="iOS">
-There is no native iOS backend yet. The low-level `scala_native_ios_static_library` rule can produce
+There is no native iOS backend yet: the Metal backend only opens a window on macOS. The low-level `scala_native_ios_static_library` rule can produce
 an iPhone device or Simulator archive for backend and Swift-integration development; it does not
 provide an application shell. A web build can be packaged as an iOS app with
 [Cordova](https://cordova.apache.org/). `backends/html5/cordova` has the integration, and
@@ -77,6 +79,20 @@ provide an application shell. A web build can be packaged as an iOS app with
 `sgl_desktop_native_app` produces a native executable that runs without a JVM. It needs SDL2,
 SDL2_image, and OpenGL ES libraries. OpenGL apps set `backend_app = "NativeOpenGLApp"` and
 link `-lGLESv2`. The Canvas backend draws with the same OpenGL Canvas renderer as LWJGL and WebGL.
+
+## Metal
+
+`sgl_desktop_metal_app` produces a native macOS executable with Scala Native. It draws with Metal and
+only uses what macOS has, so there is no SDL2 to install, but Xcode or its command line tools are
+needed to build it.
+
+It is for games that draw on the Canvas, with or without Screen2D. It does not have
+`OpenGLProvider`: a game that calls OpenGL, has GLSL shaders, or uses the GameObject engine needs
+`sgl_desktop_native_app` or `sgl_desktop_lwjgl_app`.
+
+By default the window has one pixel for each point, so `frame_width` and `frame_height` are its size
+in pixels on every Mac. With `high_dpi = True` the game gets every pixel of a Retina display, and
+should lay itself out from the density of the window, as it does on a phone.
 
 ## Android
 
@@ -91,8 +107,9 @@ Game code uses [typed assets](/docs/assets/) and never refers to where a backend
 - JVM desktop loads classpath resources packaged in the core library.
 - HTML5 serves copied assets under the generated `Html5AssetsServingRoot`.
 - Scala Native loads copied assets under `NativeAssetsRoot`.
+- Metal loads copied assets under `MetalAssetsRoot`.
 - Android packages Canvas drawables in `res/drawable-*`. GLES drawables, atlas pages, and
   other typed assets go in `assets/`.
 
-This is why HTML5 and Scala Native rules take `assets` and `assets_strip_prefix`: they copy the
+This is why HTML5, Scala Native, and Metal rules take `assets` and `assets_strip_prefix`: they copy the
 files next to the generated app.
