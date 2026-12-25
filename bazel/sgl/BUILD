@@ -11,6 +11,8 @@ exports_files(
         "DesktopLwjglMain.scala.template",
         "DesktopMetalMain.scala.template",
         "DesktopNativeMain.scala.template",
+        "IOSMain.scala.template",
+        "IOSSimulatorRunner.sh.template",
     ],
     visibility = ["//visibility:private"],
 )

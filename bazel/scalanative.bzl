@@ -55,7 +55,7 @@ def _add_linker_args(args, classpath, build_target, main_class, workdir, output,
     args.add(":".join([src.path for src in objects]))
     args.add_all(linkopts)
 
-def _compile_native_srcs(ctx, clang, copts, tools = [], **kwargs):
+def compile_native_srcs(ctx, clang, copts, tools = [], **kwargs):
     """Compiles the C and Objective-C files of a rule, and returns their object files."""
     headers = [src for src in ctx.files.native_srcs if src.extension == "h"]
     objects = []
@@ -83,7 +83,7 @@ def _compile_native_srcs(ctx, clang, copts, tools = [], **kwargs):
 
 def _scala_native_binary_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
-    objects = _compile_native_srcs(
+    objects = compile_native_srcs(
         ctx,
         "/usr/bin/clang",
         ["-O0", "-g"] if ctx.attr.mode == "debug" else ["-O2"],
@@ -148,7 +148,7 @@ exec "${runfiles_dir}/${workspace}/%s" "$@"
     runfiles = ctx.runfiles(files = [native_output] + data_files)
     return [DefaultInfo(files = depset([wrapper, native_output]), executable = wrapper, runfiles = runfiles)]
 
-def _xcrun_wrapper(ctx, compiler):
+def xcrun_wrapper(ctx, compiler):
     """Writes a script that runs a compiler of Xcode for the SDK of the rule, as Scala Native takes the path of one executable."""
     wrapper = ctx.actions.declare_file("%s_xcrun/%s" % (ctx.attr.name, compiler))
     ctx.actions.write(
@@ -166,16 +166,19 @@ exec /usr/bin/xcrun --sdk %s %s "${arguments[@]}"
     )
     return wrapper
 
+def ios_target_triple(ctx):
+    """The target of clang for the SDK of the rule."""
+    simulator = "-simulator" if ctx.attr.sdk == "iphonesimulator" else ""
+    return "arm64-apple-ios" + ctx.attr.minimum_ios_version + simulator
+
 def _scala_native_ios_static_library_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
     output = ctx.actions.declare_file(ctx.attr.name + ".a")
     workdir = ctx.actions.declare_directory(ctx.attr.name + "_native_work")
     classpath = ":".join([jar.path for jar in unique_jars])
-    clang = _xcrun_wrapper(ctx, "clang")
-    clang_pp = _xcrun_wrapper(ctx, "clang++")
-    target_triple = "arm64-apple-ios" + ctx.attr.minimum_ios_version
-    if ctx.attr.sdk == "iphonesimulator":
-        target_triple += "-simulator"
+    clang = xcrun_wrapper(ctx, "clang")
+    clang_pp = xcrun_wrapper(ctx, "clang++")
+    target_triple = ios_target_triple(ctx)
 
     args = ctx.actions.args()
     _add_linker_args(
