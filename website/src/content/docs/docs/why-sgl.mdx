@@ -49,7 +49,7 @@ At first glance, Bazel looks unusual for a game library. SGL uses Bazel because 
 - **Zero manual toolchain setup.** Install [Bazelisk](https://github.com/bazelbuild/bazelisk) once; Bazel downloads the pinned Scala compiler, JDK 17, Scala.js, and Scala Native toolchains automatically.
 - **Typed assets generated at build time.** `sgl_drawable_assets`, `sgl_audio_assets`, `sgl_text_assets`, and `sgl_font_assets` scan declared files and generate `Assets.drawable.*` handles before Scala compiles. Renaming or deleting an asset breaks the build instead of crashing at runtime.
 - **Build-time asset processing.** Multi-DPI image resizing, deterministic `sgl_texture_atlas` packing, and `sgl_tiled_import` map rewriting happen automatically in the build graph and are cached between runs.
-- **One command per platform.** `sgl_desktop_awt_app`, `sgl_desktop_lwjgl_app`, `sgl_html5_app`, `sgl_html5_opengl_app`, `sgl_desktop_native_app`, and `sgl_android_app` generate each backend's entry point and verify provider wiring at compile time.
+- **One command per platform.** `sgl_desktop_awt_app`, `sgl_desktop_lwjgl_app`, `sgl_html5_app`, `sgl_html5_opengl_app`, `sgl_desktop_native_app`, `sgl_desktop_metal_app`, and `sgl_android_app` generate each backend's entry point and verify provider wiring at compile time.
 - **Hermetic headless tests.** `bazel test //...` runs pure unit tests and Mesa software-rendered `HeadlessOpenGLApp` integration tests reproducibly on CI or in an agent sandbox.
 
 The honest trade-off is build latency: warm incremental Scala/Bazel builds take a few seconds—slower than instant interpreted reload in GDScript or browser JS. SGL offsets that cost by catching wiring and asset bugs at compile time, offering [hot reload](/docs/hot-reload/) and [live configuration](/docs/live-configuration/) for art and tuning, and letting headless tests fast-forward minutes of virtual gameplay in milliseconds.
@@ -68,6 +68,7 @@ Not every engine runs on every backend yet. Check the matrix before starting a p
 | **Desktop JVM (LWJGL)** | Yes (via `OpenGLCanvasProvider`) | Yes | — | Yes |
 | **Web (Scala.js)** | Yes | Yes (WebGL 2) | Yes | Yes |
 | **Scala Native (SDL2)** | Yes | Yes (OpenGL ES 3) | Yes | Yes |
+| **macOS (Metal)** | Yes | — | Yes | — |
 | **Android (Kotlin host)** | Yes | Yes (ES 3) | Yes | Yes |
 | **Headless OpenGL (Mesa)** | Yes (via `OpenGLCanvasProvider`) | Yes | — | Yes |
 | **iOS** | Via Web + Cordova | Via Web + Cordova | Via Web + Cordova | Via Web + Cordova |
