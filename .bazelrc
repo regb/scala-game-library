@@ -9,3 +9,10 @@ build --worker_sandboxing
 # The launcher reads --jvm_flag only before --persistent_worker, and Bazel
 # passes extra flags after it, so the flag goes through --wrapper_script_flag.
 build --worker_extra_flag=Scalac=--wrapper_script_flag=--jvm_flag=-XX:-UsePerfData
+
+# On macOS, the Java runtime found on the machine matches none of the platforms
+# that the HTML5 and native targets build for, and their analysis fails with
+# "No matching toolchains found". A JDK that Bazel downloads matches them.
+common --enable_platform_specific_config
+build:macos --java_runtime_version=remotejdk_17
+build:macos --tool_java_runtime_version=remotejdk_17
