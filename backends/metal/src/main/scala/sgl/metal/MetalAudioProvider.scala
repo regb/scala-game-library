@@ -22,6 +22,7 @@ trait MetalAudioProvider extends AudioProvider {
     /** One time a sound is played. */
     final class Playback private[MetalAudio] (private[MetalAudio] val player: Ptr[Byte]) {
       private[MetalAudio] var paused = false
+      private[MetalAudio] var suspended = false
     }
 
     final class Sound private[MetalAudio] (data: Ptr[Byte], loop: Int) extends AbstractSound {
@@ -63,18 +64,35 @@ trait MetalAudioProvider extends AudioProvider {
 
       override def resume(id: Playback): Unit = if(playbacks.contains(id) && id.paused) {
         id.paused = false
-        if(MetalBridge.sgl_audio_play(id.player) == 0) stop(id)
+        if(MetalAudio.this.suspended) id.suspended = true
+        else start(id)
       }
+
+      private def start(id: Playback): Unit = if(MetalBridge.sgl_audio_play(id.player) == 0) stop(id)
 
       override def stop(id: Playback): Unit = if(playbacks.remove(id)) MetalBridge.sgl_audio_delete_player(id.player)
 
       override def endLoop(id: Playback): Unit = if(playbacks.contains(id)) MetalBridge.sgl_audio_set_loops(id.player, 0)
 
       override def isPlaying(id: Playback): Boolean =
-        playbacks.contains(id) && (id.paused || MetalBridge.sgl_audio_is_playing(id.player) != 0)
+        playbacks.contains(id) && (id.paused || id.suspended || MetalBridge.sgl_audio_is_playing(id.player) != 0)
 
       private[MetalAudio] def forgetFinished(): Unit =
         if(playbacks.nonEmpty) playbacks.toVector.filterNot(isPlaying).foreach(stop)
+
+      private[MetalAudio] def suspend(): Unit = playbacks.foreach { id =>
+        if(!id.paused) {
+          id.suspended = true
+          MetalBridge.sgl_audio_pause(id.player)
+        }
+      }
+
+      private[MetalAudio] def restore(): Unit = playbacks.toVector.foreach { id =>
+        if(id.suspended) {
+          id.suspended = false
+          if(!id.paused) start(id)
+        }
+      }
 
       override def dispose(): Unit = if(!disposed) {
         disposed = true
@@ -86,15 +104,44 @@ trait MetalAudioProvider extends AudioProvider {
 
     final class Music private[MetalAudio] (player: Ptr[Byte]) extends AbstractMusic {
       private var disposed = false
+      // As of the last frame: what interrupts it has stopped it before telling.
+      private var playing = false
+      private var suspended = false
       musics += this
 
       // A player that has finished starts again from the beginning.
       override def play(): Unit = {
         if(disposed) throw new IllegalStateException("Trying to play disposed music")
-        if(MetalBridge.sgl_audio_play(player) == 0) logger.warning("A music could not be played")
+        if(MetalAudio.this.suspended) suspended = true
+        else if(MetalBridge.sgl_audio_play(player) == 0) logger.warning("A music could not be played")
+        else playing = true
       }
-      override def pause(): Unit = if(!disposed) MetalBridge.sgl_audio_pause(player)
-      override def stop(): Unit = if(!disposed) MetalBridge.sgl_audio_stop(player)
+      override def pause(): Unit = if(!disposed) {
+        forgetPlaying()
+        MetalBridge.sgl_audio_pause(player)
+      }
+      override def stop(): Unit = if(!disposed) {
+        forgetPlaying()
+        MetalBridge.sgl_audio_stop(player)
+      }
+      private def forgetPlaying(): Unit = {
+        playing = false
+        suspended = false
+      }
+
+      private[MetalAudio] def update(): Unit = playing = MetalBridge.sgl_audio_is_playing(player) != 0
+
+      private[MetalAudio] def suspend(): Unit = if(playing) {
+        playing = false
+        suspended = true
+        MetalBridge.sgl_audio_pause(player)
+      }
+
+      private[MetalAudio] def restore(): Unit = if(suspended) {
+        suspended = false
+        play()
+      }
+
       override def setVolume(volume: Float): Unit = if(!disposed) MetalBridge.sgl_audio_set_volume(player, clampVolume(volume))
       override def setLooping(isLooping: Boolean): Unit =
         if(!disposed) MetalBridge.sgl_audio_set_loops(player, if(isLooping) -1 else 0)
@@ -130,7 +177,25 @@ trait MetalAudioProvider extends AudioProvider {
     private def clampVolume(volume: Float): Float = scala.math.max(0f, scala.math.min(1f, volume))
 
     /** Frees the sounds that are over. To call each frame. */
-    private[metal] def update(): Unit = sounds.foreach(_.forgetFinished())
+    private[metal] def update(): Unit = if(!suspended) {
+      sounds.foreach(_.forgetFinished())
+      musics.foreach(_.update())
+    }
+
+    private var suspended = false
+
+    /** Pauses all that plays, until `restore`. */
+    private[metal] def suspend(): Unit = if(!suspended) {
+      suspended = true
+      sounds.foreach(_.suspend())
+      musics.foreach(_.suspend())
+    }
+
+    private[metal] def restore(): Unit = if(suspended) {
+      suspended = false
+      sounds.toVector.foreach(_.restore())
+      musics.foreach(_.restore())
+    }
 
     private[metal] def dispose(): Unit = {
       musics.toVector.foreach(_.dispose())
