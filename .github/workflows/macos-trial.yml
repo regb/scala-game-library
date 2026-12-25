@@ -13,6 +13,8 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      JAVA_FLAGS: --java_runtime_version=remotejdk_17 --tool_java_runtime_version=remotejdk_17
 
     steps:
       - name: Check out repository
@@ -45,11 +47,11 @@ jobs:
 
       - name: Build
         continue-on-error: true
-        run: bazel build --keep_going //...
+        run: bazel build --keep_going $JAVA_FLAGS //...
 
       - name: Test
         continue-on-error: true
-        run: bazel test --keep_going --test_output=errors //...
+        run: bazel test --keep_going --test_output=errors $JAVA_FLAGS //...
 
       - name: Install native build dependencies
         continue-on-error: true
@@ -58,4 +60,4 @@ jobs:
       # Expected to fail: the native backend asks for OpenGL ES, which macOS does not have.
       - name: Build a native example
         continue-on-error: true
-        run: bazel build //examples/snake:desktop-native
+        run: bazel build $JAVA_FLAGS //examples/snake:desktop-native
