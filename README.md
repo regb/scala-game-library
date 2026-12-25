@@ -89,11 +89,11 @@ The current implementation provides the following backends:
     is able to generate a native executable that can then be run on the target
     platform without a JVM.  The support for native is not complete yet, but
     the current implementation is a proof of concept. Further extensions to
-    this backend should enable SGL to eventually target iOS and various
-    consoles.
-  * *iOS* while we do not yet support iOS natively, it is possible to use the
-    web backend combined with a tool like Cordova, to make an iOS app. This
-    has been proven with [this game](https://apps.apple.com/us/app/fish-escape-lite/id1515164224).
+    this backend should enable SGL to eventually target various consoles.
+  * *iOS*. Games that draw on the canvas run natively on iPhone and iPad, with
+    Scala Native and Metal. For the others, it is possible to use the web
+    backend combined with a tool like Cordova, to make an iOS app. This has
+    been proven with [this game](https://apps.apple.com/us/app/fish-escape-lite/id1515164224).
 
 ## Alternatives
 
