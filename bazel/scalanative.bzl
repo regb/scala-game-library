@@ -114,12 +114,32 @@ exec "${runfiles_dir}/${workspace}/%s" "$@"
     runfiles = ctx.runfiles(files = [native_output] + data_files)
     return [DefaultInfo(files = depset([wrapper, native_output]), executable = wrapper, runfiles = runfiles)]
 
+def _xcrun_wrapper(ctx, compiler):
+    """Writes a script that runs a compiler of Xcode for the SDK of the rule, as Scala Native takes the path of one executable."""
+    wrapper = ctx.actions.declare_file("%s_xcrun/%s" % (ctx.attr.name, compiler))
+    ctx.actions.write(
+        output = wrapper,
+        content = """#!/bin/bash
+set -euo pipefail
+arguments=()
+for argument in "$@"; do
+  # Scala Native 0.5.12 marks the build of a static library with this option, that clang does not know.
+  [[ "$argument" == --emit-static-lib ]] || arguments+=("$argument")
+done
+exec /usr/bin/xcrun --sdk %s %s "${arguments[@]}"
+""" % (ctx.attr.sdk, compiler),
+        is_executable = True,
+    )
+    return wrapper
+
 def _scala_native_ios_static_library_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
     output = ctx.actions.declare_file(ctx.attr.name + ".a")
     workdir = ctx.actions.declare_directory(ctx.attr.name + "_native_work")
     classpath = ":".join([jar.path for jar in unique_jars])
-    target_triple = "arm64-apple-ios%s" % ctx.attr.minimum_ios_version
+    clang = _xcrun_wrapper(ctx, "clang")
+    clang_pp = _xcrun_wrapper(ctx, "clang++")
+    target_triple = "arm64-apple-ios" + ctx.attr.minimum_ios_version
     if ctx.attr.sdk == "iphonesimulator":
         target_triple += "-simulator"
 
@@ -131,28 +151,24 @@ def _scala_native_ios_static_library_impl(ctx):
         "",
         workdir.path,
         output.path,
-        ctx.executable._clang.path,
-        ctx.executable._clang_pp.path,
+        clang.path,
+        clang_pp.path,
         target_triple,
         ctx.attr.mode,
         ctx.attr.gc,
-        ctx.attr.linkopts,
+        [],
     )
 
     ctx.actions.run(
         inputs = unique_jars,
-        tools = [ctx.executable.linker, ctx.executable._clang, ctx.executable._clang_pp],
+        tools = [ctx.executable.linker, clang, clang_pp],
         outputs = [output, workdir],
         executable = ctx.executable.linker,
         arguments = [args],
-        env = {
-            "PATH": "/usr/bin:/bin",
-            "SGL_IOS_MINIMUM_VERSION": ctx.attr.minimum_ios_version,
-            "SGL_IOS_SDK": ctx.attr.sdk,
-        },
+        env = {"PATH": "/usr/bin:/bin"},
         execution_requirements = {"requires-darwin": "1"},
         mnemonic = "ScalaNativeLibraryLink",
-        progress_message = "Linking Scala Native static library %s" % ctx.label,
+        progress_message = "Linking Scala Native iOS static library %s" % ctx.label,
     )
     return [DefaultInfo(files = depset([output]))]
 
@@ -179,10 +195,7 @@ _scala_native_ios_static_library = rule(
             values = ["debug", "release-fast", "release-size", "release-full"],
             doc = "The Scala Native optimization mode.",
         ),
-        "linkopts": attr.string_list(),
         "linker": attr.label(default = Label("//bazel/scalanative:linker"), executable = True, cfg = "exec"),
-        "_clang": attr.label(default = Label("//bazel/scalanative:xcrun-ios-clang"), executable = True, cfg = "exec"),
-        "_clang_pp": attr.label(default = Label("//bazel/scalanative:xcrun-ios-clangxx"), executable = True, cfg = "exec"),
     },
 )
 
