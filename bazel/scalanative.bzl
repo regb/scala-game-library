@@ -10,12 +10,20 @@ _scala_native_transition = transition(
 )
 
 def _scala_native_ios_transition_impl(settings, attr):
-    return {"//command_line_option:platforms": ["//bazel/platforms:scala_native_ios_arm64"]}
+    return {
+        # Compiling Scala needs a Java runtime for the target platform, and there is none for iOS.
+        # It is only added here: registered in MODULE.bazel, every game would have it.
+        "//command_line_option:extra_toolchains": [str(Label("//bazel/platforms:ios_java_runtime_toolchain"))] + settings["//command_line_option:extra_toolchains"],
+        "//command_line_option:platforms": [str(Label("//bazel/platforms:scala_native_ios_arm64"))],
+    }
 
 _scala_native_ios_transition = transition(
     implementation = _scala_native_ios_transition_impl,
-    inputs = [],
-    outputs = ["//command_line_option:platforms"],
+    inputs = ["//command_line_option:extra_toolchains"],
+    outputs = [
+        "//command_line_option:extra_toolchains",
+        "//command_line_option:platforms",
+    ],
 )
 
 def _collect_unique_jars(deps):
