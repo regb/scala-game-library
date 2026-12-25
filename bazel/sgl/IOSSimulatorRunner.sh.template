@@ -1,0 +1,44 @@
+#!/bin/bash
+# Installs the app in a Simulator, starts it, and shows its log until it stops.
+#
+# SGL_IOS_SIMULATOR is the name or the identifier of the Simulator. By default
+# it is the one that is running, or else the first iPhone of Xcode.
+set -euo pipefail
+
+app="${RUNFILES_DIR:-$0.runfiles}/{{APP}}"
+
+identifiers() {
+  /usr/bin/grep -E 'iPhone|iPad' | /usr/bin/grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' || true
+}
+
+simulator="${SGL_IOS_SIMULATOR:-}"
+if [[ -z "$simulator" ]]; then
+  simulator="$(/usr/bin/xcrun simctl list devices booted | identifiers | /usr/bin/head -n 1)"
+fi
+if [[ -z "$simulator" ]]; then
+  simulator="$(/usr/bin/xcrun simctl list devices available | /usr/bin/grep iPhone | identifiers | /usr/bin/head -n 1)"
+fi
+if [[ -z "$simulator" ]]; then
+  echo "There is no iOS Simulator. Add one in Xcode, in Window > Devices and Simulators." >&2
+  exit 1
+fi
+
+# Boots it when it is not yet, and waits until it is ready.
+/usr/bin/xcrun simctl bootstatus "$simulator" -b
+# Its window is in one of these, by the version of Xcode.
+xcode="$(/usr/bin/xcode-select -p)"
+for window in "$xcode/Applications/Simulator.app" "$xcode/../Applications/DeviceHub.app"; do
+  if [[ -d "$window" ]]; then
+    /usr/bin/open "$window"
+    break
+  fi
+done
+
+# The files that Bazel makes are read-only, and a Simulator does not install those.
+copy="$(/usr/bin/mktemp -d)"
+trap '/bin/rm -rf "$copy"' EXIT
+/bin/cp -RL "$app" "$copy/"
+/bin/chmod -R u+w "$copy"
+/usr/bin/xcrun simctl install "$simulator" "$copy/$(/usr/bin/basename "$app")"
+
+/usr/bin/xcrun simctl launch --console-pty --terminate-running-process "$simulator" "{{BUNDLE_ID}}"
