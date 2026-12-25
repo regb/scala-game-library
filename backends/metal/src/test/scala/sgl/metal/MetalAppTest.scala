@@ -354,6 +354,18 @@ object MetalAppTest extends MetalAppBase with Application with WindowProvider wi
           sound.resume(once)
           check(!sound.isPlaying(once), "A sound that is over is resumed")
 
+          val interrupted = sound.play(0f).get
+          val paused = sound.play(0f).get
+          sound.pause(paused)
+          Audio.suspend()
+          Thread.sleep(500)
+          Audio.update()
+          check(sound.isPlaying(interrupted), "A sound is over while the audio is suspended")
+          Audio.restore()
+          check(waitUntil(!sound.isPlaying(interrupted)), "A sound does not go on once the audio is back")
+          check(sound.isPlaying(paused), "A paused sound goes on once the audio is back")
+          sound.stop(paused)
+
           val looped = sound.looped(-1)
           val loop = looped.play(0f).get
           Thread.sleep(500)

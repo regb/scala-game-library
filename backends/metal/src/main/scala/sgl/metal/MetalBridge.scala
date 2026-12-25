@@ -49,6 +49,7 @@ private[metal] object MetalBridge {
   def sgl_window_width(): CInt = extern
   def sgl_window_height(): CInt = extern
   def sgl_window_scale(): CFloat = extern
+  def sgl_window_safe_area(insets: Ptr[CInt]): Unit = extern
   @blocking def sgl_window_poll(): Unit = extern
   def sgl_window_next_event(values: Ptr[CInt], amounts: Ptr[CFloat]): CInt = extern
   def sgl_window_event_text(): CString = extern

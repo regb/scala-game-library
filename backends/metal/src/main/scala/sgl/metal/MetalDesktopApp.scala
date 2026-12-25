@@ -16,6 +16,23 @@ trait MetalDesktopApp extends MetalAppBase with MetalWindowProvider {
   val TargetFps: Option[Int] = Some(60)
   val windowTitle: String = "SGL Metal App"
 
+  /** The size that the window opens with, without its title bar. */
+  val frameDimension: (Int, Int)
+
+  /** Whether the player can resize the window. The game is told of a new size
+    * through `resize`.
+    */
+  val WindowResizable: Boolean = false
+
+  /** Whether the window has all the pixels of a Retina display.
+    *
+    * Otherwise it has one for each point, so `frameDimension` is its size in
+    * pixels on every Mac, and each is drawn as a square of four on a Retina
+    * display. With all of them the size and the density depend on the display,
+    * as on a phone, and the window covers the same part of the screen.
+    */
+  val HighDpi: Boolean = false
+
   private val input = new MetalInput
   private var running = true
   private var focused = true

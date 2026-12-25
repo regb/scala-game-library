@@ -5,27 +5,10 @@ import _root_.sgl.util.Loader
 
 import scalanative.unsafe._
 
-/** The window of a game on macOS. */
+/** The window of a game on macOS, and the screen of one on iOS. */
 trait MetalWindowProvider extends WindowProvider {
 
-  /** The size that the window opens with, without its title bar. */
-  val frameDimension: (Int, Int)
-
   val ScreenForcePPI: Option[Float] = None
-
-  /** Whether the player can resize the window. The game is told of a new size
-    * through `resize`.
-    */
-  val WindowResizable: Boolean = false
-
-  /** Whether the window has all the pixels of a Retina display.
-    *
-    * Otherwise it has one for each point, so `frameDimension` is its size in
-    * pixels on every Mac, and each is drawn as a square of four on a Retina
-    * display. With all of them the size and the density depend on the display,
-    * as on a phone, and the window covers the same part of the screen.
-    */
-  val HighDpi: Boolean = false
 
   final class MetalWindow extends AbstractWindow {
     // Set when the window opens, and when its size changes.
@@ -34,6 +17,12 @@ trait MetalWindowProvider extends WindowProvider {
 
     override def width: Int = currentWidth
     override def height: Int = currentHeight
+
+    override def safeArea: Insets = {
+      val insets = stackalloc[CInt](4)
+      MetalBridge.sgl_window_safe_area(insets)
+      Insets(insets(0), insets(1), insets(2), insets(3))
+    }
 
     override def setTitle(title: String): Unit = MetalText.withCString(title)(MetalBridge.sgl_window_set_title)
 
@@ -54,7 +43,7 @@ trait MetalWindowProvider extends WindowProvider {
       else Loader.successful(MetalText(text))
     }
 
-    // A point of a Mac is as large as a density-independent pixel is meant to be.
+    // A point of Apple is as large as a density-independent pixel is meant to be.
     override def logicalPpi: Float = ScreenForcePPI.getOrElse(160f * MetalBridge.sgl_window_scale())
     override def xppi: Float = logicalPpi
     override def yppi: Float = logicalPpi

@@ -56,6 +56,9 @@ int sgl_window_height(void) {
   }
 }
 
+// Nothing covers a window.
+void sgl_window_safe_area(int *insets) { memset(insets, 0, 4 * sizeof(int)); }
+
 static void SGLResized(void) {
   int width = sgl_window_width();
   int height = sgl_window_height();

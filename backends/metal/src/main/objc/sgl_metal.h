@@ -89,7 +89,22 @@ void sgl_log(const char *line);
 // Opens a page in the browser, in sgl_window.m or sgl_ios.m.
 int sgl_open_url(const char *url);
 
-// The window on macOS, in sgl_window.m.
+// The window: of macOS in sgl_window.m, and the screen of iOS in sgl_ios.m.
+
+int sgl_window_width(void);
+int sgl_window_height(void);
+// How many pixels there are for a point.
+float sgl_window_scale(void);
+// What the edges of the screen hide, in pixels: left, top, right and bottom.
+void sgl_window_safe_area(int *insets);
+void sgl_window_set_title(const char *title);
+// In the order of sgl.MouseCursor.
+void sgl_window_set_cursor(int cursor);
+void sgl_window_copy_text(const char *text);
+// The text on the clipboard, or NULL, until the next call.
+const char *sgl_window_paste_text(void);
+
+// Only on macOS, where the game asks for what happened.
 
 enum {
   SGL_EVENT_KEY_DOWN = 1,  // code of the key, character it types without modifiers
@@ -109,10 +124,6 @@ enum {
 // Retina display, and otherwise one for each point.
 int sgl_window_open(int width, int height, const char *title, int resizable, int high_dpi);
 void sgl_window_close(void);
-int sgl_window_width(void);
-int sgl_window_height(void);
-// How many pixels there are for a point.
-float sgl_window_scale(void);
 // Takes what happened from the system.
 void sgl_window_poll(void);
 // The next event: its type and three numbers in values, and two in amounts.
@@ -120,11 +131,31 @@ void sgl_window_poll(void);
 int sgl_window_next_event(int *values, float *amounts);
 // The text of the last event, until the next one is taken.
 const char *sgl_window_event_text(void);
-void sgl_window_set_title(const char *title);
-// In the order of sgl.MouseCursor.
-void sgl_window_set_cursor(int cursor);
-void sgl_window_copy_text(const char *text);
-// The text on the clipboard, or NULL, until the next call.
-const char *sgl_window_paste_text(void);
+
+// Only on iOS, where the system tells the game of what happens.
+
+// Has frames drawn on the screen from now on, that many a second, or as many as
+// the screen has with 0.
+void sgl_ios_attach(int fps);
+
+// The folder of the files that the app writes, which players do not see.
+const char *sgl_ios_data_directory(void);
+
+// These are in Scala, in sgl/metal/MetalIOSApp.scala.
+
+enum { SGL_TOUCH_DOWN = 0, SGL_TOUCH_MOVED = 1, SGL_TOUCH_UP = 2, SGL_TOUCH_CANCELLED = 3 };
+
+// Starts the runtime of Scala, before anything else. Returns 0 when it did.
+int ScalaNativeInit(void);
+// Creates the game. In the Scala that sgl_ios_app generates.
+void sgl_ios_create(void);
+void sgl_ios_frame(void);
+void sgl_ios_resized(int width, int height);
+void sgl_ios_touch(int type, int x, int y, int pointer);
+// Whether the game has the attention of the player.
+void sgl_ios_set_active(int active);
+// Whether something else, such as a call, has taken the audio.
+void sgl_ios_set_audio_interrupted(int interrupted);
+void sgl_ios_dispose(void);
 
 #endif

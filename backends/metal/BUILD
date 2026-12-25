@@ -14,15 +14,21 @@ _SCALA_NATIVE_DEPS = [
 ]
 
 # Compiled and linked with the game, which is what scala_native_binary does with
-# its native_srcs.
-filegroup(
-    name = "native_srcs",
-    srcs = glob([
-        "src/main/objc/*.h",
-        "src/main/objc/*.m",
-    ]),
+# its native_srcs, and sgl_ios_app with the ones of iOS.
+[filegroup(
+    name = name,
+    srcs = [
+        "src/main/objc/sgl_audio.m",
+        "src/main/objc/sgl_font.m",
+        "src/main/objc/sgl_metal.h",
+        "src/main/objc/sgl_metal.m",
+        platform_src,
+    ],
     visibility = ["//visibility:public"],
-)
+) for name, platform_src in [
+    ("ios_native_srcs", "src/main/objc/sgl_ios.m"),
+    ("macos_native_srcs", "src/main/objc/sgl_window.m"),
+]]
 
 scala_library(
     name = "sgl-metal",
@@ -31,6 +37,20 @@ scala_library(
     scalacopts = SGL_SCALACOPTS,
     visibility = ["//visibility:public"],
     deps = ["//core:sgl-core"] + _SCALA_NATIVE_DEPS,
+)
+
+# Apart, as a library has all the functions of its classes that are exported to C.
+scala_library(
+    name = "sgl-metal-ios",
+    srcs = glob(["src/ios/scala/**/*.scala"]),
+    plugins = ["@maven//:org_scala_native_nscplugin_3_3_8"],
+    scalacopts = SGL_SCALACOPTS,
+    target_compatible_with = ["@platforms//os:ios"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":sgl-metal",
+        "//core:sgl-core",
+    ] + _SCALA_NATIVE_DEPS,
 )
 
 scala_library(
@@ -53,7 +73,7 @@ scala_native_test(
     linkopts = METAL_MACOS_LINKOPTS,
     main_class = "sgl.metal.MetalAppTest",
     native_copts = METAL_NATIVE_COPTS,
-    native_srcs = [":native_srcs"],
+    native_srcs = [":macos_native_srcs"],
     target_compatible_with = ["@platforms//os:macos"],
     deps = [":metal_app_test_lib"],
 )
