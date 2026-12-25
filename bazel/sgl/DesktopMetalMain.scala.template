@@ -1,0 +1,21 @@
+package {{PACKAGE}}.desktop
+
+object {{MAIN_CLASS}} extends _root_.sgl.metal.MetalDesktopApp {{SCREEN2D_MIXIN}} with {{CORE_ABSTRACT_CLASS}}
+  with _root_.sgl.metal.SystemLogProvider{{MIXINS}}{{SAVE_MIXIN}} {
+
+  override val TargetFps: Option[Int] = {{TARGET_FPS}}
+
+  override val frameDimension: (Int, Int) = ({{FRAME_WIDTH}}, {{FRAME_HEIGHT}})
+
+  override val windowTitle: String = {{WINDOW_TITLE}}
+
+  override val WindowResizable: Boolean = {{RESIZABLE}}
+
+  override val HighDpi: Boolean = {{HIGH_DPI}}
+
+  {{SCREEN_FORCE_PPI}}
+
+  {{ASSETS_ROOT}}
+
+  {{SAVE_MEMBER}}
+}
