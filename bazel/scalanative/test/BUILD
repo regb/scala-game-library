@@ -34,6 +34,7 @@ scala_native_ios_static_library(
     deps = [":exports"],
 )
 
+# Manual, because it creates and boots a Simulator.
 script_test(
     name = "swift_runtime_test",
     size = "enormous",
@@ -43,6 +44,9 @@ script_test(
         ":ios_simulator",
         ":sgl_ios.h",
     ],
-    tags = ["local"],
+    tags = [
+        "local",
+        "manual",
+    ],
     target_compatible_with = ["@platforms//os:macos"],
 )
