@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
-load("//bazel:scalanative.bzl", "scala_native_static_library")
+load("//bazel:scalanative.bzl", "scala_native_ios_static_library")
 
 scala_library(
     name = "exports",
@@ -21,13 +21,13 @@ scala_library(
     ],
 )
 
-scala_native_static_library(
+scala_native_ios_static_library(
     name = "ios_simulator",
     sdk = "iphonesimulator",
     deps = [":exports"],
 )
 
-scala_native_static_library(
+scala_native_ios_static_library(
     name = "ios_device",
     mode = "release-fast",
     sdk = "iphoneos",

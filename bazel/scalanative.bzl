@@ -106,7 +106,7 @@ exec "${runfiles_dir}/${workspace}/%s" "$@"
     runfiles = ctx.runfiles(files = [native_output] + data_files)
     return [DefaultInfo(files = depset([wrapper, native_output]), executable = wrapper, runfiles = runfiles)]
 
-def _scala_native_static_library_impl(ctx):
+def _scala_native_ios_static_library_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
     output = ctx.actions.declare_file(ctx.attr.name + ".a")
     workdir = ctx.actions.declare_directory(ctx.attr.name + "_native_work")
@@ -148,8 +148,8 @@ def _scala_native_static_library_impl(ctx):
     )
     return [DefaultInfo(files = depset([output]))]
 
-_scala_native_static_library = rule(
-    implementation = _scala_native_static_library_impl,
+_scala_native_ios_static_library = rule(
+    implementation = _scala_native_ios_static_library_impl,
     attrs = {
         "deps": attr.label_list(providers = [JavaInfo], cfg = _scala_native_ios_transition),
         "sdk": attr.string(
@@ -178,9 +178,9 @@ _scala_native_static_library = rule(
     },
 )
 
-def scala_native_static_library(name, target_compatible_with = [], **kwargs):
+def scala_native_ios_static_library(name, target_compatible_with = [], **kwargs):
     """Links a Scala Native archive for an iOS SDK on a macOS executor."""
-    _scala_native_static_library(
+    _scala_native_ios_static_library(
         name = name,
         # A Label, so that it resolves in SGL's module and not in the module of the caller.
         target_compatible_with = target_compatible_with + [Label("@platforms//os:macos")],
