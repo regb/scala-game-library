@@ -214,6 +214,33 @@ class GameObjectSuite extends AnyFunSuite {
     assert(error.getMessage.contains("keep being created"))
   }
 
+  // Remove `pendingUntilFixed` with the fix: these then have to pass.
+  test("an object that a destroy action creates is destroyed with its scope") {
+    pendingUntilFixed {
+      val world = new World
+      val scene = world.createScope("scene")
+      var late: Option[GameObject] = None
+      scene.onDestroy(() => late = Some(world.createObject("late")(using scene)))
+      world.destroyScope(scene)
+      assert(!scene.isActive && late.nonEmpty)
+      assert(!late.get.isAlive && world.objects.isEmpty)
+    }
+  }
+
+  test("a destroy action that another one registers runs too") {
+    pendingUntilFixed {
+      val world = new World
+      val scene = world.createScope("scene")
+      val events = scala.collection.mutable.ArrayBuffer.empty[String]
+      scene.onDestroy(() => {
+        events += "first"
+        scene.onDestroy(() => events += "second")
+      })
+      world.destroyScope(scene)
+      assert(events.toVector === Vector("first", "second"))
+    }
+  }
+
   test("a rejected attach does not build the component") {
     val world = new World
     import world.given
