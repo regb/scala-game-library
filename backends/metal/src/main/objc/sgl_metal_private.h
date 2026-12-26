@@ -31,20 +31,27 @@ static const MTLPixelFormat SGLDepthPixels = MTLPixelFormatDepth32Float;
 extern id<MTLDevice> sglDevice;
 // Of the frame being drawn, nil outside one.
 extern id<MTLCommandBuffer> sglCommands;
+// What it is drawn to in the end.
+extern id<MTLTexture> sglTarget;
 // Of the pass being drawn, nil between two.
 extern id<MTLRenderCommandEncoder> sglEncoder;
+extern BOOL sglHasDepth;
 
 // Sets what sgl_metal_error() says.
 void SGLFail(NSString *what, NSError *error);
 
+// These return nil when they fail, for the reason given to SGLFail().
+id<MTLLibrary> SGLNewLibrary(NSString *source);
+// Its label is what it is said to be for.
+id<MTLRenderPipelineState> SGLNewPipeline(MTLRenderPipelineDescriptor *pipeline);
 id<MTLTexture> SGLNewTexture(MTLPixelFormat format, int width, int height, BOOL mipmaps, MTLTextureUsage usage);
 
 // Starts a pass, instead of the one being drawn. Its slots have no textures.
 void SGLStartPass(MTLRenderPassDescriptor *pass);
 
-// Has the pass being drawn be the one of the screen, with or without a depth
-// buffer. The first of a frame clears it. Others go on over what was drawn, with
-// a depth buffer that is cleared. Returns NO when there is no frame.
+// Has the pass being drawn be the one of the screen, with a depth buffer if it
+// needs one. The first of a frame clears it. Others go on over what was drawn,
+// with a depth buffer that is cleared. Returns NO when there is no frame.
 BOOL SGLStartScreen(BOOL depth);
 // Has the screen cleared to that color, whatever was drawn to it.
 void SGLClearScreen(MTLClearColor color);

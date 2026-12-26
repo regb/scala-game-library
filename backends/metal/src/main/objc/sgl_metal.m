@@ -33,7 +33,8 @@ static char *gError;
 
 id<MTLDevice> sglDevice;
 static id<MTLCommandQueue> gQueue;
-static id<MTLRenderPipelineState> gCanvasPipeline;
+// For a pass without a depth buffer, and for one with it.
+static id<MTLRenderPipelineState> gCanvasPipelines[2];
 // By the flags of the textures that they are for.
 static id<MTLSamplerState> gSamplers[SGL_TEXTURE_KINDS];
 // For the slots that a draw does not use.
@@ -55,7 +56,7 @@ static int gFrame;
 id<MTLCommandBuffer> sglCommands;
 id<MTLRenderCommandEncoder> sglEncoder;
 static id<CAMetalDrawable> gDrawable;
-static id<MTLTexture> gTarget;
+id<MTLTexture> sglTarget;
 static NSUInteger gVerticesUsed;
 static NSUInteger gVerticesOffset;
 // What the first pass of the screen clears it to.
@@ -67,7 +68,7 @@ static id<MTLTexture> gDepth;
 static NSUInteger gPassWidth;
 static NSUInteger gPassHeight;
 static BOOL gOnScreen;
-static BOOL gHasDepth;
+BOOL sglHasDepth;
 static BOOL gClippedAway;
 
 void SGLFail(NSString *what, NSError *error) {
@@ -84,6 +85,20 @@ void sgl_log(const char *line) {
 }
 
 const char *sgl_metal_error(void) { return gError == NULL ? "" : gError; }
+
+id<MTLLibrary> SGLNewLibrary(NSString *source) {
+  NSError *error = nil;
+  id<MTLLibrary> library = [sglDevice newLibraryWithSource:source options:nil error:&error];
+  if(library == nil) SGLFail(@"The shaders did not compile", error);
+  return library;
+}
+
+id<MTLRenderPipelineState> SGLNewPipeline(MTLRenderPipelineDescriptor *pipeline) {
+  NSError *error = nil;
+  id<MTLRenderPipelineState> state = [sglDevice newRenderPipelineStateWithDescriptor:pipeline error:&error];
+  if(state == nil) SGLFail([NSString stringWithFormat:@"The pipeline of %@ was refused", pipeline.label], error);
+  return state;
+}
 
 static id<MTLSamplerState> SGLNewSampler(int flags) {
   MTLSamplerDescriptor *descriptor = [MTLSamplerDescriptor new];
@@ -123,13 +138,10 @@ int sgl_metal_start(void) {
     }
     gQueue = [sglDevice newCommandQueue];
 
-    NSError *error = nil;
-    id<MTLLibrary> library = [sglDevice newLibraryWithSource:kCanvasShaders options:nil error:&error];
-    if(library == nil) {
-      SGLFail(@"The shaders did not compile", error);
-      return 0;
-    }
+    id<MTLLibrary> library = SGLNewLibrary(kCanvasShaders);
+    if(library == nil) return 0;
     MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
+    pipeline.label = @"the canvas";
     pipeline.vertexFunction = [library newFunctionWithName:@"canvas_vertex"];
     pipeline.fragmentFunction = [library newFunctionWithName:@"canvas_fragment"];
     MTLRenderPipelineColorAttachmentDescriptor *color = pipeline.colorAttachments[0];
@@ -139,10 +151,10 @@ int sgl_metal_start(void) {
     color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    gCanvasPipeline = [sglDevice newRenderPipelineStateWithDescriptor:pipeline error:&error];
-    if(gCanvasPipeline == nil) {
-      SGLFail(@"The canvas pipeline was refused", error);
-      return 0;
+    for(int depth = 0; depth < 2; depth++) {
+      pipeline.depthAttachmentPixelFormat = depth ? SGLDepthPixels : MTLPixelFormatInvalid;
+      gCanvasPipelines[depth] = SGLNewPipeline(pipeline);
+      if(gCanvasPipelines[depth] == nil) return 0;
     }
 
     for(int flags = 0; flags < SGL_TEXTURE_KINDS; flags++) gSamplers[flags] = SGLNewSampler(flags);
@@ -167,7 +179,7 @@ void sgl_metal_stop(void) {
     gLayer = nil;
     gNoTexture = nil;
     for(int flags = 0; flags < SGL_TEXTURE_KINDS; flags++) gSamplers[flags] = nil;
-    gCanvasPipeline = nil;
+    for(int depth = 0; depth < 2; depth++) gCanvasPipelines[depth] = nil;
     gQueue = nil;
     sglDevice = nil;
   }
@@ -200,16 +212,16 @@ static BOOL SGLFindTarget(BOOL readable) {
   if(gLayer != nil && gVisible) {
     gLayer.framebufferOnly = !readable;
     gDrawable = [gLayer nextDrawable];
-    gTarget = gDrawable.texture;
+    sglTarget = gDrawable.texture;
   }
-  if(gTarget == nil) {
+  if(sglTarget == nil) {
     if((int)gOffscreen.width != gWidth || (int)gOffscreen.height != gHeight)
       gOffscreen = SGLNewTexture(SGLFramePixels, gWidth, gHeight, NO, MTLTextureUsageRenderTarget);
-    gTarget = gOffscreen;
+    sglTarget = gOffscreen;
   } else {
     gOffscreen = nil;
   }
-  return gTarget != nil;
+  return sglTarget != nil;
 }
 
 int sgl_metal_begin_frame(int readable) {
@@ -237,7 +249,7 @@ void SGLStartPass(MTLRenderPassDescriptor *pass) {
   id<MTLTexture> texture = pass.colorAttachments[0].texture ?: pass.depthAttachment.texture;
   gPassWidth = texture.width;
   gPassHeight = texture.height;
-  gHasDepth = pass.depthAttachment.texture != nil;
+  sglHasDepth = pass.depthAttachment.texture != nil;
   gClippedAway = NO;
   sglEncoder = [sglCommands renderCommandEncoderWithDescriptor:pass];
   for(NSUInteger slot = 0; slot < SGL_TEXTURE_SLOTS; slot++) {
@@ -248,16 +260,16 @@ void SGLStartPass(MTLRenderPassDescriptor *pass) {
 
 BOOL SGLStartScreen(BOOL depth) {
   if(sglCommands == nil) return NO;
-  if(sglEncoder != nil && gOnScreen && gHasDepth == depth) return YES;
+  if(sglEncoder != nil && gOnScreen && (sglHasDepth || !depth)) return YES;
 
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-  pass.colorAttachments[0].texture = gTarget;
+  pass.colorAttachments[0].texture = sglTarget;
   pass.colorAttachments[0].loadAction = gScreenDrawn ? MTLLoadActionLoad : MTLLoadActionClear;
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
   pass.colorAttachments[0].clearColor = gClearColor;
   if(depth) {
-    if(gDepth.width != gTarget.width || gDepth.height != gTarget.height)
-      gDepth = SGLNewTexture(SGLDepthPixels, (int)gTarget.width, (int)gTarget.height, NO, MTLTextureUsageRenderTarget);
+    if(gDepth.width != sglTarget.width || gDepth.height != sglTarget.height)
+      gDepth = SGLNewTexture(SGLDepthPixels, (int)sglTarget.width, (int)sglTarget.height, NO, MTLTextureUsageRenderTarget);
     if(gDepth == nil) return NO;
     pass.depthAttachment.texture = gDepth;
     pass.depthAttachment.loadAction = MTLLoadActionClear;
@@ -283,15 +295,15 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
     if(!gScreenDrawn) SGLStartScreen(NO);
     SGLEndPass();
 
-    NSUInteger width = gTarget.width;
-    NSUInteger height = gTarget.height;
+    NSUInteger width = sglTarget.width;
+    NSUInteger height = sglTarget.height;
     // Rows of a buffer that a texture is copied to are aligned on every device.
     NSUInteger rowBytes = (width * 4 + 255) / 256 * 256;
     id<MTLBuffer> pixels = nil;
     if(rgba != NULL && (NSUInteger)length == width * height * 4) {
       pixels = [sglDevice newBufferWithLength:rowBytes * height options:MTLResourceStorageModeShared];
       id<MTLBlitCommandEncoder> blit = [sglCommands blitCommandEncoder];
-      [blit copyFromTexture:gTarget
+      [blit copyFromTexture:sglTarget
                        sourceSlice:0
                        sourceLevel:0
                       sourceOrigin:MTLOriginMake(0, 0, 0)
@@ -334,7 +346,7 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
     }
     sglCommands = nil;
     gDrawable = nil;
-    gTarget = nil;
+    sglTarget = nil;
     return done;
   }
 }
@@ -428,7 +440,7 @@ void sgl_metal_delete(void *object) {
 
 void sgl_metal_canvas_begin(void) {
   @autoreleasepool {
-    if(SGLStartScreen(NO)) [sglEncoder setRenderPipelineState:gCanvasPipeline];
+    if(SGLStartScreen(NO)) [sglEncoder setRenderPipelineState:gCanvasPipelines[sglHasDepth]];
   }
 }
 

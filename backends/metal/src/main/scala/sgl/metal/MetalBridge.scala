@@ -4,7 +4,7 @@ import scalanative.unsafe._
 
 /** The Objective-C part of the backend: see sgl_metal.h for what each does. */
 @extern
-private[metal] object MetalBridge {
+private[sgl] object MetalBridge {
   def sgl_metal_start(): CInt = extern
   def sgl_metal_stop(): Unit = extern
   def sgl_metal_error(): CString = extern
@@ -61,7 +61,7 @@ private[metal] object MetalBridge {
 }
 
 /** Texts between Scala and Objective-C, which are in UTF-8. */
-private[metal] object MetalText {
+private[sgl] object MetalText {
   import java.nio.charset.StandardCharsets.UTF_8
 
   def apply(text: CString): String = fromCString(text, UTF_8)

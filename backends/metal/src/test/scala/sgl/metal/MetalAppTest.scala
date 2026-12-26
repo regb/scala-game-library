@@ -4,11 +4,11 @@ package metal
 import _root_.sgl.assets.AssetFactory
 import _root_.sgl.util.Loader
 
-import scala.util.{Failure, Success, Try}
+import scala.util.Try
 import scalanative.unsafe._
 
 /** Draws frames without a window, and looks at their pixels. */
-object MetalAppTest extends MetalAppBase with Application with WindowProvider with SystemLogProvider {
+object MetalAppTest extends MetalAppBase with Application with WindowProvider with SystemLogProvider with PixelTest {
   import Graphics.{Bitmap, Canvas, Color}
 
   final class TestWindow extends AbstractWindow {
@@ -24,7 +24,6 @@ object MetalAppTest extends MetalAppBase with Application with WindowProvider wi
   // The folder that Bazel runs a test in.
   override protected val MetalAssetsRoot: String = "."
 
-  private val Assets = "backends/metal/src/test/assets/"
   // A tone of 0.2 seconds.
   private val Beep = AssetFactory.audio(Assets + "beep.wav")
 
@@ -39,46 +38,9 @@ object MetalAppTest extends MetalAppBase with Application with WindowProvider wi
     captured.value.get.get
   }
 
-  private var failures = 0
-
-  private def test(name: String)(body: => Unit): Unit = Try(body) match {
-    case Success(_) => println("ok: " + name)
-    case Failure(error) =>
-      failures += 1
-      println("FAILED: " + name)
-      error.printStackTrace()
-  }
-
-  private def check(condition: Boolean, message: => String): Unit = if(!condition) throw new AssertionError(message)
-
-  private def pixel(frame: CapturedFrame, x: Int, y: Int): (Int, Int, Int) = {
-    val at = y * frame.rowStride + x * 4
-    (frame.rgba(at) & 0xff, frame.rgba(at + 1) & 0xff, frame.rgba(at + 2) & 0xff)
-  }
-
-  private def checkPixel(frame: CapturedFrame, x: Int, y: Int, expected: (Int, Int, Int)): Unit = {
-    val actual = pixel(frame, x, y)
-    // Devices round what they blend differently.
-    val near = actual.productIterator.zip(expected.productIterator).forall {
-      case (a: Int, b: Int) => scala.math.abs(a - b) <= 1
-      case _ => false
-    }
-    check(near, s"The pixel at $x, $y is $actual instead of $expected")
-  }
-
-  private def checkFails[E](result: Try[?])(implicit expected: scala.reflect.ClassTag[E]): Unit = result match {
-    case Failure(expected(_)) => ()
-    case other => check(false, s"$other instead of ${expected.runtimeClass.getName}")
-  }
-
   private def loaded[A](loader: Loader[A]): A = loader.value.get.get
   private def loadPixels(): Bitmap = loaded(Graphics.loadImage(AssetFactory.drawable(Assets + "pixels.png")))
   private def paint(color: Color) = Graphics.defaultPaint.withColor(color)
-
-  private val Black = (0, 0, 0)
-  private val Red = (255, 0, 0)
-  private val Green = (0, 255, 0)
-  private val Blue = (0, 0, 255)
 
   def main(args: Array[String]): Unit = {
     startMetal()
@@ -93,10 +55,7 @@ object MetalAppTest extends MetalAppBase with Application with WindowProvider wi
       timeTests()
       logger.info("The log takes accents: é")(Logger.Tag("test"))
     } finally stopMetal()
-    if(failures > 0) {
-      println(s"$failures failed")
-      sys.exit(1)
-    }
+    finish()
   }
 
   private def canvasTests(): Unit = {

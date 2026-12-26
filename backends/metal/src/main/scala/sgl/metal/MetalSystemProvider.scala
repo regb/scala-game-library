@@ -44,10 +44,10 @@ trait MetalSystemProvider extends SystemProvider with PartsResourcePathProvider 
 
   private[metal] def assetFile(resourceName: String): Path = Paths.get(MetalAssetsRoot, resourceName.stripPrefix("/"))
 
-  private[metal] def assetPath(resourceName: String): ResourcePath = parts(assetFile(resourceName).toString)
+  private[sgl] def assetPath(resourceName: String): ResourcePath = parts(assetFile(resourceName).toString)
 
   /** The bytes of an asset, or a loader that fails if it is not there. */
-  private[metal] def loadFile(resourceName: String): Loader[Array[Byte]] = {
+  private[sgl] def loadFile(resourceName: String): Loader[Array[Byte]] = {
     val file = assetFile(resourceName)
     if(Files.exists(file)) Loader.successful(Files.readAllBytes(file))
     else Loader.failed(ResourceNotFoundException(assetPath(resourceName)))

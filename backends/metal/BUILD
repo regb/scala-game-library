@@ -23,6 +23,8 @@ _SCALA_NATIVE_DEPS = [
         "src/main/objc/sgl_metal.h",
         "src/main/objc/sgl_metal.m",
         "src/main/objc/sgl_metal_private.h",
+        "src/main/objc/sgl_render.h",
+        "src/main/objc/sgl_render.m",
         platform_src,
     ],
     visibility = ["//visibility:public"],
@@ -40,6 +42,20 @@ scala_library(
     deps = ["//core:sgl-core"] + _SCALA_NATIVE_DEPS,
 )
 
+# Draws the games of the GameObject engine, the others do not need it.
+scala_library(
+    name = "sgl-metal-gameobject",
+    srcs = glob(["src/gameobject/scala/**/*.scala"]),
+    plugins = ["@maven//:org_scala_native_nscplugin_3_3_8"],
+    scalacopts = SGL_SCALACOPTS,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":sgl-metal",
+        "//core:sgl-core",
+        "//engines:sgl-gameobject",
+    ] + _SCALA_NATIVE_DEPS,
+)
+
 # Apart, as a library has all the functions of its classes that are exported to C.
 scala_library(
     name = "sgl-metal-ios",
@@ -54,27 +70,43 @@ scala_library(
     ] + _SCALA_NATIVE_DEPS,
 )
 
-scala_library(
-    name = "metal_app_test_lib",
+[scala_library(
+    name = test + "_lib",
     testonly = True,
-    srcs = ["src/test/scala/sgl/metal/MetalAppTest.scala"],
+    srcs = [
+        "src/test/scala/sgl/metal/PixelTest.scala",
+        "src/test/scala/sgl/metal/%s.scala" % main_class,
+    ],
     plugins = ["@maven//:org_scala_native_nscplugin_3_3_8"],
     scalacopts = SGL_SCALACOPTS,
     deps = [
         ":sgl-metal",
         "//core:sgl-core",
-    ] + _SCALA_NATIVE_DEPS,
-)
+    ] + deps + _SCALA_NATIVE_DEPS,
+) for test, main_class, deps in [
+    ("metal_app_test", "MetalAppTest", []),
+    (
+        "metal_renderer_test",
+        "MetalRendererTest",
+        [
+            ":sgl-metal-gameobject",
+            "//engines:sgl-gameobject",
+        ],
+    ),
+]]
 
-# It draws without a window, so it only needs the GPU of a Mac.
-scala_native_test(
-    name = "metal_app_test",
+# They draw without a window, so they only need the GPU of a Mac.
+[scala_native_test(
+    name = test,
     size = "small",
     data = glob(["src/test/assets/*"]) + ["//third_party/fonts/audiowide:Audiowide-Regular.ttf"],
     linkopts = METAL_MACOS_LINKOPTS,
-    main_class = "sgl.metal.MetalAppTest",
+    main_class = "sgl.metal." + main_class,
     native_copts = METAL_NATIVE_COPTS,
     native_srcs = [":macos_native_srcs"],
     target_compatible_with = ["@platforms//os:macos"],
-    deps = [":metal_app_test_lib"],
-)
+    deps = [":%s_lib" % test],
+) for test, main_class in [
+    ("metal_app_test", "MetalAppTest"),
+    ("metal_renderer_test", "MetalRendererTest"),
+]]
