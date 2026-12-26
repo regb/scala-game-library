@@ -1,5 +1,5 @@
 load("@rules_java//java:java_test.bzl", "java_test")
-load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_awt_app", "sgl_desktop_native_app", "sgl_html5_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_awt_app", "sgl_desktop_metal_app", "sgl_desktop_native_app", "sgl_html5_app")
 
 sgl_core_library(
     name = "core",
@@ -80,6 +80,17 @@ sgl_android_app(
     label = "SGL AdMob Firebase smoke",
     package = "sgl.examples.smoke",
     wiring_expression = "sgl.examples.snake.core.Wiring.wire(platformProxy).also { AndroidFirebaseAnalytics(context).setAnalyticsCollectionEnabled(false); AndroidAdMobAds(context, false) }",
+)
+
+sgl_desktop_metal_app(
+    name = "desktop-metal",
+    core_abstract_class = "sgl.examples.snake.core.AbstractApp",
+    frame_height = 600,
+    frame_width = 600,
+    main_class = "Main",
+    package = "sgl.examples.snake",
+    use_screen2d = False,
+    deps = [":core"],
 )
 
 sgl_desktop_native_app(

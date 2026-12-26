@@ -33,6 +33,7 @@ public final class ImageAssetToolTest {
             require(extrudedImage.getRGB(0, 0) == 0xffff0000, "Left edge was not extruded");
             require(extrudedImage.getRGB(7, 3) == 0xff0000ff, "Right edge was not extruded");
 
+            iosIconTests(directory);
             atlasTests(directory);
         } finally {
             try (var paths = Files.walk(directory)) {
@@ -45,6 +46,47 @@ public final class ImageAssetToolTest {
                 });
             }
         }
+    }
+
+    private static void iosIconTests(Path directory) throws Exception {
+        String output = directory.resolve("icon.png").toString();
+        BufferedImage opaque = new BufferedImage(1024, 1024, BufferedImage.TYPE_INT_RGB);
+
+        Path small = directory.resolve("icon-small.png");
+        ImageIO.write(new BufferedImage(512, 1024, BufferedImage.TYPE_INT_RGB), "png", small.toFile());
+        expectFailure("must be 1024x1024, but it is 512x1024", () -> ImageAssetTool.main(new String[] {"ios-icon", small.toString(), "60", output}));
+
+        Path alpha = solid(directory, "icon-alpha.png", 1024, 1024, 0xffff0000);
+        expectFailure("alpha channel", () -> ImageAssetTool.main(new String[] {"ios-icon", alpha.toString(), "60", output}));
+
+        Path text = write(directory, "icon-text.png", "not an image");
+        expectFailure("must be a PNG", () -> ImageAssetTool.main(new String[] {"ios-icon", text.toString(), "60", output}));
+
+        Path jpeg = directory.resolve("icon-jpeg.png");
+        ImageIO.write(opaque, "jpg", jpeg.toFile());
+        expectFailure("must be a PNG", () -> ImageAssetTool.main(new String[] {"ios-icon", jpeg.toString(), "60", output}));
+
+        // Lines of 4 pixels out of 64: a sixteenth of the light has to be left at any size.
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) opaque.setRGB(x, y, x % 64 < 4 ? 0xffffff : 0);
+        Path lines = directory.resolve("icon-lines.png");
+        ImageIO.write(opaque, "png", lines.toFile());
+        for (int size : new int[] {20, 87, 167, 1024}) {
+            ImageAssetTool.main(new String[] {"ios-icon", lines.toString(), Integer.toString(size), output});
+            BufferedImage icon = ImageIO.read(directory.resolve("icon.png").toFile());
+            require(icon.getWidth() == size && icon.getHeight() == size, "Unexpected icon dimensions");
+            double light = 0;
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) light += ImageAssetTool.light(icon.getRGB(x, y) & 0xff);
+            light /= size * size;
+            require(Math.abs(light - 1 / 16.0) < 0.002, "The lines do not have their light at " + size + ": " + light);
+        }
+
+        // A size that needs no shrinking keeps every value.
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) opaque.setRGB(x, y, (x & 0xff) << 16 | (y & 0xff) << 8 | (x + y & 0xff));
+        Path values = directory.resolve("icon-values.png");
+        ImageIO.write(opaque, "png", values.toFile());
+        ImageAssetTool.main(new String[] {"ios-icon", values.toString(), "1024", output});
+        BufferedImage same = ImageIO.read(directory.resolve("icon.png").toFile());
+        for (int y = 0; y < 1024; y++) for (int x = 0; x < 1024; x++) require(same.getRGB(x, y) == opaque.getRGB(x, y), "The full size icon was changed");
     }
 
     private static void atlasTests(Path directory) throws Exception {

@@ -11,7 +11,8 @@ repository, use `//`.
 ```python
 load("@sgl//bazel/sgl:defs.bzl",
      "sgl_core_library", "sgl_desktop_awt_app", "sgl_desktop_lwjgl_app",
-     "sgl_desktop_native_app", "sgl_html5_app", "sgl_html5_opengl_app", "sgl_android_app")
+     "sgl_desktop_native_app", "sgl_desktop_metal_app", "sgl_html5_app",
+     "sgl_html5_opengl_app", "sgl_ios_app", "sgl_ios_app_icons", "sgl_android_app")
 load("@sgl//bazel/sgl:assets.bzl",
      "sgl_drawable_assets", "sgl_raw_image_assets", "sgl_text_assets", "sgl_binary_assets",
      "sgl_audio_assets", "sgl_font_assets", "sgl_texture_atlas")
@@ -133,6 +134,40 @@ machines without clang and SDL2 can still build everything else. Build them by n
 | `gc` | `"immix"` | Garbage collector: `"immix"`, `"commix"` (Immix on several threads), or `"none"`, which never frees memory |
 | `use_screen2d` | `True` | Mixes in `Screen2DGameApp` |
 | `screen_force_ppi` | `0` | Override the detected pixel density |
+
+### sgl_desktop_metal_app
+
+Scala Native with [Metal](/docs/platforms/#metal), for games that draw on the Canvas. It only builds
+on macOS, and its targets are tagged `manual` too. It takes the attributes of
+`sgl_desktop_native_app`, without `backend_app` and `linkopts`, and adds:
+
+| Attribute | Default | Description |
+| --- | --- | --- |
+| `resizable` | `False` | Lets the player resize the window |
+| `high_dpi` | `False` | Gives the game every pixel of a Retina display, instead of one for each point |
+
+### sgl_ios_app
+
+An app for iPhone and iPad, with Scala Native and Metal, for games that draw on the Canvas. It only
+builds on a Mac with Apple silicon and Xcode, and its targets are tagged `manual`. `<name>` is the app
+for the Simulator, which `bazel run` starts, and `<name>-device` is the app for devices, not signed. See
+[iOS](/docs/platforms/#ios).
+
+It takes the attributes of `sgl_desktop_native_app` that are not about its window or OpenGL, and:
+
+| Attribute | Default | Description |
+| --- | --- | --- |
+| `bundle_id`, `label` | required | Identifier of the app, such as `"com.example.game"`, and its name |
+| `version_code`, `version_name` | `1`, `"1.0"` | App version |
+| `icons` | none | An `sgl_ios_app_icons` target |
+| `screen_orientation` | `"portrait"` | `"portrait"`, `"landscape"`, `"any"` (rotates), or `"portrait-on-phones"` (rotates on iPads) |
+| `minimum_ios_version` | `"15.0"` | The oldest iOS that can install the app |
+
+### sgl_ios_app_icons
+
+Makes every size of the icon of an iOS app from `source`, a PNG of 1024x1024 pixels without an alpha
+channel. The output is an `AppIcon.appiconset` with its `Contents.json`, which an Xcode project can use
+too.
 
 ### sgl_android_app
 

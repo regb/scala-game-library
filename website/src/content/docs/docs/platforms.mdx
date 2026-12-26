@@ -19,6 +19,8 @@ Every backend implements the core providers for one platform. Each backend has a
 | HTML5 Canvas | `sgl_html5_app` | Canvas 2D context | HTML5 audio | `localStorage` |
 | HTML5 WebGL | `sgl_html5_opengl_app` | WebGL 2, plus Canvas through `OpenGLCanvasProvider` | HTML5 audio | Not included |
 | Scala Native | `sgl_desktop_native_app` | SDL2 with OpenGL ES 3. `NativeApp` for Canvas, `NativeOpenGLApp` for OpenGL. | SDL2 audio | `file_save` or `save_component`, none by default |
+| Metal (macOS) | `sgl_desktop_metal_app` | Canvas, drawn with Metal. No OpenGL. | AVFoundation | `file_save` or `save_component`, none by default |
+| iOS | `sgl_ios_app` | Canvas, drawn with Metal. No OpenGL. | AVFoundation | `file_save` or `save_component`, none by default |
 | Android | `sgl_android_app` | Android Canvas or OpenGL ES 3.0 (`opengl = True`) | Android | SharedPreferences |
 | Headless | `//backends/headless-opengl` | OpenGL through Mesa EGL, without a display | Silent (`FakeAudioProvider`) | Not included |
 
@@ -27,6 +29,8 @@ bazel run //examples/hello-canvas:desktop-awt
 bazel run //examples/hello-scalagl:desktop-lwjgl
 bazel run //examples/hello-scalagl:html5            # http://localhost:8080
 bazel run //engines/gameobject/examples/asteroids:desktop-native
+bazel run //examples/snake:desktop-metal            # on a Mac
+bazel run //examples/hello-canvas:ios               # in the iOS Simulator, on a Mac
 bazel run //examples/snake:android-run              # installs and launches on a device
 ```
 
@@ -65,7 +69,8 @@ Useful options:
 - `pack_assets = True` bundles every asset into one binary pack.
 
 <Aside type="note" title="iOS">
-There is no native iOS backend yet. A web build can be packaged as an iOS app with
+A game that needs OpenGL does not run on the native [iOS](#ios) backend, but its web build can be
+packaged as an iOS app with
 [Cordova](https://cordova.apache.org/). `backends/html5/cordova` has the integration, and
 [Fish Escape](https://apps.apple.com/us/app/fish-escape-lite/id1515164224) shipped this way.
 </Aside>
@@ -75,6 +80,47 @@ There is no native iOS backend yet. A web build can be packaged as an iOS app wi
 `sgl_desktop_native_app` produces a native executable that runs without a JVM. It needs SDL2,
 SDL2_image, and OpenGL ES libraries. OpenGL apps set `backend_app = "NativeOpenGLApp"` and
 link `-lGLESv2`. The Canvas backend draws with the same OpenGL Canvas renderer as LWJGL and WebGL.
+
+## Metal
+
+`sgl_desktop_metal_app` produces a native macOS executable with Scala Native. It draws with Metal and
+only uses what macOS has, so there is no SDL2 to install, but Xcode or its command line tools are
+needed to build it.
+
+It is for games that draw on the Canvas, with or without Screen2D. It does not have
+`OpenGLProvider`: a game that calls OpenGL, has GLSL shaders, or uses the GameObject engine needs
+`sgl_desktop_native_app` or `sgl_desktop_lwjgl_app`.
+
+By default the window has one pixel for each point, so `frame_width` and `frame_height` are its size
+in pixels on every Mac. With `high_dpi = True` the game gets every pixel of a Retina display, and
+should lay itself out from the density of the window, as it does on a phone.
+
+## iOS
+
+`sgl_ios_app` produces an app for iPhone and iPad with Scala Native. It draws with the same Metal
+renderer as on macOS, so it is also for games that draw on the Canvas, and has no OpenGL. It builds
+on a Mac with Apple silicon, and needs Xcode with an iOS Simulator.
+
+`bazel run` starts the app in the Simulator that is running, or else in the first iPhone of Xcode, and
+shows its log. Set `SGL_IOS_SIMULATOR` to the name of another one.
+
+```bash
+SGL_IOS_SIMULATOR="iPad (A16)" bazel run //examples/hello-canvas:ios
+```
+
+`<name>-device` is the app for devices. SGL does not sign it: copy it out of `bazel-bin`, where files
+are read-only, and sign it with your certificate and provisioning profile.
+
+- The game gets every pixel of the screen, and lays itself out from the density of the window.
+  `Window.safeArea` is the space of the notch and of the home indicator.
+- `pause` and `resume` are called when the player leaves the app and comes back. In between nothing is
+  drawn, and the sounds and musics that were playing wait.
+- `file_save` is the name of a file among the private files of the app.
+- Touches are the only input: there are no keyboard events, even with a keyboard attached.
+- `sgl_ios_app_icons` makes the `icons` of the app from one PNG.
+
+To put a Scala library in a Swift app instead, the low-level `scala_native_ios_static_library` rule
+produces an archive for devices or for the Simulator.
 
 ## Android
 
@@ -89,8 +135,9 @@ Game code uses [typed assets](/docs/assets/) and never refers to where a backend
 - JVM desktop loads classpath resources packaged in the core library.
 - HTML5 serves copied assets under the generated `Html5AssetsServingRoot`.
 - Scala Native loads copied assets under `NativeAssetsRoot`.
+- Metal loads copied assets under `MetalAssetsRoot`, which is in the app on iOS.
 - Android packages Canvas drawables in `res/drawable-*`. GLES drawables, atlas pages, and
   other typed assets go in `assets/`.
 
-This is why HTML5 and Scala Native rules take `assets` and `assets_strip_prefix`: they copy the
+This is why HTML5, Scala Native, Metal, and iOS rules take `assets` and `assets_strip_prefix`: they copy the
 files next to the generated app.

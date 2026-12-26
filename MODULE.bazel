@@ -14,6 +14,10 @@ bazel_dep(name = "protobuf", version = "33.4")
 
 bazel_dep(name = "buildifier_prebuilt", version = "8.5.1.4", dev_dependency = True)
 
+# For the toolchain that only scala_native_ios_static_library uses.
+java_toolchains = use_extension("@rules_java//java:extensions.bzl", "toolchains")
+use_repo(java_toolchains, "remotejdk17_macos_aarch64")
+
 scala_config = use_extension(
     "@rules_scala//scala/extensions:config.bzl",
     "scala_config",

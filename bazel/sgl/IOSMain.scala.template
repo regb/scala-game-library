@@ -1,0 +1,16 @@
+package {{PACKAGE}}.ios
+
+object {{MAIN_CLASS}} extends _root_.sgl.metal.MetalIOSApp {{SCREEN2D_MIXIN}} with {{CORE_ABSTRACT_CLASS}}
+  with _root_.sgl.metal.SystemLogProvider{{MIXINS}}{{SAVE_MIXIN}} {
+
+  override val TargetFps: Option[Int] = {{TARGET_FPS}}
+
+  {{SCREEN_FORCE_PPI}}
+
+  {{SAVE_MEMBER}}
+}
+
+object {{MAIN_CLASS}}Exports {
+  @_root_.scala.scalanative.unsafe.exported("sgl_ios_create")
+  def create(): Unit = _root_.sgl.metal.MetalIOSApp.run({{MAIN_CLASS}})
+}
