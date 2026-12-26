@@ -2,7 +2,7 @@
 //
 // Everything is to be called from the main thread. A pointer returned as void *
 // is an object that belongs to the caller, until it is given to the function
-// that deletes it.
+// that deletes it, which for textures, meshes and shapes is sgl_metal_delete().
 #ifndef SGL_METAL_H
 #define SGL_METAL_H
 
@@ -33,24 +33,34 @@ int sgl_metal_begin_frame(int readable);
 int sgl_metal_end_frame(uint8_t *rgba, int length);
 
 int sgl_metal_max_texture_size(void);
+
+// How a texture is read: its pixels blended rather than the nearest one taken,
+// from smaller versions of it where it is drawn small, and again and again
+// beyond its edges rather than their last pixels.
+enum { SGL_LINEAR = 1, SGL_MIPMAPS = 2, SGL_REPEAT = 4, SGL_TEXTURE_KINDS = 8 };
+
 // A texture of RGBA pixels, or a transparent one without any.
-void *sgl_metal_create_texture(int width, int height, const uint8_t *rgba, int linear);
+void *sgl_metal_create_texture(int width, int height, const uint8_t *rgba, int flags);
 // A texture from an image file. Its width and height are written to size.
-void *sgl_metal_load_texture(const uint8_t *file, int length, int linear, int *size);
+void *sgl_metal_load_texture(const uint8_t *file, int length, int flags, int *size);
 void sgl_metal_update_texture(void *texture, int x, int y, int width, int height, const uint8_t *rgba);
-// Frames that are still being drawn keep what they need of it.
-void sgl_metal_delete_texture(void *texture);
+// What was drawn already keeps what it needs of it.
+void sgl_metal_delete(void *object);
 
-// The canvas, in sgl_metal.m. Nothing happens outside a frame.
+// Shapes, in sgl_metal.m, for whatever was begun last. Nothing happens outside a
+// frame.
 
-// Triangles to draw next. A vertex has 9 floats: the position from -1 to 1, the
-// position in the texture, the color, and the slot of the texture, 0 for none.
-void sgl_metal_canvas_vertices(const float *vertices, int length);
+// Begins drawing the canvas on the screen. A vertex has 9 floats: the position
+// from -1 to 1, the position in the texture, the color, and the slot of the
+// texture, 0 for none.
+void sgl_metal_canvas_begin(void);
+// Triangles to draw next.
+void sgl_metal_vertices(const float *vertices, int length);
 // The texture of a slot, counted from 1.
-void sgl_metal_canvas_texture(int slot, void *texture);
-void sgl_metal_canvas_draw(int first, int count);
+void sgl_metal_texture(int slot, void *texture);
+void sgl_metal_draw(int first, int count);
 // Limits what is drawn from now on, in pixels from the top left.
-void sgl_metal_canvas_clip(int left, int top, int right, int bottom);
+void sgl_metal_clip(int left, int top, int right, int bottom);
 
 // The glyphs of a font file, in sgl_font.m.
 

@@ -5,47 +5,37 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-#include "sgl_metal.h"
+#include "sgl_metal_private.h"
 
 // Frames that can be waiting for the GPU at once.
-enum { FRAMES_IN_FLIGHT = 3, TEXTURE_SLOTS = 8, VERTEX_FLOATS = 9 };
+enum { FRAMES_IN_FLIGHT = 3 };
 
-static const MTLPixelFormat kFramePixels = MTLPixelFormatBGRA8Unorm;
-
-@interface SGLTexture : NSObject
-@property(nonatomic, strong) id<MTLTexture> texture;
-@property(nonatomic, assign) BOOL linear;
-@end
 @implementation SGLTexture
 @end
 
-static NSString *const kShaders =
+static NSString *const kCanvasShaders =
     @"#include <metal_stdlib>\n"
      "using namespace metal;\n"
+    SGL_SLOTS_SHADER
      "struct Vertex { packed_float2 position; packed_float2 uv; packed_float4 color; float slot; };\n"
      "struct Pixel { float4 position [[position]]; float2 uv; float4 color; float slot [[flat]]; };\n"
      "vertex Pixel canvas_vertex(uint id [[vertex_id]], const device Vertex *vertices [[buffer(0)]]) {\n"
      "  Vertex v = vertices[id];\n"
      "  return { float4(float2(v.position), 0, 1), v.uv, v.color, v.slot };\n"
      "}\n"
-     "#define SLOT(n) texture2d<float> t##n [[texture(n)]], sampler s##n [[sampler(n)]]\n"
-     "#define SAMPLE(n) case n + 1: texel = t##n.sample(s##n, in.uv, level(0)); break;\n"
-     "fragment float4 canvas_fragment(Pixel in [[stage_in]],\n"
-     "    SLOT(0), SLOT(1), SLOT(2), SLOT(3), SLOT(4), SLOT(5), SLOT(6), SLOT(7)) {\n"
+     "fragment float4 canvas_fragment(Pixel in [[stage_in]], SLOTS) {\n"
      "  float4 texel = float4(1);\n"
-     "  switch(int(in.slot + 0.5)) {\n"
-     "    SAMPLE(0) SAMPLE(1) SAMPLE(2) SAMPLE(3) SAMPLE(4) SAMPLE(5) SAMPLE(6) SAMPLE(7)\n"
-     "  }\n"
+     "  TEXEL(int(in.slot + 0.5), in.uv)\n"
      "  return texel * in.color;\n"
      "}\n";
 
 static char *gError;
 
-static id<MTLDevice> gDevice;
+id<MTLDevice> sglDevice;
 static id<MTLCommandQueue> gQueue;
 static id<MTLRenderPipelineState> gCanvasPipeline;
-static id<MTLSamplerState> gNearest;
-static id<MTLSamplerState> gLinear;
+// By the flags of the textures that they are for.
+static id<MTLSamplerState> gSamplers[SGL_TEXTURE_KINDS];
 // For the slots that a draw does not use.
 static id<MTLTexture> gNoTexture;
 
@@ -62,14 +52,25 @@ static dispatch_semaphore_t gFramesLeft;
 static int gFrame;
 
 // The frame being drawn.
-static id<MTLCommandBuffer> gCommands;
-static id<MTLRenderCommandEncoder> gEncoder;
+id<MTLCommandBuffer> sglCommands;
+id<MTLRenderCommandEncoder> sglEncoder;
 static id<CAMetalDrawable> gDrawable;
 static id<MTLTexture> gTarget;
 static NSUInteger gVerticesUsed;
+static NSUInteger gVerticesOffset;
+// What the first pass of the screen clears it to.
+static MTLClearColor gClearColor;
+static BOOL gScreenDrawn;
+static id<MTLTexture> gDepth;
+
+// The pass being drawn.
+static NSUInteger gPassWidth;
+static NSUInteger gPassHeight;
+static BOOL gOnScreen;
+static BOOL gHasDepth;
 static BOOL gClippedAway;
 
-static void SGLFail(NSString *what, NSError *error) {
+void SGLFail(NSString *what, NSError *error) {
   NSString *text = error == nil ? what : [NSString stringWithFormat:@"%@: %@", what, error.localizedDescription];
   free(gError);
   gError = strdup(text.UTF8String);
@@ -84,14 +85,19 @@ void sgl_log(const char *line) {
 
 const char *sgl_metal_error(void) { return gError == NULL ? "" : gError; }
 
-static id<MTLSamplerState> SGLSampler(MTLSamplerMinMagFilter filter) {
+static id<MTLSamplerState> SGLNewSampler(int flags) {
   MTLSamplerDescriptor *descriptor = [MTLSamplerDescriptor new];
+  MTLSamplerMinMagFilter filter = flags & SGL_LINEAR ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+  MTLSamplerAddressMode address = flags & SGL_REPEAT ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
   descriptor.minFilter = filter;
   descriptor.magFilter = filter;
-  return [gDevice newSamplerStateWithDescriptor:descriptor];
+  descriptor.mipFilter = flags & SGL_MIPMAPS ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNotMipmapped;
+  descriptor.sAddressMode = address;
+  descriptor.tAddressMode = address;
+  return [sglDevice newSamplerStateWithDescriptor:descriptor];
 }
 
-static id<MTLTexture> SGLNewTexture(MTLPixelFormat format, int width, int height, MTLTextureUsage usage) {
+id<MTLTexture> SGLNewTexture(MTLPixelFormat format, int width, int height, BOOL mipmaps, MTLTextureUsage usage) {
   int largest = sgl_metal_max_texture_size();
   if(width <= 0 || height <= 0 || width > largest || height > largest) {
     SGLFail([NSString stringWithFormat:@"A texture cannot be %d by %d pixels", width, height], nil);
@@ -100,25 +106,25 @@ static id<MTLTexture> SGLNewTexture(MTLPixelFormat format, int width, int height
   MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                                                                         width:(NSUInteger)width
                                                                                        height:(NSUInteger)height
-                                                                                    mipmapped:NO];
+                                                                                    mipmapped:mipmaps];
   descriptor.usage = usage;
   if(usage & MTLTextureUsageRenderTarget) descriptor.storageMode = MTLStorageModePrivate;
-  id<MTLTexture> texture = [gDevice newTextureWithDescriptor:descriptor];
+  id<MTLTexture> texture = [sglDevice newTextureWithDescriptor:descriptor];
   if(texture == nil) SGLFail(@"There is no memory for a texture", nil);
   return texture;
 }
 
 int sgl_metal_start(void) {
   @autoreleasepool {
-    gDevice = MTLCreateSystemDefaultDevice();
-    if(gDevice == nil) {
+    sglDevice = MTLCreateSystemDefaultDevice();
+    if(sglDevice == nil) {
       SGLFail(@"There is no Metal device", nil);
       return 0;
     }
-    gQueue = [gDevice newCommandQueue];
+    gQueue = [sglDevice newCommandQueue];
 
     NSError *error = nil;
-    id<MTLLibrary> library = [gDevice newLibraryWithSource:kShaders options:nil error:&error];
+    id<MTLLibrary> library = [sglDevice newLibraryWithSource:kCanvasShaders options:nil error:&error];
     if(library == nil) {
       SGLFail(@"The shaders did not compile", error);
       return 0;
@@ -127,21 +133,20 @@ int sgl_metal_start(void) {
     pipeline.vertexFunction = [library newFunctionWithName:@"canvas_vertex"];
     pipeline.fragmentFunction = [library newFunctionWithName:@"canvas_fragment"];
     MTLRenderPipelineColorAttachmentDescriptor *color = pipeline.colorAttachments[0];
-    color.pixelFormat = kFramePixels;
+    color.pixelFormat = SGLFramePixels;
     color.blendingEnabled = YES;
     color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
     color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     color.sourceAlphaBlendFactor = MTLBlendFactorOne;
     color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    gCanvasPipeline = [gDevice newRenderPipelineStateWithDescriptor:pipeline error:&error];
+    gCanvasPipeline = [sglDevice newRenderPipelineStateWithDescriptor:pipeline error:&error];
     if(gCanvasPipeline == nil) {
       SGLFail(@"The canvas pipeline was refused", error);
       return 0;
     }
 
-    gNearest = SGLSampler(MTLSamplerMinMagFilterNearest);
-    gLinear = SGLSampler(MTLSamplerMinMagFilterLinear);
-    gNoTexture = SGLNewTexture(MTLPixelFormatRGBA8Unorm, 1, 1, MTLTextureUsageShaderRead);
+    for(int flags = 0; flags < SGL_TEXTURE_KINDS; flags++) gSamplers[flags] = SGLNewSampler(flags);
+    gNoTexture = SGLNewTexture(MTLPixelFormatRGBA8Unorm, 1, 1, NO, MTLTextureUsageShaderRead);
     gFramesLeft = dispatch_semaphore_create(FRAMES_IN_FLIGHT);
     return gNoTexture != nil;
   }
@@ -149,7 +154,7 @@ int sgl_metal_start(void) {
 
 void sgl_metal_stop(void) {
   @autoreleasepool {
-    if(gCommands != nil) sgl_metal_end_frame(NULL, 0);
+    if(sglCommands != nil) sgl_metal_end_frame(NULL, 0);
     // A semaphore has to be back to its first value to be freed.
     if(gFramesLeft != nil) {
       for(int i = 0; i < FRAMES_IN_FLIGHT; i++) dispatch_semaphore_wait(gFramesLeft, DISPATCH_TIME_FOREVER);
@@ -158,21 +163,21 @@ void sgl_metal_stop(void) {
     for(int i = 0; i < FRAMES_IN_FLIGHT; i++) gVertices[i] = nil;
     gFramesLeft = nil;
     gOffscreen = nil;
+    gDepth = nil;
     gLayer = nil;
     gNoTexture = nil;
-    gNearest = nil;
-    gLinear = nil;
+    for(int flags = 0; flags < SGL_TEXTURE_KINDS; flags++) gSamplers[flags] = nil;
     gCanvasPipeline = nil;
     gQueue = nil;
-    gDevice = nil;
+    sglDevice = nil;
   }
 }
 
 void sgl_metal_set_layer(void *layer) {
   @autoreleasepool {
     gLayer = (__bridge CAMetalLayer *)layer;
-    gLayer.device = gDevice;
-    gLayer.pixelFormat = kFramePixels;
+    gLayer.device = sglDevice;
+    gLayer.pixelFormat = SGLFramePixels;
     gLayer.opaque = YES;
     CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     gLayer.colorspace = sRGB;
@@ -199,7 +204,7 @@ static BOOL SGLFindTarget(BOOL readable) {
   }
   if(gTarget == nil) {
     if((int)gOffscreen.width != gWidth || (int)gOffscreen.height != gHeight)
-      gOffscreen = SGLNewTexture(kFramePixels, gWidth, gHeight, MTLTextureUsageRenderTarget);
+      gOffscreen = SGLNewTexture(SGLFramePixels, gWidth, gHeight, NO, MTLTextureUsageRenderTarget);
     gTarget = gOffscreen;
   } else {
     gOffscreen = nil;
@@ -209,33 +214,74 @@ static BOOL SGLFindTarget(BOOL readable) {
 
 int sgl_metal_begin_frame(int readable) {
   @autoreleasepool {
-    if(gDevice == nil || gCommands != nil) return 0;
+    if(sglDevice == nil || sglCommands != nil) return 0;
     if(!SGLFindTarget(readable != 0)) return 0;
     dispatch_semaphore_wait(gFramesLeft, DISPATCH_TIME_FOREVER);
     gFrame = (gFrame + 1) % FRAMES_IN_FLIGHT;
     gVerticesUsed = 0;
-    gClippedAway = NO;
-    gCommands = [gQueue commandBuffer];
-
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = gTarget;
-    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-    gEncoder = [gCommands renderCommandEncoderWithDescriptor:pass];
-    [gEncoder setRenderPipelineState:gCanvasPipeline];
-    for(NSUInteger slot = 0; slot < TEXTURE_SLOTS; slot++) {
-      [gEncoder setFragmentTexture:gNoTexture atIndex:slot];
-      [gEncoder setFragmentSamplerState:gNearest atIndex:slot];
-    }
+    gClearColor = MTLClearColorMake(0, 0, 0, 1);
+    gScreenDrawn = NO;
+    sglCommands = [gQueue commandBuffer];
     return 1;
   }
 }
 
+static void SGLEndPass(void) {
+  [sglEncoder endEncoding];
+  sglEncoder = nil;
+  gOnScreen = NO;
+}
+
+void SGLStartPass(MTLRenderPassDescriptor *pass) {
+  SGLEndPass();
+  id<MTLTexture> texture = pass.colorAttachments[0].texture ?: pass.depthAttachment.texture;
+  gPassWidth = texture.width;
+  gPassHeight = texture.height;
+  gHasDepth = pass.depthAttachment.texture != nil;
+  gClippedAway = NO;
+  sglEncoder = [sglCommands renderCommandEncoderWithDescriptor:pass];
+  for(NSUInteger slot = 0; slot < SGL_TEXTURE_SLOTS; slot++) {
+    [sglEncoder setFragmentTexture:gNoTexture atIndex:slot];
+    [sglEncoder setFragmentSamplerState:gSamplers[0] atIndex:slot];
+  }
+}
+
+BOOL SGLStartScreen(BOOL depth) {
+  if(sglCommands == nil) return NO;
+  if(sglEncoder != nil && gOnScreen && gHasDepth == depth) return YES;
+
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = gTarget;
+  pass.colorAttachments[0].loadAction = gScreenDrawn ? MTLLoadActionLoad : MTLLoadActionClear;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  pass.colorAttachments[0].clearColor = gClearColor;
+  if(depth) {
+    if(gDepth.width != gTarget.width || gDepth.height != gTarget.height)
+      gDepth = SGLNewTexture(SGLDepthPixels, (int)gTarget.width, (int)gTarget.height, NO, MTLTextureUsageRenderTarget);
+    if(gDepth == nil) return NO;
+    pass.depthAttachment.texture = gDepth;
+    pass.depthAttachment.loadAction = MTLLoadActionClear;
+    pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+    pass.depthAttachment.clearDepth = 1;
+  }
+  SGLStartPass(pass);
+  gOnScreen = YES;
+  gScreenDrawn = YES;
+  return YES;
+}
+
+void SGLClearScreen(MTLClearColor color) {
+  if(gOnScreen) SGLEndPass();
+  gClearColor = color;
+  gScreenDrawn = NO;
+}
+
 int sgl_metal_end_frame(uint8_t *rgba, int length) {
   @autoreleasepool {
-    if(gCommands == nil) return 0;
-    [gEncoder endEncoding];
+    if(sglCommands == nil) return 0;
+    // Nothing may have been drawn.
+    if(!gScreenDrawn) SGLStartScreen(NO);
+    SGLEndPass();
 
     NSUInteger width = gTarget.width;
     NSUInteger height = gTarget.height;
@@ -243,8 +289,8 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
     NSUInteger rowBytes = (width * 4 + 255) / 256 * 256;
     id<MTLBuffer> pixels = nil;
     if(rgba != NULL && (NSUInteger)length == width * height * 4) {
-      pixels = [gDevice newBufferWithLength:rowBytes * height options:MTLResourceStorageModeShared];
-      id<MTLBlitCommandEncoder> blit = [gCommands blitCommandEncoder];
+      pixels = [sglDevice newBufferWithLength:rowBytes * height options:MTLResourceStorageModeShared];
+      id<MTLBlitCommandEncoder> blit = [sglCommands blitCommandEncoder];
       [blit copyFromTexture:gTarget
                        sourceSlice:0
                        sourceLevel:0
@@ -258,19 +304,19 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
     }
 
     dispatch_semaphore_t framesLeft = gFramesLeft;
-    [gCommands addCompletedHandler:^(id<MTLCommandBuffer> commands) {
+    [sglCommands addCompletedHandler:^(id<MTLCommandBuffer> commands) {
       if(commands.error != nil) NSLog(@"SGL: a frame failed on the GPU: %@", commands.error);
       dispatch_semaphore_signal(framesLeft);
     }];
-    if(gDrawable != nil) [gCommands presentDrawable:gDrawable];
-    [gCommands commit];
+    if(gDrawable != nil) [sglCommands presentDrawable:gDrawable];
+    [sglCommands commit];
 
     int done = rgba == NULL;
     if(rgba != NULL && pixels == nil) SGLFail(@"The size of the frame changed", nil);
     if(pixels != nil) {
-      [gCommands waitUntilCompleted];
-      if(gCommands.error != nil) {
-        SGLFail(@"The frame could not be read", gCommands.error);
+      [sglCommands waitUntilCompleted];
+      if(sglCommands.error != nil) {
+        SGLFail(@"The frame could not be read", sglCommands.error);
       } else {
         const uint8_t *bgra = pixels.contents;
         for(NSUInteger y = 0; y < height; y++) {
@@ -286,8 +332,7 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
         done = 1;
       }
     }
-    gEncoder = nil;
-    gCommands = nil;
+    sglCommands = nil;
     gDrawable = nil;
     gTarget = nil;
     return done;
@@ -296,7 +341,7 @@ int sgl_metal_end_frame(uint8_t *rgba, int length) {
 
 int sgl_metal_max_texture_size(void) {
   @autoreleasepool {
-    return [gDevice supportsFamily:MTLGPUFamilyApple3] || [gDevice supportsFamily:MTLGPUFamilyMac2] ? 16384 : 8192;
+    return [sglDevice supportsFamily:MTLGPUFamilyApple3] || [sglDevice supportsFamily:MTLGPUFamilyMac2] ? 16384 : 8192;
   }
 }
 
@@ -310,25 +355,37 @@ void sgl_metal_update_texture(void *handle, int x, int y, int width, int height,
   }
 }
 
-void *sgl_metal_create_texture(int width, int height, const uint8_t *rgba, int linear) {
+static SGLTexture *SGLNewImage(int width, int height, const void *rgba, NSUInteger rowBytes, int flags) {
+  BOOL mipmaps = (flags & SGL_MIPMAPS) != 0 && (width > 1 || height > 1);
+  SGLTexture *result = [SGLTexture new];
+  result.texture = SGLNewTexture(MTLPixelFormatRGBA8Unorm, width, height, mipmaps, MTLTextureUsageShaderRead);
+  result.sampler = gSamplers[flags & (SGL_TEXTURE_KINDS - 1)];
+  if(result.texture == nil) return nil;
+  [result.texture replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)width, (NSUInteger)height)
+                    mipmapLevel:0
+                      withBytes:rgba
+                    bytesPerRow:rowBytes];
+  if(mipmaps) {
+    // Before the frame being drawn, which is not committed yet.
+    id<MTLCommandBuffer> commands = [gQueue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit generateMipmapsForTexture:result.texture];
+    [blit endEncoding];
+    [commands commit];
+  }
+  return result;
+}
+
+void *sgl_metal_create_texture(int width, int height, const uint8_t *rgba, int flags) {
   @autoreleasepool {
-    SGLTexture *result = [SGLTexture new];
-    result.texture = SGLNewTexture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead);
-    result.linear = linear != 0;
-    if(result.texture == nil) return NULL;
-    void *handle = (void *)CFBridgingRetain(result);
-    if(rgba != NULL) {
-      sgl_metal_update_texture(handle, 0, 0, width, height, rgba);
-    } else {
-      uint8_t *transparent = calloc((size_t)width * (size_t)height, 4);
-      sgl_metal_update_texture(handle, 0, 0, width, height, transparent);
-      free(transparent);
-    }
-    return handle;
+    uint8_t *transparent = rgba == NULL ? calloc((size_t)MAX(1, width) * (size_t)MAX(1, height), 4) : NULL;
+    SGLTexture *result = SGLNewImage(width, height, rgba == NULL ? transparent : rgba, (NSUInteger)MAX(1, width) * 4, flags);
+    free(transparent);
+    return result == nil ? NULL : (void *)CFBridgingRetain(result);
   }
 }
 
-void *sgl_metal_load_texture(const uint8_t *file, int length, int linear, int *size) {
+void *sgl_metal_load_texture(const uint8_t *file, int length, int flags, int *size) {
   @autoreleasepool {
     NSData *data = [NSData dataWithBytes:file length:(NSUInteger)length];
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
@@ -356,68 +413,74 @@ void *sgl_metal_load_texture(const uint8_t *file, int length, int linear, int *s
       return NULL;
     }
 
-    SGLTexture *result = [SGLTexture new];
-    result.linear = linear != 0;
-    result.texture = SGLNewTexture(MTLPixelFormatRGBA8Unorm, (int)pixels.width, (int)pixels.height, MTLTextureUsageShaderRead);
-    [result.texture replaceRegion:MTLRegionMake2D(0, 0, pixels.width, pixels.height)
-                      mipmapLevel:0
-                        withBytes:pixels.data
-                      bytesPerRow:pixels.rowBytes];
+    SGLTexture *result = SGLNewImage((int)pixels.width, (int)pixels.height, pixels.data, pixels.rowBytes, flags);
     free(pixels.data);
-    if(result.texture == nil) return NULL;
+    if(result == nil) return NULL;
     size[0] = (int)pixels.width;
     size[1] = (int)pixels.height;
     return (void *)CFBridgingRetain(result);
   }
 }
 
-void sgl_metal_delete_texture(void *texture) {
-  if(texture != NULL) CFRelease(texture);
+void sgl_metal_delete(void *object) {
+  if(object != NULL) CFRelease(object);
 }
 
-void sgl_metal_canvas_vertices(const float *vertices, int length) {
+void sgl_metal_canvas_begin(void) {
   @autoreleasepool {
-    if(gEncoder == nil || length <= 0) return;
+    if(SGLStartScreen(NO)) [sglEncoder setRenderPipelineState:gCanvasPipeline];
+  }
+}
+
+void sgl_metal_vertices(const float *vertices, int length) {
+  @autoreleasepool {
+    if(sglEncoder == nil || length <= 0) return;
     NSUInteger bytes = (NSUInteger)length * sizeof(float);
     // An offset is a multiple of 256 on every device.
     NSUInteger offset = (gVerticesUsed + 255) / 256 * 256;
     if(offset + bytes > gVertices[gFrame].length) {
       // What was drawn already keeps the buffer it is in.
       NSUInteger capacity = MAX(MAX(gVertices[gFrame].length * 2, bytes), (NSUInteger)256 * 1024);
-      gVertices[gFrame] = [gDevice newBufferWithLength:capacity options:MTLResourceStorageModeShared];
+      gVertices[gFrame] = [sglDevice newBufferWithLength:capacity options:MTLResourceStorageModeShared];
       offset = 0;
     }
     memcpy((uint8_t *)gVertices[gFrame].contents + offset, vertices, bytes);
+    gVerticesOffset = offset;
     gVerticesUsed = offset + bytes;
-    [gEncoder setVertexBuffer:gVertices[gFrame] offset:offset atIndex:0];
+    SGLSetVertices(nil);
   }
 }
 
-void sgl_metal_canvas_texture(int slot, void *handle) {
+void SGLSetVertices(id<MTLBuffer> vertices) {
+  if(vertices != nil) [sglEncoder setVertexBuffer:vertices offset:0 atIndex:0];
+  else [sglEncoder setVertexBuffer:gVertices[gFrame] offset:gVerticesOffset atIndex:0];
+}
+
+void sgl_metal_texture(int slot, void *handle) {
   @autoreleasepool {
-    if(gEncoder == nil || handle == NULL || slot < 1 || slot > TEXTURE_SLOTS) return;
+    if(sglEncoder == nil || handle == NULL || slot < 1 || slot > SGL_TEXTURE_SLOTS) return;
     SGLTexture *texture = (__bridge SGLTexture *)handle;
-    [gEncoder setFragmentTexture:texture.texture atIndex:(NSUInteger)slot - 1];
-    [gEncoder setFragmentSamplerState:texture.linear ? gLinear : gNearest atIndex:(NSUInteger)slot - 1];
+    [sglEncoder setFragmentTexture:texture.texture atIndex:(NSUInteger)slot - 1];
+    [sglEncoder setFragmentSamplerState:texture.sampler atIndex:(NSUInteger)slot - 1];
   }
 }
 
-void sgl_metal_canvas_draw(int first, int count) {
+void sgl_metal_draw(int first, int count) {
   @autoreleasepool {
-    if(gEncoder == nil || gClippedAway || count <= 0) return;
-    [gEncoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:(NSUInteger)first vertexCount:(NSUInteger)count];
+    if(sglEncoder == nil || gClippedAway || count <= 0) return;
+    [sglEncoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:(NSUInteger)first vertexCount:(NSUInteger)count];
   }
 }
 
-void sgl_metal_canvas_clip(int left, int top, int right, int bottom) {
+void sgl_metal_clip(int left, int top, int right, int bottom) {
   @autoreleasepool {
-    if(gEncoder == nil) return;
+    if(sglEncoder == nil) return;
     NSUInteger x0 = (NSUInteger)MAX(0, left);
     NSUInteger y0 = (NSUInteger)MAX(0, top);
-    NSUInteger x1 = MIN((NSUInteger)MAX(0, right), gTarget.width);
-    NSUInteger y1 = MIN((NSUInteger)MAX(0, bottom), gTarget.height);
+    NSUInteger x1 = MIN((NSUInteger)MAX(0, right), gPassWidth);
+    NSUInteger y1 = MIN((NSUInteger)MAX(0, bottom), gPassHeight);
     // Metal has no empty scissor rectangle.
     gClippedAway = x1 <= x0 || y1 <= y0;
-    if(!gClippedAway) [gEncoder setScissorRect:(MTLScissorRect){x0, y0, x1 - x0, y1 - y0}];
+    if(!gClippedAway) [sglEncoder setScissorRect:(MTLScissorRect){x0, y0, x1 - x0, y1 - y0}];
   }
 }

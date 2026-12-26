@@ -22,6 +22,7 @@ _SCALA_NATIVE_DEPS = [
         "src/main/objc/sgl_font.m",
         "src/main/objc/sgl_metal.h",
         "src/main/objc/sgl_metal.m",
+        "src/main/objc/sgl_metal_private.h",
         platform_src,
     ],
     visibility = ["//visibility:public"],

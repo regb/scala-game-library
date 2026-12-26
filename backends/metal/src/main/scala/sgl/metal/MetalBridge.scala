@@ -13,15 +13,16 @@ private[metal] object MetalBridge {
   @blocking def sgl_metal_begin_frame(readable: CInt): CInt = extern
   @blocking def sgl_metal_end_frame(rgba: Ptr[Byte], length: CInt): CInt = extern
   def sgl_metal_max_texture_size(): CInt = extern
-  def sgl_metal_create_texture(width: CInt, height: CInt, rgba: Ptr[Byte], linear: CInt): Ptr[Byte] = extern
-  def sgl_metal_load_texture(file: Ptr[Byte], length: CInt, linear: CInt, size: Ptr[CInt]): Ptr[Byte] = extern
+  def sgl_metal_create_texture(width: CInt, height: CInt, rgba: Ptr[Byte], flags: CInt): Ptr[Byte] = extern
+  def sgl_metal_load_texture(file: Ptr[Byte], length: CInt, flags: CInt, size: Ptr[CInt]): Ptr[Byte] = extern
   def sgl_metal_update_texture(texture: Ptr[Byte], x: CInt, y: CInt, width: CInt, height: CInt, rgba: Ptr[Byte]): Unit = extern
-  def sgl_metal_delete_texture(texture: Ptr[Byte]): Unit = extern
+  def sgl_metal_delete(resource: Ptr[Byte]): Unit = extern
 
-  def sgl_metal_canvas_vertices(vertices: Ptr[CFloat], length: CInt): Unit = extern
-  def sgl_metal_canvas_texture(slot: CInt, texture: Ptr[Byte]): Unit = extern
-  def sgl_metal_canvas_draw(first: CInt, count: CInt): Unit = extern
-  def sgl_metal_canvas_clip(left: CInt, top: CInt, right: CInt, bottom: CInt): Unit = extern
+  def sgl_metal_canvas_begin(): Unit = extern
+  def sgl_metal_vertices(vertices: Ptr[CFloat], length: CInt): Unit = extern
+  def sgl_metal_texture(slot: CInt, texture: Ptr[Byte]): Unit = extern
+  def sgl_metal_draw(first: CInt, count: CInt): Unit = extern
+  def sgl_metal_clip(left: CInt, top: CInt, right: CInt, bottom: CInt): Unit = extern
 
   def sgl_font_open(file: Ptr[Byte], length: CInt): Ptr[Byte] = extern
   def sgl_font_close(font: Ptr[Byte]): Unit = extern
