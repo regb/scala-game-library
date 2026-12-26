@@ -322,13 +322,15 @@ def sgl_ios_app(
         gc = "immix",
         mode = "debug",
         use_extension_tiled = False,
+        use_gameobject = False,
         use_screen2d = True,
         screen_force_ppi = 0,
         extra_mixins = []):
     """An app for iPhone and iPad, compiled with Scala Native and drawn with Metal.
 
-    It is for games that draw on the Canvas. There is no OpenGL in it. It needs
-    a Mac with Apple silicon, and Xcode.
+    It is for games that draw on the Canvas, and for games of the GameObject
+    engine that extend GameObjectApp. There is no OpenGL in it. It needs a Mac
+    with Apple silicon, and Xcode.
 
     `name` is the app for a Simulator, and `bazel run` starts it there.
     `name-device` is the app for devices, which is not signed.
@@ -354,6 +356,7 @@ def sgl_ios_app(
       gc: the garbage collector of Scala Native.
       mode: the optimization mode of Scala Native.
       use_extension_tiled: whether the game loads Tiled maps.
+      use_gameobject: whether the game uses the GameObject engine. Set `use_screen2d = False` too.
       use_screen2d: whether the game uses Screen2D.
       screen_force_ppi: a density to use instead of the one of the screen.
       extra_mixins: Scala traits to mix into the generated game object.
@@ -367,6 +370,7 @@ def sgl_ios_app(
         file_save = file_save,
         save_component = save_component,
         use_extension_tiled = use_extension_tiled,
+        use_gameobject = use_gameobject,
         use_screen2d = use_screen2d,
         screen_force_ppi = screen_force_ppi,
         extra_mixins = extra_mixins,
@@ -376,7 +380,7 @@ def sgl_ios_app(
         name = name + "-lib",
         srcs = [":" + name + "_Main"],
         tags = ["manual"],
-        deps = deps + metal_app_deps(use_screen2d, use_extension_tiled) + [Label("//backends/metal:sgl-metal-ios")],
+        deps = deps + metal_app_deps(use_screen2d, use_extension_tiled, use_gameobject) + [Label("//backends/metal:sgl-metal-ios")],
     )
 
     for app, sdk in [(name, "iphonesimulator"), (name + "-device", "iphoneos")]:

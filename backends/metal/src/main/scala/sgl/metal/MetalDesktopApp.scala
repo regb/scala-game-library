@@ -7,8 +7,9 @@ import scalanative.unsafe._
 
 /** A game in a window on macOS, drawn with Metal.
   *
-  * It has what a game that draws on the Canvas needs. There is no OpenGL: a game
-  * that calls it, or has shaders of its own, needs another backend.
+  * It has what a game that draws on the Canvas needs, and `MetalGameObjectApp`
+  * draws the ones of the GameObject engine. There is no OpenGL: a game that calls
+  * it, or has shaders of its own, needs another backend.
   */
 trait MetalDesktopApp extends MetalAppBase with MetalWindowProvider {
   this: Application with LoggingProvider =>

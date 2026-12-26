@@ -36,6 +36,7 @@ METAL_MAIN_ATTRS = {
     "file_save": attr.string(default = "", doc = "A file for the game to save in, as in sgl_desktop_native_app."),
     "save_component": attr.string(default = "", doc = "A SaveComponent to mix into the generated app instead, such as MemorySaveComponent, which forgets everything when the game stops."),
     "use_extension_tiled": attr.bool(default = False),
+    "use_gameobject": attr.bool(default = False, doc = "Draw a game of the GameObject engine, that extends GameObjectApp."),
     "use_screen2d": attr.bool(default = True),
     "screen_force_ppi": attr.int(default = 0),
     "extra_mixins": attr.string_list(default = [], doc = "Additional Scala traits to mix into the generated app object."),
@@ -51,6 +52,8 @@ def metal_main_substitutions(ctx):
             "_root_.sgl.util.SimpleJsonProvider",
             "_root_.sgl.util.metrics.NoInstrumentationProvider",
         ] + mixins
+    if ctx.attr.use_gameobject:
+        mixins = ["_root_.sgl.engine.gameobject.MetalGameObjectApp"] + mixins
 
     return {
         "{{PACKAGE}}": ctx.attr.package,
@@ -62,7 +65,7 @@ def metal_main_substitutions(ctx):
         "{{MIXINS}}": "".join(["\n  with " + mixin for mixin in mixins]),
     } | save_substitutions(ctx.attr.file_save, ctx.attr.save_component)
 
-def metal_app_deps(use_screen2d, use_extension_tiled):
+def metal_app_deps(use_screen2d, use_extension_tiled, use_gameobject):
     """What every game on Metal depends on."""
     deps = [
         Label("//core:sgl-core"),
@@ -77,6 +80,11 @@ def metal_app_deps(use_screen2d, use_extension_tiled):
         ])
     if use_extension_tiled:
         deps.append(Label("//extensions:sgl-tiled"))
+    if use_gameobject:
+        deps.extend([
+            Label("//backends/metal:sgl-metal-gameobject"),
+            Label("//engines:sgl-gameobject"),
+        ])
     return deps
 
 def _desktop_metal_main_impl(ctx):
@@ -133,12 +141,15 @@ def sgl_desktop_metal_app(
         gc = "immix",
         mode = "debug",
         use_extension_tiled = False,
+        use_gameobject = False,
         use_screen2d = True,
         screen_force_ppi = 0,
         extra_mixins = []):
     """A game in a window on macOS, compiled with Scala Native and drawn with Metal.
 
-    It is for games that draw on the Canvas. There is no OpenGL in it.
+    It is for games that draw on the Canvas, and for games of the GameObject
+    engine that extend GameObjectApp, with `use_gameobject = True` and
+    `use_screen2d = False`. There is no OpenGL in it.
     """
     if assets and not resources_root:
         resources_root = assets_strip_prefix or native.package_name()
@@ -158,6 +169,7 @@ def sgl_desktop_metal_app(
         save_component = save_component,
         resources_root = resources_root,
         use_extension_tiled = use_extension_tiled,
+        use_gameobject = use_gameobject,
         use_screen2d = use_screen2d,
         screen_force_ppi = screen_force_ppi,
         extra_mixins = extra_mixins,
@@ -167,7 +179,7 @@ def sgl_desktop_metal_app(
         name = name + "-lib",
         srcs = [":" + name + "_Main"],
         tags = ["manual"],
-        deps = deps + metal_app_deps(use_screen2d, use_extension_tiled),
+        deps = deps + metal_app_deps(use_screen2d, use_extension_tiled, use_gameobject),
     )
 
     scala_native_binary(
