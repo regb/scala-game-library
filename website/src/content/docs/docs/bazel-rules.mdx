@@ -137,19 +137,20 @@ machines without clang and SDL2 can still build everything else. Build them by n
 
 ### sgl_desktop_metal_app
 
-Scala Native with [Metal](/docs/platforms/#metal), for games that draw on the Canvas. It only builds
-on macOS, and its targets are tagged `manual` too. It takes the attributes of
+Scala Native with [Metal](/docs/platforms/#metal), for games that draw on the Canvas and games of the
+GameObject engine. It only builds on macOS, and its targets are tagged `manual` too. It takes the attributes of
 `sgl_desktop_native_app`, without `backend_app` and `linkopts`, and adds:
 
 | Attribute | Default | Description |
 | --- | --- | --- |
 | `resizable` | `False` | Lets the player resize the window |
 | `high_dpi` | `False` | Gives the game every pixel of a Retina display, instead of one for each point |
+| `use_gameobject` | `False` | Draws a game that extends `GameObjectApp`. Set `use_screen2d = False` too. |
 
 ### sgl_ios_app
 
-An app for iPhone and iPad, with Scala Native and Metal, for games that draw on the Canvas. It only
-builds on a Mac with Apple silicon and Xcode, and its targets are tagged `manual`. `<name>` is the app
+An app for iPhone and iPad, with Scala Native and Metal, for games that draw on the Canvas and games
+of the GameObject engine. It only builds on a Mac with Apple silicon and Xcode, and its targets are tagged `manual`. `<name>` is the app
 for the Simulator, which `bazel run` starts, and `<name>-device` is the app for devices, not signed. See
 [iOS](/docs/platforms/#ios).
 
@@ -162,6 +163,7 @@ It takes the attributes of `sgl_desktop_native_app` that are not about its windo
 | `icons` | none | An `sgl_ios_app_icons` target |
 | `screen_orientation` | `"portrait"` | `"portrait"`, `"landscape"`, `"any"` (rotates), or `"portrait-on-phones"` (rotates on iPads) |
 | `minimum_ios_version` | `"15.0"` | The oldest iOS that can install the app |
+| `use_gameobject` | `False` | Draws a game that extends `GameObjectApp`. Set `use_screen2d = False` too. |
 
 ### sgl_ios_app_icons
 

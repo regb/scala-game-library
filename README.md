@@ -90,8 +90,9 @@ The current implementation provides the following backends:
     platform without a JVM.  The support for native is not complete yet, but
     the current implementation is a proof of concept. Further extensions to
     this backend should enable SGL to eventually target various consoles.
-  * *iOS*. Games that draw on the canvas run natively on iPhone and iPad, with
-    Scala Native and Metal. For the others, it is possible to use the web
+  * *iOS*. Games that draw on the canvas or use the GameObject engine run
+    natively on iPhone and iPad, with Scala Native and Metal. For the ones that
+    call OpenGL, it is possible to use the web
     backend combined with a tool like Cordova, to make an iOS app. This has
     been proven with [this game](https://apps.apple.com/us/app/fish-escape-lite/id1515164224).
 
