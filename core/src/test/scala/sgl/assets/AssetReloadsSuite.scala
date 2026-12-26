@@ -228,6 +228,85 @@ class AssetReloadsSuite extends AnyFunSuite {
     assert(seen == Seq("v2"))
   }
 
+  test("a reload that fails does not discard an older one that loads after it") {
+    val hub = new AssetReloadHub()
+    val pending = mutable.Queue.empty[DefaultLoader[String]]
+    var first = true
+    val live = LiveAsset(hub, level)({
+      if(first) { first = false; Loader.successful("v0") }
+      else { val loader = new DefaultLoader[String]; pending.enqueue(loader); loader.loader }
+    })
+
+    val olderReport = hub.reloadAll()
+    hub.drain()
+    val newerReport = hub.reloadAll()
+    hub.drain()
+    val older = pending.dequeue()
+    val newer = pending.dequeue()
+    newer.failure(new IllegalArgumentException("parse error"))
+    hub.drain()
+    assert(live.get == Some("v0") && live.lastError.map(_.getMessage) == Some("parse error"))
+    older.success("v1")
+    hub.drain()
+    assert(live.get == Some("v1"), "the most recent content that loaded is shown")
+    assert(live.lastError.map(_.getMessage) == Some("parse error"), "the latest content is still the broken one")
+    assert(olderReport.value.get.get.ok && !newerReport.value.get.get.ok)
+  }
+
+  test("a reload that loads before the first load is the value that is kept") {
+    val hub = new AssetReloadHub()
+    val pending = mutable.Queue.empty[DefaultLoader[String]]
+    val live = LiveAsset(hub, level)({ val loader = new DefaultLoader[String]; pending.enqueue(loader); loader.loader })
+    val initial = pending.dequeue()
+    hub.reloadAll()
+    hub.drain()
+    pending.dequeue().success("v1")
+    hub.drain()
+    assert(live.get == Some("v1") && !live.loader.isLoaded)
+    initial.success("v0")
+    hub.drain()
+    assert(live.loader.isLoaded && live.get == Some("v1"), "the first load has completed, and get is the newer content")
+  }
+
+  test("what a reload throws on the game thread does not leave the drain") {
+    val printed = new java.io.ByteArrayOutputStream
+    val err = java.lang.System.err
+    java.lang.System.setErr(new java.io.PrintStream(printed))
+    try {
+      val hub = new AssetReloadHub(poll = () => throw new IllegalStateException("poll bug"))
+      var ran = 0
+      hub.onChange(_ => throw new IllegalStateException("listener bug"))
+      hub.runOnGameThread(() => throw new IllegalStateException("task bug"))
+      hub.runOnGameThread(() => ran += 1)
+      val report = hub.reloadAll()
+      hub.drain()
+      assert(ran == 1, "the tasks after the one that threw still run")
+      assert(report.value.get.get.failures.map(_.cause.getMessage) == Vector("listener bug"), "a listener that throws is a failure of the reload")
+    } finally java.lang.System.setErr(err)
+    assert(printed.toString.contains("poll bug") && printed.toString.contains("task bug"))
+  }
+
+  test("an idle hub never notifies, and runs what it is handed at the next drain") {
+    val idle = new AssetReloads.Idle
+    var calls = 0
+    idle.onChange(_ => calls += 1)()
+    var ran = Vector.empty[String]
+    val poster = new Thread(() => idle.runOnGameThread(() => ran :+= Thread.currentThread().getName))
+    poster.start()
+    poster.join()
+    assert(ran.isEmpty && !idle.isEnabled)
+    idle.drain()
+    assert(ran == Vector(Thread.currentThread().getName))
+    assert(calls == 0)
+
+    // Nothing here is a reload to report: an error is the game's to see.
+    idle.runOnGameThread(() => throw new IllegalStateException("game bug"))
+    idle.runOnGameThread(() => ran :+= "after")
+    assert(intercept[IllegalStateException](idle.drain()).getMessage == "game bug")
+    idle.drain()
+    assert(ran.last == "after")
+  }
+
   test("results that load on another thread are applied at the next drain") {
     val hub = new AssetReloadHub()
     val live = LiveAsset(hub, level)(Loader.successful(java.lang.System.nanoTime()))

@@ -218,8 +218,10 @@ trait AWTApp extends AWTCanvasProvider with Java2DFontProvider with AWTInputProv
                 lastTime = newTime
 
                 currentFrameCanvas = Some(canvas)
-                try frame(dt)
-                finally currentFrameCanvas = None
+                try {
+                  beforeFrame()
+                  frame(dt)
+                } finally currentFrameCanvas = None
 
                 capturedImage.foreach(image => displayGraphics.drawImage(image, 0, 0, null))
                 completeFrameCapture(captureBatch, capturedFrameFromImage(capturedImage.get))

@@ -21,8 +21,10 @@ trait ProxyPlatformProvider extends ProxiedGameApp with SchedulerProvider
     if(activeFrameCanvas.nonEmpty) throw new IllegalStateException("Proxied frame update is already active")
     val frameCanvas = Graphics.ProxyCanvas(canvas)
     activeFrameCanvas = Some(frameCanvas)
-    try frame(dt.toDouble / 1000.0)
-    finally activeFrameCanvas = None
+    try {
+      beforeFrame()
+      frame(dt.toDouble / 1000.0)
+    } finally activeFrameCanvas = None
   }
 
   override def withFrameCanvas[A](f: Graphics.Canvas => A): A = activeFrameCanvas match {

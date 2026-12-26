@@ -16,6 +16,14 @@ object Application {
 trait Application {
   def create(): Unit = {}
 
+  /** A turn on the game thread right before each `frame`, for what has to
+    * happen there without the game asking: applying what finished loading
+    * since the last frame, for example. The platform runner calls it. A trait
+    * that needs such a turn overrides it, and calls `super.beforeFrame()` so
+    * that the other traits of the app keep theirs.
+    */
+  def beforeFrame(): Unit = {}
+
   /** Advances and renders one frame.
     *
     * @param dt elapsed time since the previous frame, in seconds

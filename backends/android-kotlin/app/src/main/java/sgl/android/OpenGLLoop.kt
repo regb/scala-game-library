@@ -157,6 +157,7 @@ internal class OpenGLLoop(private val app: BaseMainActivity) {
         val now = System.nanoTime()
         val capture = game.beginFrameCaptureForPlatform()
         try {
+            game.beforeFrame()
             game.frame((now - lastTime) / 1e9)
             lastTime = now
             if (capture) {

@@ -20,8 +20,7 @@ import sgl.util.Loader
   * Changes are found by polling: [[pollAssetDirectory]] compares the size and
   * modification time of every file with the previous poll, and announces the
   * files that differ. The hub polls at most every [[desktopAssetPollMillis]]
-  * from its `drain`, which the GameObject runtime calls before each frame;
-  * other games call `AssetReloads.drain()` once per frame. No thread is
+  * from its `drain`, which the app calls before each frame. No thread is
   * started and no file stays open.
   *
   * Only for development builds; do not mix it into a release.

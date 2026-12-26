@@ -29,8 +29,8 @@ object, for example `raw-image/hero.png` or `text/level.txt`.
 
 ```scala
 val level = liveText(Assets.text.level)(lines => Level.parse(lines))
-level.loader      // the first load, for a preload step
-level.get         // Option[Level], the latest value
+level.loader      // completes with the first load, for a preload step
+level.get         // Option[Level], the latest value: read it on the game thread
 level.onChange(newLevel => rebuild(newLevel))
 level.close()     // stop reloading, for example when the scene ends
 
@@ -40,8 +40,9 @@ val sheet = liveAsset(Assets.text.sheet, Assets.rawImage.sheet) {
 }
 ```
 
-A failed reload keeps the previous value and sets `lastError`. When reloads overlap, only
-the latest one is applied. New values are applied, and listeners called, on the game thread.
+A failed reload keeps the previous value and sets `lastError`. When reloads overlap, or one
+comes during the first load, the most recent one that loaded is kept. New values are applied,
+and listeners called, on the game thread, before a frame.
 
 ## Settings
 
@@ -80,8 +81,8 @@ override def load(context: GameContext)(using Scope): Unit = {
 }
 ```
 
-The runtime calls `AssetReloads.drain()` before each frame. Games that do not use the
-GameObject engine call it once per frame.
+Reloads are delivered before each frame on every backend, whatever the engine: a game does
+not call `AssetReloads.drain()`.
 
 ## HTML5
 
@@ -116,7 +117,7 @@ Only messages from `window.parent`, on the page's own origin, are accepted. Over
 Mix `sgl.desktop.DesktopAssetDirectory` into a development target and set
 `SGL_ASSET_DIRECTORY` to your source asset folder. Assets are read from that folder
 before the classpath, and the files that change there are reloaded. The folder is polled at
-most every 250 ms from `drain()`; no thread is started.
+most every 250 ms, before a frame; no thread is started.
 
 ```python
 sgl_desktop_lwjgl_app(

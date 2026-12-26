@@ -283,6 +283,26 @@ gameObject.component[Spatial2D].foreach { spatial =>
   core `OpenGL` trait needs the new `depthMask`, `textureUnit`, `maxTextureUnits`, `One`, and
   `blendFuncSeparate`.
 
+## Hot reload delivery
+
+- `Application` has `beforeFrame()`, which every backend calls right before `frame(dt)`. A
+  [hot reload](/docs/hot-reload/) is delivered from it: remove the calls to
+  `AssetReloads.drain()` from a game that has its own `frame`. A backend written outside of SGL
+  calls `beforeFrame()` in its loop.
+- `AssetRuntime` extends `Application`. A class that mixes it in outside of a game, such as a
+  test double, defines `frame`.
+- `Html5SystemProvider.html5BeforeFrame` is gone: override `beforeFrame()`, and call
+  `super.beforeFrame()` in it.
+- A release build applies a `SettingsAsset` on the game thread, before a frame, instead of on
+  the loading thread: wait for `settings.loader` rather than expecting the values right after
+  creating it.
+- When reloads of one asset overlap, the most recent one that loaded is kept: a reload that
+  fails no longer discards an older one that loads after it.
+- The loader of a texture that is released, or whose renderer is disposed, before it loaded
+  fails instead of completing with a deleted texture.
+- On a page served over HTTP, a request that gets no answer is a failed load. It used to
+  succeed with empty content.
+
 ## Web builds
 
 - `<name>_site` (from `sgl_html5_app` and `sgl_html5_opengl_app`) is the deployable website.

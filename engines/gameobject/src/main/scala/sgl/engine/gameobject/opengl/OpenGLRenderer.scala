@@ -60,6 +60,19 @@ final class OpenGLRenderer(
   private final case class PageReady(texture: GLTexture) extends PageState
   private final case class PageFailed(cause: Throwable) extends PageState
 
+  /** The uploads of a page, for as long as a texture shows it. Uploads are
+    * numbered as they start, and a page keeps the most recent one that
+    * loaded, in whatever order they complete.
+    */
+  private final class PageUploads {
+    /** The upload the texture of the page is from, 0 while it has none. */
+    var applied = 0L
+    /** Uploads that have not completed. */
+    var pending = 0
+    /** Completes with the first texture of the page, or fails once no upload is left to give it one. */
+    var ready = new DefaultLoader[GLTexture]
+  }
+
   /** Where an image lives inside its page: `pageU = uOffset + u * uScale`, kept
     * between the minimum and maximum, which are the middles of its edge texels
     * in an atlas.
@@ -166,9 +179,8 @@ final class OpenGLRenderer(
   // Pages own the GPU textures, and go with the last texture that shows them.
   private val pages = mutable.HashMap.empty[PageKey, PageState]
   private val pageUses = mutable.HashMap.empty[PageKey, Int]
-  // Only the latest upload of a page is kept; older ones finishing late are deleted.
-  private val pageGenerations = mutable.HashMap.empty[PageKey, Long]
-  private var nextPageGeneration = 0L
+  private val pageUploads = mutable.HashMap.empty[PageKey, PageUploads]
+  private var nextPageUpload = 0L
   private val maxTextureSize: Int = GL.maxTextureSize
   private val materials = mutable.ArrayBuffer.empty[Option[GLMaterial]]
   // Sampled by materials without a texture, so that they draw their base color.
@@ -336,9 +348,10 @@ final class OpenGLRenderer(
         case PageReady(handle) => GL.deleteTexture(handle)
         case _ => ()
       }
-      // An upload still under way is no longer the latest, and is deleted.
+      // An upload still under way finds the page gone, and deletes what it
+      // made: what waits for the page is told now that it will get no texture.
       // Forgetting the page also frees the key of an in-memory image.
-      pageGenerations.remove(view.page)
+      pageUploads.remove(view.page).foreach(abandon(_, "The texture was released before it loaded"))
     }
   }
 
@@ -1280,17 +1293,34 @@ final class OpenGLRenderer(
     case Some(PageReady(texture)) => Loader.successful(texture)
     case Some(PageFailed(cause)) => Loader.failed(cause)
     case Some(PageLoading(loader)) => loader
-    case None => uploadPage(key)
+    case None =>
+      val _ = uploadPage(key)
+      pageLoader(key)
   }
 
   /** Uploads a page. A page that is already on the GPU keeps its texture until
-    * the new one is ready, which then replaces it. The returned loader
-    * completes once the page state has been updated.
+    * the new one is ready, which then replaces it. The returned loader is the
+    * outcome of this upload alone, and completes once the page state has been
+    * updated; what waits for the page itself is given by [[pageLoader]].
+    *
+    * Uploads of one page can overlap, when a reload comes during the first
+    * load or during another reload, and can complete in any order. The page
+    * shows the most recent one that loaded: an older one that completes later
+    * is dropped, and one that fails changes nothing as long as the page has a
+    * texture or another upload on its way.
     */
-  private def uploadPage(key: PageKey): Loader[GLTexture] = {
-    nextPageGeneration += 1
-    val generation = nextPageGeneration
-    pageGenerations(key) = generation
+  private def uploadPage(key: PageKey): Loader[Unit] = {
+    nextPageUpload += 1
+    val number = nextPageUpload
+    val uploads = pageUploads.getOrElseUpdate(key, new PageUploads)
+    uploads.pending += 1
+    pages.get(key) match {
+      case Some(PageReady(_)) | Some(PageLoading(_)) => ()
+      case Some(PageFailed(_)) =>
+        uploads.ready = new DefaultLoader[GLTexture]
+        pages(key) = PageLoading(uploads.ready.loader)
+      case None => pages(key) = PageLoading(uploads.ready.loader)
+    }
     val loader =
       try {
         val image = key match {
@@ -1300,40 +1330,47 @@ final class OpenGLRenderer(
         image.map(_.texture)
       }
       catch { case NonFatal(cause) => Loader.failed[GLTexture](cause) }
-    val updated = new DefaultLoader[GLTexture]
-    pages.get(key) match {
-      case Some(PageReady(_)) => ()
-      case _ => pages(key) = PageLoading(updated.loader)
-    }
+    val updated = new DefaultLoader[Unit]
     loader.onLoad { result =>
       try app.runOnOpenGLThread {
-        val current = !disposed && pageGenerations.get(key).contains(generation)
+        // The page can be gone by now, with the renderer or with its last
+        // texture, and even asked for again since: nothing owns this upload then.
+        val current = !disposed && pageUploads.get(key).exists(_ eq uploads)
+        if(current) uploads.pending -= 1
         result match {
-          case Success(texture) =>
-            // An upload can complete after dispose, or after a newer upload of
-            // the same page; nothing else owns it then.
-            if(!current) GL.deleteTexture(texture)
-            else {
-              pages.get(key) match {
-                case Some(PageReady(previous)) => GL.deleteTexture(previous)
-                case _ => ()
-              }
-              sample(key, texture)
-              pages(key) = PageReady(texture)
+          case Success(texture) if current && number > uploads.applied =>
+            pages.get(key) match {
+              case Some(PageReady(previous)) => GL.deleteTexture(previous)
+              case _ => ()
             }
+            sample(key, texture)
+            pages(key) = PageReady(texture)
+            uploads.applied = number
+            val _ = uploads.ready.trySuccess(texture)
+          case Success(texture) =>
+            // Too late, or for a page that is gone: `ready` was failed with the page.
+            GL.deleteTexture(texture)
           case Failure(cause) =>
-            // A failed reload keeps the image that was there.
-            if(current && !pages.get(key).exists(_.isInstanceOf[PageReady])) pages(key) = PageFailed(cause)
+            if(current && uploads.applied == 0 && uploads.pending == 0) {
+              pages(key) = PageFailed(cause)
+              val _ = uploads.ready.tryFailure(cause)
+            }
         }
-        val _ = updated.complete(result)
+        val _ = updated.complete(result.map(_ => ()))
       } catch {
         case rejected: IllegalStateException if disposed && result.isFailure =>
           // A late decode can fail after the render queue closes. There is no GPU
-          // resource or page state left to update; only finish the loader.
-          if(!updated.tryComplete(result)) throw rejected
+          // resource or page state left to update; only finish the loaders.
+          val _ = uploads.ready.tryFailure(result.failed.get)
+          if(!updated.tryComplete(result.map(_ => ()))) throw rejected
       }
     }
     updated.loader
+  }
+
+  /** Fails what waits for a page that left before any of its uploads gave it a texture. */
+  private def abandon(uploads: PageUploads, reason: String): Unit = {
+    val _ = uploads.ready.tryFailure(new IllegalStateException(reason))
   }
 
   // Backends upload an image clamped and read at its full size alone: what a
@@ -1834,7 +1871,8 @@ final class OpenGLRenderer(
     }
     pages.clear()
     pageUses.clear()
-    pageGenerations.clear()
+    pageUploads.values.foreach(abandon(_, "The renderer was disposed before the texture loaded"))
+    pageUploads.clear()
     whiteTexture.foreach(GL.deleteTexture)
     whiteTexture = None
     glyphCache.dispose()

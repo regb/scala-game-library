@@ -257,6 +257,7 @@ trait LwjglApp extends LwjglGlfwWindowProvider with LwjglRenderThreadDispatcher 
         Audio.update()
         val captureBatch = beginFrameCapture()
         try {
+          beforeFrame()
           frame(dt)
           completeFrameCapture(captureBatch, captureOpenGLFrame())
         } catch {

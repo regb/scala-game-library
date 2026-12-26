@@ -41,6 +41,7 @@ trait NativeOpenGLApp extends NativeAppBase
 
   override protected def renderFrame(dt: Double): Unit = {
     Audio.update()
+    beforeFrame()
     frame(dt)
   }
 

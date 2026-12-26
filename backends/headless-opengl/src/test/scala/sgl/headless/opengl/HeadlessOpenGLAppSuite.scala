@@ -183,4 +183,23 @@ class HeadlessOpenGLAppSuite extends AnyFunSuite {
       offset += CapturedFrame.BytesPerPixel
     }
   }
+
+  // A game with its own `frame` gets what its traits do on the game thread,
+  // such as applying what was loaded on another thread, without asking.
+  test("a step gives the app its turn on the game thread before the frame") {
+    var seen = Vector.empty[String]
+    object app extends HeadlessOpenGLApp with Application with DesktopSystemProvider with NoLoggingProvider {
+      override val frameDimension: (Int, Int) = (8, 6)
+      override def create(): Unit = ()
+      override def beforeFrame(): Unit = { super.beforeFrame(); seen :+= "before" }
+      override def frame(dt: Double): Unit = seen :+= "frame"
+      override def dispose(): Unit = ()
+    }
+    app.start()
+    try {
+      app.step(1.0 / 60.0)
+      app.step(1.0 / 60.0)
+      assert(seen == Vector("before", "frame", "before", "frame"))
+    } finally app.stop()
+  }
 }
