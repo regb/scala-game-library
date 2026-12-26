@@ -6,6 +6,7 @@ import javax.imageio.ImageIO
 
 import org.scalatest.funsuite.AnyFunSuite
 import sgl.{CapturedFrame, DesktopSystemProvider}
+import sgl.engine.gameobject.OpenGLGameObjectApp
 import sgl.headless.opengl.HeadlessOpenGLApp
 import sgl.util.NoLoggingProvider
 
@@ -14,6 +15,7 @@ class SolarSystemHeadlessSuite extends AnyFunSuite {
 
   test("the scene appears with the sun lit in the middle") {
     object app extends HeadlessOpenGLApp
+        with OpenGLGameObjectApp
         with core.AbstractApp
         with core.GeneratedAssetsProvider
         with DesktopSystemProvider

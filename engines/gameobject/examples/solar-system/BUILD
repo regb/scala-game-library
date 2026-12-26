@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
 load("//bazel/sgl:assets.bzl", "sgl_audio_assets", "sgl_raw_image_assets")
-load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_android_app", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_metal_app", "sgl_desktop_native_app", "sgl_html5_opengl_app", "sgl_ios_app")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -47,7 +47,10 @@ sgl_desktop_lwjgl_app(
         ":audio",
         ":images",
     ],
-    extra_mixins = ["sgl.examples.gameobject.solar.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.solar.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     frame_height = 700,
     frame_width = 1000,
     main_class = "Main",
@@ -70,7 +73,10 @@ sgl_html5_opengl_app(
     canvas_width = 1000,
     core_abstract_class = "sgl.examples.gameobject.solar.core.AbstractApp",
     export_name = "SolarSystemGo",
-    extra_mixins = ["sgl.examples.gameobject.solar.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.solar.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     main_class = "Main",
     package = "sgl.examples.gameobject.solar",
     static_folder = "static",
@@ -89,7 +95,10 @@ sgl_desktop_native_app(
     assets_strip_prefix = "engines/gameobject/examples/solar-system/assets",
     backend_app = "NativeOpenGLApp",
     core_abstract_class = "sgl.examples.gameobject.solar.core.AbstractApp",
-    extra_mixins = ["sgl.examples.gameobject.solar.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.solar.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     frame_height = 700,
     frame_width = 1000,
     linkopts = [
@@ -104,6 +113,44 @@ sgl_desktop_native_app(
         ":core",
         "//engines:sgl-gameobject",
     ],
+)
+
+sgl_desktop_metal_app(
+    name = "desktop-metal",
+    assets = [
+        ":audio",
+        ":images",
+    ],
+    assets_strip_prefix = "engines/gameobject/examples/solar-system/assets",
+    core_abstract_class = "sgl.examples.gameobject.solar.core.AbstractApp",
+    extra_mixins = ["sgl.examples.gameobject.solar.core.GeneratedAssetsProvider"],
+    frame_height = 700,
+    frame_width = 1000,
+    main_class = "Main",
+    package = "sgl.examples.gameobject.solar",
+    use_gameobject = True,
+    use_screen2d = False,
+    window_title = "SGL Solar System GO",
+    deps = [":core"],
+)
+
+sgl_ios_app(
+    name = "ios",
+    assets = [
+        ":audio",
+        ":images",
+    ],
+    assets_strip_prefix = "engines/gameobject/examples/solar-system/assets",
+    bundle_id = "com.regblanc.sgl.solarsystem",
+    core_abstract_class = "sgl.examples.gameobject.solar.core.AbstractApp",
+    extra_mixins = ["sgl.examples.gameobject.solar.core.GeneratedAssetsProvider"],
+    label = "SGL Solar System",
+    main_class = "Main",
+    package = "sgl.examples.gameobject.solar",
+    screen_orientation = "any",
+    use_gameobject = True,
+    use_screen2d = False,
+    deps = [":core"],
 )
 
 scala_test(

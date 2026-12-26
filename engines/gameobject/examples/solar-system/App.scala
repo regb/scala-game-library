@@ -11,7 +11,7 @@ import sgl.util.Loader
 
 import scala.language.implicitConversions
 
-trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
+trait AbstractApp extends GameObjectApp with AssetsProvider {
   this: AudioProvider =>
 
   private val cameraController = new OrbitCameraController
@@ -253,5 +253,5 @@ object OrbitCameraSystem extends GameSystem {
 
 object Wiring {
   def wire(platform: sgl.proxy.OpenGLPlatformProxy): sgl.proxy.ProxiedGameApp =
-    new sgl.proxy.WiredOpenGLPlatform(platform) with AbstractApp with GeneratedAssetsProvider
+    new sgl.proxy.WiredOpenGLPlatform(platform) with OpenGLGameObjectApp with AbstractApp with GeneratedAssetsProvider
 }

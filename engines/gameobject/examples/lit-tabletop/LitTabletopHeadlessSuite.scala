@@ -5,12 +5,13 @@ import java.nio.file.Paths
 import org.scalatest.funsuite.AnyFunSuite
 import sgl.{CapturedFrame, DesktopSystemProvider, Input}
 import sgl.desktop.DesktopFrameIO
+import sgl.engine.gameobject.OpenGLGameObjectApp
 import sgl.geometry.{Mat4, Vec3}
 import sgl.headless.opengl.HeadlessOpenGLApp
 import sgl.util.NoLoggingProvider
 
 class LitTabletopHeadlessSuite extends AnyFunSuite {
-  private class App extends HeadlessOpenGLApp with core.AbstractApp with DesktopSystemProvider with NoLoggingProvider {
+  private class App extends HeadlessOpenGLApp with OpenGLGameObjectApp with core.AbstractApp with DesktopSystemProvider with NoLoggingProvider {
     override val frameDimension: (Int, Int) = (640, 360)
 
     def viewProjection: Mat4 = Mat4.perspective(fieldOfView, 640f / 360f, 0.1f, 50f) * cameraPose.matrix.inverse

@@ -10,7 +10,7 @@ import sgl.geometry.Vec3
 /** A table top lit by a sun with shadows, two lamps and an ambient light.
   * S toggles the shadows, L the lamps and D the sun.
   */
-trait AbstractApp extends OpenGLGameObjectApp {
+trait AbstractApp extends GameObjectApp {
   override def configure(builder: GameBuilder): Unit =
     builder
       .install(Render3DModule)
