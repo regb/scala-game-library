@@ -1336,13 +1336,16 @@ class GameObjectSuite extends AnyFunSuite {
     val runtime = new GameBuilder().setInitialScene(Watching).build(new ReloadingEngine)
     runtime.startup()
 
+    // An app drains its hub before each frame.
     hub.reloadPaths(Seq("levels/one.txt"))
+    hub.drain()
     assert(seen.isEmpty)
     runtime.frame(0.1)
     assert(seen === Vector("levels/one.txt"))
 
     runtime.loadScene(new Plain("other"))
     hub.reloadPaths(Seq("levels/two.txt"))
+    hub.drain()
     runtime.frame(0.1)
     assert(seen === Vector("levels/one.txt"))
 

@@ -14,10 +14,15 @@ class SettingsAssetSuite extends AnyFunSuite {
   private val tuning = AssetFactory.text("tuning.properties")
 
   // An app whose text assets are a map, with a hot reload hub.
-  private final class App(reloads: AssetReloads) extends SystemProvider with PartsResourcePathProvider with AssetRuntime with SimpleJsonProvider {
+  private final class App(reloads: AssetReloads) extends PlainApp {
+    override def AssetReloads: AssetReloads = reloads
+  }
+
+  // The same with the reloads every app has by default, as a release build.
+  private class PlainApp extends SystemProvider with PartsResourcePathProvider with AssetRuntime with SimpleJsonProvider {
     val files = mutable.Map.empty[String, String]
     override def drawableAssetFromUri(uri: String): DrawableAsset = throw new NoSuchElementException(uri)
-    override def AssetReloads: AssetReloads = reloads
+    override def frame(dt: Double): Unit = ()
     object TestSystem extends System {
       override def exit(): Unit = ()
       override def currentTimeMillis: Long = 0L
@@ -127,13 +132,52 @@ class SettingsAssetSuite extends AnyFunSuite {
   }
 
   test("without a hub the settings are read once, as in a release build") {
-    val app = new App(AssetReloads.Disabled)
+    val app = new PlainApp
+    app.files("tuning.properties") = "speed=20\n"
+    val config = new LiveConfig
+    val speed = config.register("speed", 10, ConfigCodec.int)
+    var listenerThreads = Vector.empty[Thread]
+    speed.onChange(_ => listenerThreads :+= Thread.currentThread())
+    assert(!app.AssetReloads.isEnabled)
+
+    // The asset is read by another thread, as a loader of a backend does.
+    val loading = new Thread(() => { val _ = SettingsAsset(config, app, tuning) })
+    loading.start()
+    loading.join()
+    assert(speed.get == 10 && listenerThreads.isEmpty, "values change on the game thread, before a frame")
+    // The platform runner does this before each frame.
+    app.beforeFrame()
+    assert(speed.get == 20)
+    assert(listenerThreads == Vector(Thread.currentThread()))
+
+    val settings = SettingsAsset(config, app, tuning)
+    assert(!settings.loader.isLoaded)
+    app.beforeFrame()
+    assert(settings.loader.value.exists(_.isSuccess))
+  }
+
+  test("a listener of a value that throws fails the reload and nothing else") {
+    val hub = new AssetReloadHub()
+    val app = new App(hub)
     app.files("tuning.properties") = "speed=20\n"
     val config = new LiveConfig
     val speed = config.register("speed", 10, ConfigCodec.int)
     val settings = SettingsAsset(config, app, tuning)
-    assert(settings.loader.value.exists(_.isSuccess))
-    assert(speed.get == 20)
+    hub.drain()
+    speed.onChange(value => if(value == 30) throw new IllegalStateException("listener bug"))
+
+    app.files("tuning.properties") = "speed=30\n"
+    val report = hub.reload(AssetChange.of(tuning))
+    hub.drain()
+    val result = report.value.get.get
+    assert(result.failures.map(_.name) == Vector("tuning.properties"))
+    assert(result.failures.head.cause.getMessage.contains("listener bug"))
+    assert(settings.errors.head.contains("listener bug"))
+
+    app.files("tuning.properties") = "speed=40\n"
+    val next = hub.reload(AssetChange.of(tuning))
+    hub.drain()
+    assert(next.value.get.get.ok && speed.get == 40 && settings.errors.isEmpty)
   }
 
   test("an unreadable or invalid first version fails the loader and keeps the defaults") {

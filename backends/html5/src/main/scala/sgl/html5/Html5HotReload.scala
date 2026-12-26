@@ -59,11 +59,6 @@ trait Html5HotReload extends Html5SystemProvider with AssetRuntime {
     new AssetReloadHub(invalidateHtml5Resources)
   }
 
-  override protected def html5BeforeFrame(): Unit = {
-    super.html5BeforeFrame()
-    AssetReloads.drain()
-  }
-
   override protected def html5AssetFetchUrl(resourceName: String): String = {
     val base = assetRootOverride match {
       case Some(root) =>

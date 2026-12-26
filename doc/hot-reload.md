@@ -13,7 +13,7 @@ disabled hub that never fires.
 
 | Piece | Where | In release builds |
 | --- | --- | --- |
-| `AssetChange`, `AssetReloads`, `AssetReloadHub` | `core`, `sgl.assets` | Only `AssetReloads.Disabled`, a no-op object |
+| `AssetChange`, `AssetReloads`, `AssetReloadHub` | `core`, `sgl.assets` | Only `AssetReloads.Idle`, a queue of what waits for the game thread |
 | `LiveAsset[A]` | `core`, `sgl.assets` | Loads once and never changes |
 | Texture swap in the OpenGL renderer | `engines/gameobject` | Not linked: the disabled hub never calls it |
 | `GameContext.onAssetChange` | `engines/gameobject` | Never runs |
@@ -37,8 +37,11 @@ change.isEverything
 ```
 
 `AssetRuntime`, which every generated `AssetsProvider` extends, has an
-`AssetReloads` member. It is `AssetReloads.Disabled` unless a development mixin
-replaces it with an `AssetReloadHub`.
+`AssetReloads` member. It is an `AssetReloads.Idle` unless a development mixin
+replaces it with an `AssetReloadHub`. `AssetRuntime` drains it from
+`Application.beforeFrame()`, which the platform runner of every backend calls
+right before `frame`. A mixin that replaces the member is drained the same
+way, and a game never calls `drain()` itself.
 
 ```scala
 trait AssetReloads {
@@ -105,10 +108,10 @@ same code, which loads the asset once.
 
 ## Cost in release builds
 
-Release builds keep `AssetReloads.Disabled`. Engine code subscribes with
+Release builds keep an `AssetReloads.Idle`. Engine code subscribes with
 `AssetChangeListener` objects, whose only caller is `AssetReloadHub`, so the
 Scala.js linker drops the reload code from builds that never create a hub. The
-remaining cost is the disabled object, the `Asset` parent type, and one call to
+remaining cost is the idle object, the `Asset` parent type, and one call to
 `drain()` per frame. Measured with `-c opt` on the GameObject examples, the
 gzipped release bundle grows by 0.5 KB (asteroids) and 1.3 KB (solar system).
 `Html5HotReload`, `DesktopAssetDirectory`, `LiveAsset`, and the texture reload
@@ -121,10 +124,10 @@ code are absent from it.
 2. The hub runs the backend's `invalidate` right away. Any later load of a
    changed asset reads the new content. On HTML5 this drops cached bytes and
    object URLs, and adds a cache-busting query to later fetches.
-3. At the next `drain()`, the hub notifies its listeners on the game thread. The
-   GameObject runtime calls `drain()` at the start of every frame, and the
-   HTML5 loops call it before each frame. Listeners start their reloads and
-   register them with `change.track(name, loader)`.
+3. At the next `drain()`, the hub notifies its listeners on the game thread.
+   Every backend calls `beforeFrame()` right before a frame, and `AssetRuntime`
+   drains from it. Listeners start their reloads and register them with
+   `change.track(name, loader)`.
 4. Each reload finishes in the background. Its result is applied at a later
    `drain()`: a `LiveAsset` swaps its value and calls its listeners, and the
    renderer replaces the GPU texture and deletes the old one.
@@ -132,7 +135,12 @@ code are absent from it.
    tracked reload has been applied or has failed. The report lists failures.
 
 A failed reload keeps the previous content. When several reloads of one asset
-overlap, only the latest one is applied.
+overlap, or one comes during the first load, the content of the most recent
+one that loaded is kept, in whatever order they complete. A reload that fails
+does not discard an older one that loads after it.
+
+Nothing a reload throws leaves `drain()`, so a frame is never lost to it. A
+listener that throws is a failure in the report; anything else is printed.
 
 ## HTML5 host trigger
 
@@ -165,9 +173,9 @@ const report = await game.reloadAssets({
 `sgl.desktop.DesktopAssetDirectory` makes a desktop build read assets from a
 directory, usually the source asset folder, before the classpath. The directory
 is `SGL_ASSET_DIRECTORY` unless the game overrides `desktopAssetDirectory`.
-`pollAssetDirectory()` compares file sizes and modification times and reloads
-the files that changed. It does no I/O between calls and starts no thread. Call
-it from the game loop every few hundred milliseconds.
+The hub compares file sizes and modification times at most every 250 ms, from
+its `drain()`, and reloads the files that changed. It does no I/O between
+polls and starts no thread. `pollAssetDirectory()` does it at once.
 
 ## Limits
 
@@ -180,8 +188,8 @@ it from the game loop every few hundred milliseconds.
 * Game state is not reset. Code decides what to rebuild from new data, for
   example by reloading the scene from `onChange`.
 * With HTML5 asset packs, any change reloads the manifest and the packs.
-* Reload results are delivered by `drain()`. A game that pauses its frames, for
-  example in a hidden browser tab, sees the new content when frames resume.
+* Reload results are delivered before a frame. A game that pauses its frames,
+  for example in a hidden browser tab, sees the new content when frames resume.
 
 ## Example
 

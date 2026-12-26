@@ -53,9 +53,6 @@ trait Html5SystemProvider extends SystemProvider with PartsResourcePathProvider 
     */
   protected def html5AssetFetchUrl(resourceName: String): String = html5AssetUrl(resourceName)
 
-  /** Called by the game loop before each frame. */
-  protected def html5BeforeFrame(): Unit = ()
-
   /** Forgets what was fetched for the changed assets, so that the next load
     * fetches them again. With asset packs, the manifest and every pack are
     * fetched again.
@@ -81,17 +78,33 @@ trait Html5SystemProvider extends SystemProvider with PartsResourcePathProvider 
 
   protected def html5ResourceExtension(resourceName: String): Option[String] = extension(resourceName)
 
+  // Over HTTP a status of 0 is a request that never got an answer. Anywhere
+  // else it is what a file that was read can come with: a page opened from a
+  // file, or a packaged app that serves its files under a scheme of its own.
+  private def html5RequestSucceeded(request: dom.XMLHttpRequest): Boolean =
+    request.status == 200 || (request.status == 0 && !html5PageIsOverHttp)
+
+  private def html5PageIsOverHttp: Boolean = {
+    val protocol = dom.window.location.protocol
+    protocol == "http:" || protocol == "https:"
+  }
+
+  private def html5RequestFailure(request: dom.XMLHttpRequest, url: String): String =
+    if(request.status == 0) s"file: $url failed to load: no answer"
+    else s"file: $url failed to load: HTTP ${request.status}"
+
   private def loadArrayBufferFromServer(resourceName: String): Loader[ArrayBuffer] = {
     val p = new DefaultLoader[ArrayBuffer]()
     val fileReq = new dom.XMLHttpRequest()
-    fileReq.open("GET", html5AssetFetchUrl(resourceName), true)
+    val url = html5AssetFetchUrl(resourceName)
+    fileReq.open("GET", url, true)
     fileReq.responseType = "arraybuffer"
     fileReq.onreadystatechange = (_: dom.Event) => {
       if(fileReq.readyState == 4) {
-        if(fileReq.status == 200 || fileReq.status == 0) {
+        if(html5RequestSucceeded(fileReq)) {
           p.success(fileReq.response.asInstanceOf[ArrayBuffer])
         } else {
-          p.failure(new RuntimeException("file: " + html5AssetUrl(resourceName) + " failed to load"))
+          p.failure(new RuntimeException(html5RequestFailure(fileReq, url)))
         }
       }
     }
@@ -102,13 +115,14 @@ trait Html5SystemProvider extends SystemProvider with PartsResourcePathProvider 
   private def loadTextFromServer(resourceName: String): Loader[String] = {
     val p = new DefaultLoader[String]()
     val rawFile = new dom.XMLHttpRequest()
-    rawFile.open("GET", html5AssetFetchUrl(resourceName), true)
+    val url = html5AssetFetchUrl(resourceName)
+    rawFile.open("GET", url, true)
     rawFile.onreadystatechange = (_: dom.Event) => {
       if(rawFile.readyState == 4) {
-        if(rawFile.status == 200 || rawFile.status == 0) {
+        if(html5RequestSucceeded(rawFile)) {
           p.success(rawFile.responseText)
         } else {
-          p.failure(new RuntimeException("file: " + html5AssetUrl(resourceName) + " failed to load"))
+          p.failure(new RuntimeException(html5RequestFailure(rawFile, url)))
         }
       }
     }

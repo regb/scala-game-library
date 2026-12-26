@@ -147,13 +147,21 @@ private[sgl] object AssetFactory {
     new MultiDpiBitmapAsset(variants.map { case (density, resourceName) => DrawableAsset.Variant(density, resourceName) })
 }
 
-trait AssetRuntime { self: SystemProvider =>
+trait AssetRuntime extends sgl.Application { self: SystemProvider =>
   def drawableAssetFromUri(uri: String): DrawableAsset
 
-  /** Notifications of changed assets. Disabled unless a development mixin,
-    * such as the HTML5 `Html5HotReload`, installs an [[AssetReloadHub]].
+  /** Notifications of changed assets. Nothing ever changes unless a
+    * development mixin, such as the HTML5 `Html5HotReload`, overrides it with
+    * an [[AssetReloadHub]].
     */
-  def AssetReloads: sgl.assets.AssetReloads = sgl.assets.AssetReloads.Disabled
+  def AssetReloads: sgl.assets.AssetReloads = idleAssetReloads
+  private lazy val idleAssetReloads = new sgl.assets.AssetReloads.Idle
+
+  /** Delivers asset changes and what was loaded for them, on the game thread. */
+  override def beforeFrame(): Unit = {
+    super.beforeFrame()
+    AssetReloads.drain()
+  }
 
   final def loadTextAsset(asset: TextAsset): Loader[Array[String]] = System.loadText(asset)
 

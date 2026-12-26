@@ -96,12 +96,13 @@ trait AssetChangeListener {
 
 /** Notifications that assets changed.
   *
-  * Every app has one, as `AssetReloads` of its [[AssetRuntime]]. It is
-  * [[AssetReloads.Disabled]] unless a development mixin (such as the HTML5
+  * Every app has one, as `AssetReloads` of its [[AssetRuntime]]. It is an
+  * [[AssetReloads.Idle]] one unless a development mixin (such as the HTML5
   * `Html5HotReload` or the desktop `DesktopAssetDirectory`) installs an
   * [[AssetReloadHub]], so release builds never reload anything.
   *
-  * Listeners run on the game thread, from [[drain]].
+  * Listeners run on the game thread, from [[drain]], which the app calls
+  * before each frame.
   */
 trait AssetReloads {
   /** Whether changes can happen at all. */
@@ -118,23 +119,46 @@ trait AssetReloads {
 
   /** Delivers pending notifications and reload results, on the game thread.
     *
-    * The GameObject runtime and the HTML5 game loops call it before each
-    * frame. Other games call it once per frame.
+    * An app calls it from `beforeFrame`, so a game does not have to. Calling
+    * it again does no harm.
     */
   def drain(): Unit
 
-  /** Runs `task` at the next [[drain]], or right away when disabled. */
+  /** Runs `task` on the game thread, at the next [[drain]]. */
   private[sgl] def runOnGameThread(task: () => Unit): Unit
 }
 
 object AssetReloads {
-  /** Never changes. */
+  private val Unsubscribed: () => Unit = () => ()
+
+  /** Never changes, and has no game thread to wait for: what is handed to it
+    * runs at once. It is for code that has no app, such as a test or a tool.
+    */
   object Disabled extends AssetReloads {
     override def isEnabled: Boolean = false
     override def subscribe(listener: AssetChangeListener): () => Unit = Unsubscribed
     override def drain(): Unit = ()
     private[sgl] override def runOnGameThread(task: () => Unit): Unit = task()
-    private val Unsubscribed: () => Unit = () => ()
+  }
+
+  /** Never changes either, but applies what was loaded on the game thread,
+    * as a hub does: a release build then behaves as its development build.
+    * It is what an app has unless a development mixin installs a hub.
+    */
+  final class Idle extends AssetReloads {
+    private val pending = mutable.Queue.empty[() => Unit]
+    override def isEnabled: Boolean = false
+    override def subscribe(listener: AssetChangeListener): () => Unit = Unsubscribed
+    // Nothing here is a reload that could be reported: what a task throws is the game's.
+    override def drain(): Unit = {
+      var next = take()
+      while(next.nonEmpty) {
+        next.get()
+        next = take()
+      }
+    }
+    private def take(): Option[() => Unit] = synchronized { if(pending.isEmpty) None else Some(pending.dequeue()) }
+    private[sgl] override def runOnGameThread(task: () => Unit): Unit = synchronized { pending.enqueue(task); () }
   }
 }
 
@@ -146,6 +170,9 @@ object AssetReloads {
   * @param poll runs at the start of each [[drain]], on the game thread. A
   *   backend that looks for changes itself, such as a file watcher, calls
   *   [[reload]] from it.
+  *
+  * Nothing a reload throws leaves [[drain]], and so the frame: a listener
+  * that throws is a failure in the report, and anything else is printed.
   */
 final class AssetReloadHub(
     invalidate: AssetChange => Unit = (_: AssetChange) => (),
@@ -186,14 +213,17 @@ final class AssetReloadHub(
   override def drain(): Unit = {
     if(lock.synchronized { val busy = draining; draining = true; busy }) return
     try {
-      poll()
+      isolated(poll)
       var next = lock.synchronized { if(pending.isEmpty) None else Some(pending.dequeue()) }
       while(next.nonEmpty) {
-        next.get()
+        isolated(next.get)
         next = lock.synchronized { if(pending.isEmpty) None else Some(pending.dequeue()) }
       }
     } finally lock.synchronized { draining = false }
   }
+
+  private def isolated(task: () => Unit): Unit =
+    try task() catch { case NonFatal(cause) => cause.printStackTrace() }
 
   private[sgl] override def runOnGameThread(task: () => Unit): Unit = lock.synchronized {
     pending.enqueue(task)
@@ -252,23 +282,29 @@ object AssetReloadHub {
 
 /** A value loaded from assets, loaded again when one of them changes.
   *
-  * `loader` is the first load. Afterwards `get` is the latest value that
-  * loaded. A reload that fails keeps the previous value and sets `lastError`.
-  * When reloads overlap, only the latest one is applied. Values are replaced,
-  * and `onChange` listeners called, on the game thread.
+  * `loader` tells when the first load has completed. The value is read with
+  * `get`, on the game thread: it is the latest one that loaded, which a
+  * reload can have replaced since. A reload that fails keeps the previous
+  * value and sets `lastError`. When reloads overlap, or one comes during the
+  * first load, the value of the most recent one that loaded is kept, in
+  * whatever order they complete. Values are replaced, and `onChange`
+  * listeners called, on the game thread.
   *
-  * With [[AssetReloads.Disabled]], as in release builds, it is a plain load.
+  * Without a hub, as in release builds, it is a plain load.
   */
 final class LiveAsset[A] private (reloads: AssetReloads, dependsOn: Vector[Asset], name: String, load: () => Loader[A]) {
   private var replaced: Option[A] = None
-  private var generation = 0
+  // Reloads are numbered as they start; `applied` is the one `replaced` is from.
+  private var started = 0
+  private var applied = 0
   private var errorValue: Option[Throwable] = None
+  private var errorFrom = 0
   private var versionValue = 0
   private var closed = false
   private var nextListenerId = 0L
   private val listeners = mutable.LinkedHashMap.empty[Long, A => Unit]
 
-  /** The first load. */
+  /** The first load. Wait for it, then read the value with `get`. */
   val loader: Loader[A] = start()
 
   private object watcher extends AssetChangeListener {
@@ -307,31 +343,36 @@ final class LiveAsset[A] private (reloads: AssetReloads, dependsOn: Vector[Asset
     try load() catch { case NonFatal(cause) => Loader.failed(cause) }
 
   private def reload(): Loader[Unit] = {
-    generation += 1
-    val expected = generation
-    val applied = new DefaultLoader[Unit]
+    started += 1
+    val number = started
+    val done = new DefaultLoader[Unit]
     start().onLoad { result =>
       reloads.runOnGameThread { () =>
-        if(closed || expected != generation) applied.success(())
+        if(closed) done.success(())
         else result match {
-          case Success(value) =>
+          case Success(value) if number > applied =>
             replaced = Some(value)
-            errorValue = None
+            applied = number
+            if(errorFrom < number) errorValue = None
             versionValue += 1
             var failed: Option[Throwable] = None
             listeners.values.toVector.foreach { listener =>
               try listener(value)
               catch { case NonFatal(cause) => if(failed.isEmpty) failed = Some(cause) }
             }
-            applied.complete(failed.fold[Try[Unit]](Success(()))(Failure(_)))
+            done.complete(failed.fold[Try[Unit]](Success(()))(Failure(_)))
+          case Success(_) =>
+            // A more recent reload is already in place.
+            done.success(())
           case Failure(cause) =>
-            errorValue = Some(cause)
-            applied.failure(cause)
+            // The latest error, unless a more recent reload has said otherwise.
+            if(number > errorFrom && number > applied) { errorValue = Some(cause); errorFrom = number }
+            done.failure(cause)
         }
         ()
       }
     }
-    applied.loader
+    done.loader
   }
 }
 

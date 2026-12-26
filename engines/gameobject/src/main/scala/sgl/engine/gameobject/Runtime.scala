@@ -512,7 +512,6 @@ final class GameRuntime private[gameobject] (
     if(!frameSeconds.isFinite || frameSeconds < 0.0) throw new IllegalArgumentException("Frame delta time must be a finite, non-negative number of seconds")
     // What finished loading since the last frame takes effect here, between
     // two frames and on the game thread.
-    engine.assetReloads.drain()
     pollLoading()
     runContinuations()
     val dt = math.min(frameSeconds, math.max(worldValue.globals.get[MaxDeltaTime].seconds, 0.0))

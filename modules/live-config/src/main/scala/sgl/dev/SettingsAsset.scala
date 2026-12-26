@@ -77,7 +77,8 @@ object SettingsFormat {
   * stay as they were; see [[errors]]. Register every value before creating the
   * settings.
   *
-  * Release builds use the same code: their hub is disabled, so the asset is
+  * Values are replaced on the game thread, before a frame, in every build.
+  * Release builds use the same code: nothing changes there, so the asset is
   * read once.
   */
 final class SettingsAsset private (
@@ -114,11 +115,15 @@ final class SettingsAsset private (
     val applied = new DefaultLoader[Unit]
     app.System.loadText(asset).onLoad { result =>
       app.AssetReloads.runOnGameThread { () =>
-        val outcome = result match {
-          case Failure(error) => Left(Vector(s"cannot read settings: ${error.getMessage}"))
-          case Success(lines) =>
-            format.parse(lines.mkString("\n")).flatMap(values => config.replaceAll(values))
-        }
+        val outcome =
+          try result match {
+            case Failure(error) => Left(Vector(s"cannot read settings: ${error.getMessage}"))
+            case Success(lines) =>
+              format.parse(lines.mkString("\n")).flatMap(values => config.replaceAll(values))
+          } catch {
+            // A listener of a value threw. The values are in place by then.
+            case NonFatal(error) => Left(Vector(s"a listener of the settings failed: $error"))
+          }
         outcome match {
           case Right(()) =>
             errorsValue = Vector.empty

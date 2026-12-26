@@ -347,12 +347,14 @@ class OpenGLRendererSuite extends AnyFunSuite {
     // It is uploaded again for whoever needs it next. One released while it is
     // still uploading is deleted as it arrives, and does not stand in for a newer one.
     val third = world.createScope("third")
-    renderer.loadTexture2D(coin)(using third)
+    val released = renderer.whenReady(renderer.loadTexture2D(coin)(using third))
     world.destroyScope(third)
+    assert(released.value.exists(_.isFailure), "what waited for it is told at once")
     val fourth = world.createScope("fourth")
     val again = renderer.loadTexture2D(coin)(using fourth)
     app.uploads(1).complete()
     assert(app.deleted.last == app.uploads(1).texture && !renderer.whenReady(again).isLoaded)
+    assert(released.value.exists(_.isFailure), "a deleted texture is not a texture that loaded")
     app.uploads(2).complete()
     assert(renderer.whenReady(again).isLoaded && app.deleted.size == 2)
   }
@@ -1129,14 +1131,16 @@ class OpenGLRendererSuite extends AnyFunSuite {
     val renderer = new OpenGLRenderer(app)
     load(renderer, coin)
     load(renderer, gem)
-    load(renderer, standalone)
+    val hero = load(renderer, standalone)
     val atlasUpload = app.uploads.find(_.resourceName == page).get
     val heroUpload = app.uploads.find(_.resourceName != page).get
     atlasUpload.complete()
     renderer.dispose()
     assert(app.deleted == Seq(atlasUpload.texture))
+    assert(hero.value.exists(_.isFailure), "what waited for a page that never loaded is told")
     heroUpload.complete()
     assert(app.deleted == Seq(atlasUpload.texture, heroUpload.texture))
+    assert(hero.value.exists(_.isFailure))
   }
 
   test("a hot reload uploads a changed atlas page again and swaps it under every texture cut from it") {
@@ -1277,6 +1281,82 @@ class OpenGLRendererSuite extends AnyFunSuite {
     world.destroyScope(scope)
     frame()
     assert(paintings == 3)
+  }
+
+  test("a hot reload during the first load of a texture keeps the image that loads first") {
+    val app = new FakeGLApp
+    val hub = new AssetReloadHub()
+    val renderer = new OpenGLRenderer(app, hub)
+    val world = renderWorld()
+    val texture = renderer.loadTexture2D(AssetFactory.rawImage("images/wood.png"))(using world.globalScope)
+    val ready = renderer.whenReady(texture)
+    sprite(world, texture, 0f)
+
+    // The file changes while the scene is still loading it.
+    val report = hub.reloadPaths(Seq("images/wood.png"))
+    hub.drain()
+    val (first, reloaded) = (app.uploads(0), app.uploads(1))
+    first.complete()
+    assert(ready.isLoaded && app.deleted.isEmpty, "the scene starts with the image it asked for")
+    drawFrame(renderer, world)
+    assert(app.draws.map(_._1) == Seq(first.texture))
+
+    // A reload that fails leaves it there, and the next frame still draws.
+    reloaded.loader.failure(new RuntimeException("not a PNG"))
+    assert(report.value.get.get.failures.map(_.name) == Vector("images/wood.png"))
+    app.draws.clear()
+    drawFrame(renderer, world)
+    assert(app.draws.map(_._1) == Seq(first.texture) && app.deleted.isEmpty)
+  }
+
+  test("a texture whose first load fails still gets the image of a reload on its way") {
+    val app = new FakeGLApp
+    val hub = new AssetReloadHub()
+    val renderer = new OpenGLRenderer(app, hub)
+    val world = renderWorld()
+    val texture = renderer.loadTexture2D(AssetFactory.rawImage("images/wood.png"))(using world.globalScope)
+    val ready = renderer.whenReady(texture)
+    sprite(world, texture, 0f)
+
+    val report = hub.reloadPaths(Seq("images/wood.png"))
+    hub.drain()
+    app.uploads(0).loader.failure(new RuntimeException("half written"))
+    assert(!ready.isLoaded, "the reload can still give the page its image")
+    drawFrame(renderer, world)
+    app.uploads(1).complete()
+    assert(ready.isLoaded && report.value.get.get.ok)
+    app.draws.clear()
+    drawFrame(renderer, world)
+    assert(app.draws.map(_._1) == Seq(app.uploads(1).texture))
+
+    // With nothing left on its way, a first load that fails is a failed texture.
+    val other = renderer.loadTexture2D(AssetFactory.rawImage("images/iron.png"))(using world.globalScope)
+    val otherReady = renderer.whenReady(other)
+    hub.reloadPaths(Seq("images/iron.png"))
+    hub.drain()
+    app.uploads(3).loader.failure(new RuntimeException("not a PNG"))
+    assert(!otherReady.isLoaded)
+    app.uploads(2).loader.failure(new RuntimeException("missing"))
+    assert(otherReady.value.exists(_.isFailure))
+  }
+
+  test("a page reload that fails does not discard an older one that loads after it") {
+    val app = new FakeGLApp
+    val hub = new AssetReloadHub()
+    val renderer = new OpenGLRenderer(app, hub)
+    val world = renderWorld()
+    sprite(world, loadedAfter(app, load(renderer, coin)), 0f)
+    val olderReport = hub.reloadAll()
+    hub.drain()
+    val newerReport = hub.reloadAll()
+    hub.drain()
+    val older = app.uploads(1)
+    app.uploads(2).loader.failure(new RuntimeException("not a PNG"))
+    older.complete()
+    assert(app.deleted == Seq(app.uploads.head.texture))
+    drawFrame(renderer, world)
+    assert(app.draws.map(_._1) == Seq(older.texture), "the most recent image that loaded is drawn")
+    assert(olderReport.value.get.get.ok && !newerReport.value.get.get.ok)
   }
 
   test("when page reloads overlap only the latest upload is kept, and dispose stops reloading") {
