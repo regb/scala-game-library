@@ -41,6 +41,7 @@ of SGL, which the released ones do not have.
 | `@changesStable` | runs between frames, and may change what is `@stable`, as the methods of `InputProcessor` |
 | `@immediate` | only calls the functions that it takes before it returns, as `withSave` |
 | `@extern` | the body is trusted |
+| `@pure @extern`, on a method that is final | a fact that never changes, even between frames, as `AbstractSave.wasPutInt`: the invariant of a class may mention it |
 | `StaticChecks.assume(p)` | `p` is trusted from here on |
 
 The methods that override one inherit its contracts.
@@ -138,6 +139,7 @@ state of the game and any window.
   game's canvas has between 1 and 16384 pixels on each side, and that WebGL has the minimums of its specification.
 - In the desktop-awt backend, that a bitmap is not used after `release`, that `renderText` gives the same layout for the same
   text, and that a text is less than a million pixels wide and high.
+- That a save only has values that were put in it, with the method of the same type, and no other program writes to it.
 - Each `assume` and `@extern`, which `grep -rnE "assume\(|@extern" examples engines/*/examples` lists.
   In the engine and in core, `grep -rnE "assume\(|@extern" core/src/main engines/gameobject/src/main backends/{desktop-awt,lwjgl-shared,desktop-lwjgl,html5}/src/main` does.
   Most say that a counter does not reach the end of its type, that the window or the data of a level is

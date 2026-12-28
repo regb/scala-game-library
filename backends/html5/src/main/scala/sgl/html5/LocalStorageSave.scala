@@ -3,6 +3,7 @@ package html5
 
 import scala.scalajs.js
 import org.scalajs.dom
+import stainless.annotation._
 
 /** Implement Save using the local storage API. */
 object LocalStorageSave extends AbstractSave {
@@ -13,11 +14,13 @@ object LocalStorageSave extends AbstractSave {
   // I think we should be able to assume support for local storage, as our other
   // dependencies are probably stronger.
 
+  @extern
   override def putString(name: String, value: String): Unit = {
     if(localStorageSupported) {
       dom.window.localStorage.setItem(name, value)
     }
   }
+  @extern
   override def getString(name: String): Option[String] = {
     if(localStorageSupported) {
       val res = dom.window.localStorage.getItem(name)
@@ -25,10 +28,12 @@ object LocalStorageSave extends AbstractSave {
     } else None
   }
 
+  @extern
   override def putInt(name: String, value: Int): Unit = {
     putString(name, value.toString)
   }
 
+  @extern
   override def getInt(name: String): Option[Int] = {
     getString(name).flatMap(v => try {
       Some(v.toInt)
@@ -37,10 +42,12 @@ object LocalStorageSave extends AbstractSave {
     })
   }
 
+  @extern
   override def putLong(name: String, value: Long): Unit = {
     putString(name, value.toString)
   }
 
+  @extern
   override def getLong(name: String): Option[Long] = {
     getString(name).flatMap(v => try {
       Some(v.toLong)
@@ -49,9 +56,11 @@ object LocalStorageSave extends AbstractSave {
     })
   }
     
+  @extern
   override def putBoolean(name: String, value: Boolean): Unit = {
     putString(name, value.toString)
   }
+  @extern
   override def getBoolean(name: String): Option[Boolean] = {
     getString(name).flatMap(v => try {
       Some(v.toBoolean)

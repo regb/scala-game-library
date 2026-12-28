@@ -3,6 +3,7 @@ package html5
 
 import scala.scalajs.js
 import org.scalajs.dom
+import stainless.annotation._
 
 /** Implement Save using the session storage API.
   *
@@ -14,12 +15,14 @@ object SessionStorageSave extends AbstractSave {
 
   val sessionStorageSupported = !js.isUndefined(js.Dynamic.global.sessionStorage)
 
+  @extern
   override def putString(name: String, value: String): Unit = {
     if(sessionStorageSupported) {
       dom.window.sessionStorage.setItem(name, value)
     }
   }
 
+  @extern
   override def getString(name: String): Option[String] = {
     if(sessionStorageSupported) {
       val res = dom.window.sessionStorage.getItem(name)
@@ -27,10 +30,12 @@ object SessionStorageSave extends AbstractSave {
     } else None
   }
 
+  @extern
   override def putInt(name: String, value: Int): Unit = {
     putString(name, value.toString)
   }
 
+  @extern
   override def getInt(name: String): Option[Int] = {
     getString(name).flatMap(v => try {
       Some(v.toInt)
@@ -39,10 +44,12 @@ object SessionStorageSave extends AbstractSave {
     })
   }
 
+  @extern
   override def putLong(name: String, value: Long): Unit = {
     putString(name, value.toString)
   }
 
+  @extern
   override def getLong(name: String): Option[Long] = {
     getString(name).flatMap(v => try {
       Some(v.toLong)
@@ -51,10 +58,12 @@ object SessionStorageSave extends AbstractSave {
     })
   }
 
+  @extern
   override def putBoolean(name: String, value: Boolean): Unit = {
     putString(name, value.toString)
   }
 
+  @extern
   override def getBoolean(name: String): Option[Boolean] = {
     getString(name).flatMap(v => try {
       Some(v.toBoolean)

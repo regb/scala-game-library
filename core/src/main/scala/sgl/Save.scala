@@ -1,6 +1,8 @@
 package sgl
 
 import stainless.annotation._
+import stainless.lang.AbstractMethodBody
+import stainless.lang.StaticChecks._
 
 /** Provides a local save for the game progress.
   *
@@ -14,15 +16,22 @@ import stainless.annotation._
   * typed method, otherwise the system will fail to find them.
   */
 trait AbstractSave {
+  import AbstractSave._
 
-  def putInt(name: String, value: Int): Unit
-  def getInt(name: String): Option[Int]
+  def putInt(name: String, value: Int): Unit = {
+    AbstractMethodBody[Unit]()
+  }.ensuring(_ => wasPutInt(name, value))
+
+  def getInt(name: String): Option[Int] = {
+    AbstractMethodBody[Option[Int]]()
+  }.ensuring(res => res.forall(v => wasPutInt(name, v)))
 
   //can be easily defined with put/get primitives, but concrete
   //save implementations could override with a more "efficient" implementation
   //(typically, only using one disk operation instead of read+write)
-  @pure
-  def getIntOrElse(name: String, default: Int): Int = getInt(name).getOrElse(default)
+  def getIntOrElse(name: String, default: Int): Int = {
+    getInt(name).getOrElse(default)
+  }.ensuring(res => res == default || wasPutInt(name, res))
 
   /** always increment the corresponding int value.
     *
@@ -39,28 +48,71 @@ trait AbstractSave {
     val newValue = current + increment
     putInt(name, newValue)
     newValue
-  }
+  }.ensuring(res => wasPutInt(name, res))
 
-  def putLong(name: String, value: Long): Unit
-  def getLong(name: String): Option[Long]
-  @pure
-  def getLongOrElse(name: String, default: Long): Long = getLong(name).getOrElse(default)
+  def putLong(name: String, value: Long): Unit = {
+    AbstractMethodBody[Unit]()
+  }.ensuring(_ => wasPutLong(name, value))
+
+  def getLong(name: String): Option[Long] = {
+    AbstractMethodBody[Option[Long]]()
+  }.ensuring(res => res.forall(v => wasPutLong(name, v)))
+
+  def getLongOrElse(name: String, default: Long): Long = {
+    getLong(name).getOrElse(default)
+  }.ensuring(res => res == default || wasPutLong(name, res))
+
   def incLong(name: String, increment: Long = 1): Long = {
     val current = getLongOrElse(name, 0)
     val newValue = current + increment
     putLong(name, newValue)
     newValue
-  }
+  }.ensuring(res => wasPutLong(name, res))
 
-  def putBoolean(name: String, value: Boolean): Unit
-  def getBoolean(name: String): Option[Boolean]
-  @pure
-  def getBooleanOrElse(name: String, default: Boolean): Boolean = getBoolean(name).getOrElse(default)
+  def putBoolean(name: String, value: Boolean): Unit = {
+    AbstractMethodBody[Unit]()
+  }.ensuring(_ => wasPutBoolean(name, value))
 
-  def putString(name: String, value: String): Unit
-  def getString(name: String): Option[String]
-  @pure
-  def getStringOrElse(name: String, default: String): String = getString(name).getOrElse(default)
+  def getBoolean(name: String): Option[Boolean] = {
+    AbstractMethodBody[Option[Boolean]]()
+  }.ensuring(res => res.forall(v => wasPutBoolean(name, v)))
+
+  def getBooleanOrElse(name: String, default: Boolean): Boolean = {
+    getBoolean(name).getOrElse(default)
+  }.ensuring(res => res == default || wasPutBoolean(name, res))
+
+  def putString(name: String, value: String): Unit = {
+    AbstractMethodBody[Unit]()
+  }.ensuring(_ => wasPutString(name, value))
+
+  def getString(name: String): Option[String] = {
+    AbstractMethodBody[Option[String]]()
+  }.ensuring(res => res.forall(v => wasPutString(name, v)))
+
+  def getStringOrElse(name: String, default: String): String = {
+    getString(name).getOrElse(default)
+  }.ensuring(res => res == default || wasPutString(name, res))
+}
+
+/** What the contracts of a save are about.
+  *
+  * Each of these says that a value has been put under this name, in this run or in an earlier one. Once true it stays
+  * true, so that a game can have it in the invariant of a class, such as
+  * `require(best == 0 || AbstractSave.wasPutInt("best", best))`: the best score that it shows has been saved.
+  * It does not say that the value is still there: it may have been replaced, and some implementations keep nothing.
+  *
+  * That a save only contains what was put in it, with the method of the same type, is trusted. These are only for
+  * contracts: they can't be computed, and give `true` when they are called.
+  */
+object AbstractSave {
+  @pure @extern
+  def wasPutInt(name: String, value: Int): Boolean = true
+  @pure @extern
+  def wasPutLong(name: String, value: Long): Boolean = true
+  @pure @extern
+  def wasPutBoolean(name: String, value: Boolean): Boolean = true
+  @pure @extern
+  def wasPutString(name: String, value: String): Boolean = true
 }
 
 trait SaveComponent {
