@@ -102,6 +102,7 @@ def _android_runner_impl(ctx):
     firebase_enabled = bool(ctx.attr.google_services_json)
     admob_enabled = bool(ctx.attr.admob_application_id)
     play_games_enabled = bool(ctx.attr.play_games_project_id)
+    notifications_enabled = ctx.attr.local_notifications
 
     firebase_metadata = []
     for attribute, metadata in [
@@ -137,6 +138,11 @@ def _android_runner_impl(ctx):
         optional_dependencies.append("    implementation(project(\":sgl-android-play-games\"))")
         optional_imports.append("import sgl.android.play.AndroidPlayGamesServices\n")
         optional_imports.append("import sgl.android.play.AndroidPlayGamesLeaderboards\n")
+
+    if notifications_enabled:
+        optional_modules.append("include(\":sgl-android-notifications\")\nproject(\":sgl-android-notifications\").projectDir = file(\"%s/backends/android-kotlin/notifications\")" % project_sgl_android_root)
+        optional_dependencies.append("    implementation(project(\":sgl-android-notifications\"))")
+        optional_imports.append("import sgl.android.notifications.AndroidLocalNotifications\n")
 
     admob_application_id_metadata = "        <meta-data\n            android:name=\"com.google.android.gms.ads.APPLICATION_ID\"\n            android:value=\"%s\" />\n" % ctx.attr.admob_application_id if admob_enabled else ""
     play_games_metadata = "        <meta-data\n            android:name=\"com.google.android.gms.games.APP_ID\"\n            android:value=\"@string/play_games_project_id\" />\n" if play_games_enabled else ""
@@ -313,6 +319,9 @@ _android_runner = rule(
         "play_games_project_id": attr.string(default = ""),
         # False: Play Games does not start (nor sign in) at launch; the game connects later.
         "play_games_auto_start": attr.bool(default = True),
+        # Local notifications (AndroidLocalNotifications): adds the module, its receivers and the
+        # POST_NOTIFICATIONS permission.
+        "local_notifications": attr.bool(default = False),
         "launcher_icon": attr.string(default = ""),
         "project_name": attr.string(mandatory = True),
         "gradle_task": attr.string(mandatory = True),
@@ -358,6 +367,7 @@ def sgl_android_app(
         admob_always_preload = True,
         play_games_project_id = "",
         play_games_auto_start = True,
+        local_notifications = False,
         launcher_icon = "",
         firebase_analytics_collection_enabled = "",
         firebase_analytics_storage = "",
@@ -407,6 +417,7 @@ def sgl_android_app(
             admob_always_preload = admob_always_preload,
             play_games_project_id = play_games_project_id,
             play_games_auto_start = play_games_auto_start,
+            local_notifications = local_notifications,
             launcher_icon = launcher_icon,
             project_name = name,
             gradle_task = task,

@@ -262,3 +262,13 @@ repository:
 
 - [Leaderboards](https://github.com/regb/scala-game-library/blob/master/doc/leaderboards.md)
 - [Firebase consent, attribution, and ad revenue](https://github.com/regb/scala-game-library/blob/master/doc/firebase-attribution.md)
+
+## Local notifications
+
+`local_notifications = True` adds `sgl.android.notifications.AndroidLocalNotifications`, an
+implementation of `sgl.notifications.AbstractLocalNotifications`: reminders scheduled on the device
+for a given time, shown even when the game is closed and kept across restarts. Pass
+`AndroidLocalNotifications(context)` in the wiring expression. On Android 13 and later the game
+asks for the permission with `requestPermission`, from a player action. The status bar icon is
+the drawable `sgl_notification_icon` (white on transparent): put your own under that name in
+`android_resources_dir`, or the default bell is shown.

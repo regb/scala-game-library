@@ -227,6 +227,35 @@ open class BaseMainActivity(val makeGameApp: (ctx: Context, platform: AndroidPla
         }
     }
 
+    /*
+     * Runtime permissions, for the optional modules (such as local notifications, which need
+     * POST_NOTIFICATIONS on Android 13 and later): a module asks through the activity and gets the
+     * answer back here.
+     */
+    private val permissionCallbacks = HashMap<Int, (Boolean) -> Unit>()
+    private var nextPermissionRequestCode = 0x5310
+
+    /** Asks for a runtime permission with the system prompt, then calls back (on the UI thread)
+     *  with whether it is granted. Granted already: calls back true without a prompt. The system
+     *  answers false without a prompt once the player has refused it for good. */
+    fun requestRuntimePermission(permission: String, onResult: (Boolean) -> Unit) {
+        runOnUiThread {
+            if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                onResult(true)
+            } else {
+                val code = nextPermissionRequestCode++
+                permissionCallbacks[code] = onResult
+                requestPermissions(arrayOf(permission), code)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        permissionCallbacks.remove(requestCode)?.invoke(
+            grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
+
     override fun onDestroy() {
         stopGameLoop()
         `Input$`.`MODULE$`.removeInputConfigurationListener(inputConfigurationListener)
