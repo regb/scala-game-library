@@ -14,6 +14,10 @@ import stainless.lang.StaticChecks._
   * This is a very basic typed key-value store. Names must
   * be globally unique and you must use them with the right
   * typed method, otherwise the system will fail to find them.
+  *
+  * After a put, a get of the same name and type returns that value, until the
+  * next put to that name. This also holds where nothing can be persisted: an
+  * implementation then keeps the value in memory, until the game stops.
   */
 trait AbstractSave {
   import AbstractSave._
@@ -99,7 +103,7 @@ trait AbstractSave {
   * Each of these says that a value has been put under this name, in this run or in an earlier one. Once true it stays
   * true, so that a game can have it in the invariant of a class, such as
   * `require(best == 0 || AbstractSave.wasPutInt("best", best))`: the best score that it shows has been saved.
-  * It does not say that the value is still there: it may have been replaced, and some implementations keep nothing.
+  * It does not say that the value is still the one that a get returns: another one may have replaced it.
   *
   * That a save only contains what was put in it, with the method of the same type, is trusted. These are only for
   * contracts: they can't be computed, and give `true` when they are called.
@@ -192,38 +196,11 @@ abstract class SavedValue[A](name: String, default: A) {
   }
 }
 
-/** A placeholder implementation that does not save
-  *
-  * Useful if you need quick testing, developing for an
-  * esoteric platform where you cannot persist anything, or
-  * for unit testing and you need to wire dependencies.
-  */
-trait NoSaveComponent extends SaveComponent {
-
-  class NoSave extends AbstractSave {
-    override def putInt(name: String, value: Int): Unit = {}
-    override def getInt(name: String): Option[Int] = None
-  
-    override def putLong(name: String, value: Long): Unit = {}
-    override def getLong(name: String): Option[Long] = None
-  
-    override def putBoolean(name: String, value: Boolean): Unit = {}
-    override def getBoolean(name: String): Option[Boolean] = None
-  
-    override def putString(name: String, value: String): Unit = {}
-    override def getString(name: String): Option[String] = None
-  }
-  type Save = NoSave
-  // Usable while traits are being initialized, and overridable with a val.
-  private lazy val noSave = new NoSave
-  override def Save: Save = noSave
-}
-
 /** A save implementation that stores data in RAM.
   *
-  * Useful in similar situations as NoSaveComponent. Does
-  * not actually persist anything, but could be nicer over
-  * long sessions as the data is actually stored.
+  * Useful for quick testing, for unit tests that need to wire
+  * dependencies, and for a platform where nothing can be persisted:
+  * what is saved is forgotten when the game stops.
   */
 trait MemorySaveComponent extends SaveComponent {
 

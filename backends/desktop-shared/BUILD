@@ -17,6 +17,7 @@ scala_test(
     deps = [
         ":desktop-shared",
         "//core:sgl-core",
+        "//core:sgl-core-testlib",
         "@maven//:org_scalatest_scalatest_3",
     ],
 )

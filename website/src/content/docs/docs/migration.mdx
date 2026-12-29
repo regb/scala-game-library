@@ -61,6 +61,15 @@ Linux (or under `$XDG_DATA_HOME`), `~/Library/Application Support/mygame/mygame.
 and `%APPDATA%\mygame\mygame.save` on Windows. A save found in the folder the game is started
 from is copied there the first time. An absolute `file_save` is used as is.
 
+## Saves return what was put
+
+After a put, a get of the same name and type returns that value, on every platform.
+
+- `NoSaveComponent`, which kept nothing, is gone: use `MemorySaveComponent`.
+- In a browser that has no storage, blocks it, or has no space left for it, `LocalStorageSave` and
+  `SessionStorageSave` keep the values in memory until the page is closed. They used to lose them, or
+  to throw.
+
 ## Loaded fonts
 
 `Graphics.Font.load` now gives a font whose measures are read from its file, on every backend. Text

@@ -20,6 +20,10 @@ class SaveComponentSuite extends AnyFunSuite {
   }
 
 
+  test("MemorySaveComponent returns the last value that was put") {
+    util.SaveRule.check((new MemorySaveComponent {}).Save)
+  }
+
   test("Save can be used while traits are being initialized") {
     trait Game {
       this: SaveComponent =>
@@ -28,9 +32,6 @@ class SaveComponentSuite extends AnyFunSuite {
     object memory extends Game with MemorySaveComponent
     assert(memory.runs === 1)
     assert(memory.Save.getInt("runs") === Some(1))
-    object none extends Game with NoSaveComponent
-    assert(none.runs === 1)
-    assert(none.Save.getInt("runs") === None)
   }
 
   test("Testing SavedValue") {

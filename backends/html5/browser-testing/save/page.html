@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- The test chooses what is wrong with the storages of the browser. -->
+<html>
+<head><meta charset="UTF-8"></head>
+<body>
+  <canvas id="game"></canvas>
+  <script type="module">
+    import { {{MAIN_CLASS}} } from "./{{JS_PATH}}";
+    const put = Storage.prototype.setItem;
+    let puts = 0;
+    function replace(get) {
+      for (const name of ["localStorage", "sessionStorage"]) Object.defineProperty(window, name, {get});
+    }
+    function full() { throw new DOMException("no space", "QuotaExceededError"); }
+    switch (new URLSearchParams(location.search).get("storage")) {
+      case "missing": replace(() => undefined); break;
+      case "null": replace(() => null); break;
+      case "blocked": replace(() => { throw new DOMException("blocked", "SecurityError"); }); break;
+      case "full": Storage.prototype.setItem = full; break;
+      case "flaky": Storage.prototype.setItem = function(...args) { if (puts++ % 2 == 0) full(); put.apply(this, args); }; break;
+    }
+    {{MAIN_CLASS}}.run(document.getElementById("game"));
+  </script>
+</body>
+</html>

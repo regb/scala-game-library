@@ -22,6 +22,10 @@ class FileSaveSuite extends AnyFunSuite {
     "plain", "", " ", "a:b", ":", "two\nlines\r\n", "back\\slash\\n", "\\", "{\"hp\": 12, \"at\": [1, 2]}", "caf\u00e9 \u2665"
   )
 
+  test("a get returns the last value that was put") {
+    withFile(file => sgl.util.SaveRule.check(new FileSave(file.toString)))
+  }
+
   test("every string comes back as it was saved") {
     withFile { file =>
       strings.zipWithIndex.foreach { case (value, i) => new FileSave(file.toString).putString(s"key-$i", value) }
