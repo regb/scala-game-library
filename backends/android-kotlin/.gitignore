@@ -12,6 +12,7 @@
 /firebase/build
 /admob/build
 /play-games/build
+/notifications/build
 /captures
 .externalNativeBuild
 .cxx
