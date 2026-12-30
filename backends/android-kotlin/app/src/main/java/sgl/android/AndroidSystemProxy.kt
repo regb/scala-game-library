@@ -21,6 +21,9 @@ class AndroidSystemProxy(private val activity: Activity): SystemProxy {
 
     override fun nanoTime(): Long = java.lang.System.nanoTime()
 
+    override fun utcOffsetMillis(atMillis: Long): Long =
+        java.util.TimeZone.getDefault().getOffset(atMillis).toLong()
+
     override fun loadText(resourceName: String?): Loader<Array<String>> = AndroidAsync.loader {
         val assetPath = resourceName ?: throw IllegalArgumentException("Resource name cannot be null for loadText")
         try {

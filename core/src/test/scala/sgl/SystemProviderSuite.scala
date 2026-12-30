@@ -20,11 +20,13 @@ class SystemProviderSuite extends AnyFunSuite {
     val binary = assets.AssetFactory.binary("data.bin")
     provider.testSystem.wallClockMillis = 123L
     provider.testSystem.monotonicNanos = 456L
+    provider.testSystem.utcOffset = 3600000L
     provider.testSystem.textAssets(text) = Array("hello")
     provider.testSystem.binaryAssets(binary) = Array[Byte](1, 2)
 
     assert(provider.System.currentTimeMillis == 123L)
     assert(provider.System.nanoTime == 456L)
+    assert(provider.System.utcOffsetMillis(123L) == 3600000L)
     assert(provider.System.loadText(text).value.get.get.sameElements(Array("hello")))
     assert(provider.System.loadBinary(binary).value.get.get.sameElements(Array[Byte](1, 2)))
   }

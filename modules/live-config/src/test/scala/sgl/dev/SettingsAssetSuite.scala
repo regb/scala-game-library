@@ -22,6 +22,7 @@ class SettingsAssetSuite extends AnyFunSuite {
       override def exit(): Unit = ()
       override def currentTimeMillis: Long = 0L
       override def nanoTime: Long = 0L
+      override def utcOffsetMillis(atMillis: Long): Long = 0L
       override def loadText(asset: TextAsset): Loader[Array[String]] = files.get(asset.resourceName) match {
         case Some(text) => Loader.successful(text.split("\n", -1))
         case None => Loader.failed(new NoSuchElementException(asset.resourceName))
