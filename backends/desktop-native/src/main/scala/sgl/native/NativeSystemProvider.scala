@@ -26,6 +26,16 @@ trait NativeSystemProvider extends SystemProvider with PartsResourcePathProvider
     override def currentTimeMillis: Long = java.lang.System.currentTimeMillis
     override def nanoTime: Long = java.lang.System.nanoTime
 
+    // The C library knows the time zone (TZ, /etc/localtime): tm_gmtoff is the local offset
+    // from UTC in seconds at that instant, daylight saving included.
+    override def utcOffsetMillis(atMillis: Long): Long = {
+      val time = stackalloc[scalanative.posix.time.time_t]()
+      !time = Math.floorDiv(atMillis, 1000L).toSize
+      val local = stackalloc[scalanative.posix.time.tm]()
+      if(scalanative.posix.time.localtime_r(time, local) == null) 0L
+      else scalanative.posix.timeOps.tmOps(local).tm_gmtoff * 1000L
+    }
+
     override def loadText(asset: sgl.assets.TextAsset): Loader[Array[String]] =
       loadTextResource(asset.resourceName)
 

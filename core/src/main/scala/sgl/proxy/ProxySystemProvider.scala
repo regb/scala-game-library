@@ -14,6 +14,7 @@ trait ProxySystemProvider extends SystemProvider with PartsResourcePathProvider 
     def exit(): Unit = PlatformProxy.systemProxy.exit()
     def currentTimeMillis: Long = PlatformProxy.systemProxy.currentTimeMillis
     def nanoTime: Long = PlatformProxy.systemProxy.nanoTime
+    def utcOffsetMillis(atMillis: Long): Long = PlatformProxy.systemProxy.utcOffsetMillis(atMillis)
     def loadText(asset: sgl.assets.TextAsset): Loader[Array[String]] =
       PlatformProxy.systemProxy.loadText(joinResource(PlatformProxy.resourcesRoot, asset.resourceName)).transform {
         case scala.util.Failure(e: ProxyResourceNotFoundException) => scala.util.Failure(ResourceNotFoundException(PartsResourcePath(e.resourceName.split('/').toVector)))

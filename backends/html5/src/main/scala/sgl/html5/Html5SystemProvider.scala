@@ -224,6 +224,10 @@ trait Html5SystemProvider extends SystemProvider with PartsResourcePathProvider 
 
     override def nanoTime: Long = (dom.window.performance.now()*1000L*1000L).toLong
 
+    // getTimezoneOffset is in minutes, and positive west of UTC.
+    override def utcOffsetMillis(atMillis: Long): Long =
+      -(new js.Date(atMillis.toDouble).getTimezoneOffset() * 60000.0).toLong
+
     override def loadText(asset: sgl.assets.TextAsset): Loader[Array[String]] =
       html5ResourceText(asset.resourceName).map(_.split("\n").toArray)
 

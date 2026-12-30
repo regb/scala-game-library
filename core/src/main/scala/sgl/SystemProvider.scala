@@ -77,6 +77,17 @@ trait SystemProvider {
       */
     def nanoTime: Long
 
+    /** The offset of the device's local time from UTC at the instant `atMillis` (a Unix timestamp
+      * in milliseconds, as [[currentTimeMillis]]), in milliseconds.
+      *
+      * Local time is `atMillis + utcOffsetMillis(atMillis)`: positive east of Greenwich (UTC+2 is
+      * 7200000), negative west of it. It follows the device's time zone, daylight saving
+      * included, so the offset of a future instant can differ from today's. Use it to place
+      * something at a local hour, for example a reminder in the evening. It is 0 where the
+      * platform has no time zone.
+      */
+    def utcOffsetMillis(atMillis: Long): Long
+
     /*
      * TODO: With the currentTimeMillis and nanoTime, code like System.nanoTime will
      *       be valid in Scala whether or not the SystemProvider was inherited from.

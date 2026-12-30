@@ -65,6 +65,7 @@ class OpenGLRendererSuite extends AnyFunSuite {
       override def exit(): Unit = ()
       override def currentTimeMillis: Long = 0L
       override def nanoTime: Long = 0L
+      override def utcOffsetMillis(atMillis: Long): Long = 0L
       override def loadText(asset: TextAsset): Loader[Array[String]] = Loader.failed(new NoSuchElementException)
       override def loadBinary(asset: BinaryAsset): Loader[Array[Byte]] = Loader.failed(new NoSuchElementException)
       override def openWebpage(uri: java.net.URI): Unit = ()

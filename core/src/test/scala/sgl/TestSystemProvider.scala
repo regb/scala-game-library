@@ -18,6 +18,7 @@ trait TestSystemNoResourcePathProvider extends SystemProvider {
     var exited: Boolean = false
     var wallClockMillis: Long = 0L
     var monotonicNanos: Long = 0L
+    var utcOffset: Long = 0L
     var lastOpenedWebpage: Option[URI] = None
 
     val textAssets: mutable.Map[TextAsset, Array[String]] = mutable.Map.empty
@@ -26,6 +27,7 @@ trait TestSystemNoResourcePathProvider extends SystemProvider {
     override def exit(): Unit = exited = true
     override def currentTimeMillis: Long = wallClockMillis
     override def nanoTime: Long = monotonicNanos
+    override def utcOffsetMillis(atMillis: Long): Long = utcOffset
 
     override def loadText(asset: TextAsset): Loader[Array[String]] =
       textAssets.get(asset) match {

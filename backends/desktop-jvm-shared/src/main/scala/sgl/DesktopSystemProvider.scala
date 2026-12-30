@@ -29,6 +29,8 @@ trait DesktopSystemProvider extends SystemProvider with PartsResourcePathProvide
 
     override def currentTimeMillis: Long = java.lang.System.currentTimeMillis
     override def nanoTime: Long = java.lang.System.nanoTime
+    override def utcOffsetMillis(atMillis: Long): Long =
+      java.util.TimeZone.getDefault.getOffset(atMillis).toLong
 
     private def openAsset(resourceName: String) = {
       val is = openDesktopResource(resourceName)

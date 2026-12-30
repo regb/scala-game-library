@@ -72,6 +72,7 @@ trait SystemProxy {
   def exit(): Unit
   def currentTimeMillis: Long
   def nanoTime: Long
+  def utcOffsetMillis(atMillis: Long): Long
   def loadText(resourceName: String): Loader[Array[String]]
   def loadBinary(resourceName: String): Loader[Array[Byte]]
   def openWebpage(uri: java.net.URI): Unit
