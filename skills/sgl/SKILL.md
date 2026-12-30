@@ -265,6 +265,18 @@ themselves. Start at 512 or 1024 texels and let players turn shadows off;
 See `engines/gameobject/examples/lit-tabletop/` (S: shadows, L: lamps, D: sun),
 with a headless test and a browser test.
 
+## Local notifications
+
+Schedule reminders from shared code through `sgl.notifications.LocalNotificationsProvider`: require
+it in the self-type and call `LocalNotifications.schedule(id, atMillis, title, text)`, `cancel(id)`,
+`isAllowed`, `requestPermission(cb)` (from a player action; the callback may come on another
+thread) and `openSettings()`. Ids are zero or more; scheduling an id again replaces it. Use
+`System.utcOffsetMillis(at)` to place one at a local hour. Desktop and web mix in
+`NoLocalNotificationsProvider`; Android sets `local_notifications = True` on `sgl_android_app` and
+assigns `AndroidLocalNotifications(context)` from the wiring expression to `LocalNotifications`. See
+`website/src/content/docs/docs/android.mdx` (Local notifications). Verify on an emulator: the
+alarm, the permission prompt (API 33+) and the reboot are device behaviour.
+
 ## Canonical Reference Examples
 
 Read these directly when in doubt about current signatures:

@@ -265,10 +265,55 @@ repository:
 
 ## Local notifications
 
-`local_notifications = True` adds `sgl.android.notifications.AndroidLocalNotifications`, an
-implementation of `sgl.notifications.AbstractLocalNotifications`: reminders scheduled on the device
-for a given time, shown even when the game is closed and kept across restarts. Pass
-`AndroidLocalNotifications(context)` in the wiring expression. On Android 13 and later the game
-asks for the permission with `requestPermission`, from a player action. The status bar icon is
-the drawable `sgl_notification_icon` (white on transparent): put your own under that name in
-`android_resources_dir`, or the default bell is shown.
+Local notifications are reminders the game schedules on the device itself, shown by the system at
+a given time even when the game is closed, and kept across restarts. Shared code reaches them
+through `sgl.notifications.LocalNotificationsProvider`, whose `LocalNotifications` is the single
+access point on every platform:
+
+```scala
+import sgl.notifications.LocalNotificationsProvider
+
+trait Reminders {
+  this: LocalNotificationsProvider with SystemProvider =>
+
+  private val Day = 24L * 3600L * 1000L
+
+  // Tomorrow at the same time. Scheduling id 1 again replaces it.
+  def remindTomorrow(): Unit =
+    if(LocalNotifications.isAllowed)
+      LocalNotifications.schedule(1, System.currentTimeMillis + Day, "My Game", "Your daily puzzle is ready")
+}
+```
+
+Each app wiring sets `LocalNotifications`. Desktop and web mix in `NoLocalNotificationsProvider`,
+where nothing is ever shown (`extra_mixins = ["sgl.notifications.NoLocalNotificationsProvider"]` on
+the desktop and HTML5 targets). On Android, `local_notifications = True` adds the
+`sgl.android.notifications.AndroidLocalNotifications` implementation, its receivers and the
+`POST_NOTIFICATIONS` permission. The game gets the instance through the wiring expression and
+assigns it in its wired app:
+
+```scala
+object Wiring {
+  def wireAndroid(platform: PlatformProxy, notifications: AbstractLocalNotifications): ProxiedGameApp =
+    new WiredProxyPlatform(platform) with AbstractApp with LocalNotificationsProvider {
+      override val LocalNotifications: AbstractLocalNotifications = notifications
+    }
+}
+```
+
+```starlark
+sgl_android_app(
+    name = "android",
+    local_notifications = True,
+    wiring_expression = "my.game.core.Wiring.wireAndroid(platformProxy, AndroidLocalNotifications(context))",
+    # ...
+)
+```
+
+On Android 13 and later the game asks for the permission with `LocalNotifications.requestPermission`,
+from a player action. A player who refused it before gets `false` at once: offer
+`LocalNotifications.openSettings()` instead. A notification that fell due while the phone was off
+shows when it starts again if it is less than an hour late, and is dropped otherwise. The status
+bar icon is the drawable `sgl_notification_icon` (white on transparent): put your own under that
+name in `android_resources_dir`, or the default bell is shown. The channel name is the string
+`sgl_notification_channel_name` ("Reminders").
