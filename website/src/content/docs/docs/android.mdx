@@ -289,17 +289,22 @@ Each app wiring sets `LocalNotifications`. Desktop and web mix in `NoLocalNotifi
 where nothing is ever shown (`extra_mixins = ["sgl.notifications.NoLocalNotificationsProvider"]` on
 the desktop and HTML5 targets). On Android, `local_notifications = True` adds the
 `sgl.android.notifications.AndroidLocalNotifications` implementation, its receivers and the
-`POST_NOTIFICATIONS` permission. The game gets the instance through the wiring expression and
-assigns it in its wired app:
+`POST_NOTIFICATIONS` permission. The game gets the instance through the wiring expression, and
+its wired app takes it as a parameter:
 
 ```scala
+class AndroidApp(platform: PlatformProxy, override val LocalNotifications: AbstractLocalNotifications)
+  extends WiredProxyPlatform(platform) with AbstractApp with LocalNotificationsProvider
+
 object Wiring {
   def wireAndroid(platform: PlatformProxy, notifications: AbstractLocalNotifications): ProxiedGameApp =
-    new WiredProxyPlatform(platform) with AbstractApp with LocalNotificationsProvider {
-      override val LocalNotifications: AbstractLocalNotifications = notifications
-    }
+    new AndroidApp(platform, notifications)
 }
 ```
+
+Take it as a parameter of a class, and not as a `val` in the body of an anonymous class: a
+parameter is set before the traits of the game are initialized, so they can already read
+`LocalNotifications`. A `val` of the body is still `null` at that point.
 
 ```starlark
 sgl_android_app(

@@ -19,7 +19,16 @@ package notifications
   * Each platform's app wiring sets [[LocalNotifications]]: desktop and web mix in
   * [[NoLocalNotificationsProvider]], and Android passes
   * `sgl.android.notifications.AndroidLocalNotifications` (with `local_notifications = True` on
-  * sgl_android_app) through its wiring expression.
+  * sgl_android_app) through its wiring expression. The wired app takes it as a parameter of its
+  * class, which is set before the traits of the game are initialized:
+  *
+  * {{{
+  * class AndroidApp(platform: PlatformProxy, override val LocalNotifications: AbstractLocalNotifications)
+  *   extends WiredProxyPlatform(platform) with AbstractApp with LocalNotificationsProvider
+  * }}}
+  *
+  * A `val` in the body of an anonymous class is set too late: a trait of the game that reads
+  * `LocalNotifications` while it is initialized would find `null`.
   */
 trait LocalNotificationsProvider {
 
