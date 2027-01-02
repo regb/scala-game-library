@@ -24,7 +24,7 @@ trait MetalAppBase extends MetalSystemProvider
   protected def stopMetal(): Unit = {
     try Audio.dispose()
     finally {
-      disposeCanvas()
+      disposeCanvasGlyphs()
       MetalBridge.sgl_metal_stop()
     }
   }
