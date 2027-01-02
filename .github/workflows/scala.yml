@@ -81,3 +81,7 @@ jobs:
 
       - name: Test
         run: bazel test //...
+
+      # Manual, because it boots a Simulator: it is run by name here.
+      - name: Test the iOS static library in a Simulator
+        run: bazel test //bazel/scalanative/test:swift_runtime_test
