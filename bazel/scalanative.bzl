@@ -62,7 +62,10 @@ def compile_native_srcs(ctx, clang, copts, tools = [], **kwargs):
     for src in ctx.files.native_srcs:
         if src.extension == "h":
             continue
-        output = ctx.actions.declare_file("%s_native_srcs/%s.o" % (ctx.attr.name, src.basename))
+
+        # By its path, as files in different folders can have the same name.
+        path = src.short_path.replace("../", "external/")
+        output = ctx.actions.declare_file("%s_native_srcs/%s.o" % (ctx.attr.name, path))
         args = ctx.actions.args()
         args.add_all(copts)
         args.add_all(ctx.attr.native_copts)
@@ -85,7 +88,7 @@ def _scala_native_binary_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
     objects = compile_native_srcs(
         ctx,
-        "/usr/bin/clang",
+        ctx.attr.clang,
         ["-O0", "-g"] if ctx.attr.mode == "debug" else ["-O2"],
         use_default_shell_env = True,
     )
@@ -103,8 +106,8 @@ def _scala_native_binary_impl(ctx):
         ctx.attr.main_class,
         workdir.path,
         native_output.path,
-        "/usr/bin/clang",
-        "/usr/bin/clang++",
+        ctx.attr.clang,
+        ctx.attr.clang_pp,
         "",
         ctx.attr.mode,
         ctx.attr.gc,
@@ -255,6 +258,14 @@ _SCALA_NATIVE_BINARY_ATTRS = {
         doc = "C and Objective-C files to compile and link with the app, and their headers.",
     ),
     "native_copts": attr.string_list(doc = "Options of clang for native_srcs."),
+    "clang": attr.string(
+        default = "/usr/bin/clang",
+        doc = "The path of the clang that compiles the app and native_srcs.",
+    ),
+    "clang_pp": attr.string(
+        default = "/usr/bin/clang++",
+        doc = "The path of the clang++ that compiles the C++ of Scala Native, and links.",
+    ),
     "data": attr.label_list(allow_files = True),
     "gc": attr.string(
         default = "immix",
