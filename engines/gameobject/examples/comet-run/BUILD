@@ -1,5 +1,5 @@
 load("//bazel/sgl:assets.bzl", "sgl_font_assets", "sgl_raw_image_assets")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_metal_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -41,7 +41,10 @@ sgl_desktop_lwjgl_app(
         ":fonts",
         ":images",
     ],
-    extra_mixins = ["sgl.examples.gameobject.comet.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.comet.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     frame_height = 600,
     frame_width = 800,
     main_class = "Main",
@@ -64,7 +67,10 @@ sgl_html5_opengl_app(
     canvas_width = 800,
     core_abstract_class = "sgl.examples.gameobject.comet.core.AbstractApp",
     export_name = "CometRun",
-    extra_mixins = ["sgl.examples.gameobject.comet.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.comet.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     main_class = "Main",
     package = "sgl.examples.gameobject.comet",
     static_folder = "static",
@@ -83,7 +89,10 @@ sgl_desktop_native_app(
     assets_strip_prefix = "engines/gameobject/examples/comet-run/assets",
     backend_app = "NativeOpenGLApp",
     core_abstract_class = "sgl.examples.gameobject.comet.core.AbstractApp",
-    extra_mixins = ["sgl.examples.gameobject.comet.core.GeneratedAssetsProvider"],
+    extra_mixins = [
+        "sgl.examples.gameobject.comet.core.GeneratedAssetsProvider",
+        "sgl.engine.gameobject.OpenGLGameObjectApp",
+    ],
     frame_height = 600,
     frame_width = 800,
     linkopts = [
@@ -98,4 +107,23 @@ sgl_desktop_native_app(
         ":core",
         "//engines:sgl-gameobject",
     ],
+)
+
+sgl_desktop_metal_app(
+    name = "desktop-metal",
+    assets = [
+        ":fonts",
+        ":images",
+    ],
+    assets_strip_prefix = "engines/gameobject/examples/comet-run/assets",
+    core_abstract_class = "sgl.examples.gameobject.comet.core.AbstractApp",
+    extra_mixins = ["sgl.examples.gameobject.comet.core.GeneratedAssetsProvider"],
+    frame_height = 600,
+    frame_width = 800,
+    main_class = "Main",
+    package = "sgl.examples.gameobject.comet",
+    use_gameobject = True,
+    use_screen2d = False,
+    window_title = "Comet Run",
+    deps = [":core"],
 )

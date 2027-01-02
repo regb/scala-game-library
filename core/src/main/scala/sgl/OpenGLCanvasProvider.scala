@@ -1,6 +1,6 @@
 package sgl
 
-import sgl.assets.{DrawableAsset, FontAsset}
+import sgl.assets.DrawableAsset
 import sgl.util.Loader
 
 /** Implements the Canvas API with the portable [[OpenGLProvider]] API.
@@ -10,319 +10,34 @@ import sgl.util.Loader
   * therefore run unchanged on desktop OpenGL, OpenGL ES, WebGL 2, and the
   * surfaceless headless backend.
   */
-trait OpenGLCanvasProvider extends CanvasProvider with Application {
+trait OpenGLCanvasProvider extends BatchedCanvasProvider with Application {
   this: OpenGLProvider with FontProvider with WindowProvider with SystemProvider =>
 
-  object OpenGLCanvasGraphics extends Graphics {
-    final class OpenGLBitmap(private[OpenGLCanvasProvider] val image: OpenGL.TextureImage) extends AbstractBitmap {
-      private var released = false
-
-      override val width: Int = image.width
-      override val height: Int = image.height
-
-      private[OpenGLCanvasProvider] def texture: OpenGL.Texture = {
-        if(released) throw new IllegalStateException("Trying to use a released bitmap")
-        image.texture
-      }
-
-      override def release(): Unit = if(!released) {
-        released = true
-        runOnOpenGLThread {
-          // It may have been drawn in this frame already.
-          if(active) flush()
-          OpenGL.deleteTexture(image.texture)
-        }
-      }
-    }
-    override type Bitmap = OpenGLBitmap
-
-    override def loadImage(asset: DrawableAsset): Loader[Bitmap] =
-      OpenGL.loadTextureImage2D(asset).map(new OpenGLBitmap(_))
-
-    final case class OpenGLFont(family: String, style: Font.Style, size: Int, loaded: Option[FontFace] = None) extends AbstractFont {
-      require(size > 0, "Font size must be positive")
-      /** What measures and draws it: the font it was loaded from, or the one
-        * built into SGL. A loaded font has the one style of its file.
-        */
-      private[sgl] def face: FontFace = loaded.getOrElse(FontFace.default(isBold))
-      override def withSize(newSize: Int): Font = copy(size = newSize)
-      override def withStyle(newStyle: Font.Style): Font = copy(style = newStyle)
-      override def isBold: Boolean = style == Font.Bold || style == Font.BoldItalic
-      override def isItalic: Boolean = style == Font.Italic || style == Font.BoldItalic
-    }
-    override type Font = OpenGLFont
-
-    object OpenGLFontCompanion extends FontCompanion {
-      override def create(family: String, style: Style, size: Int): Font = OpenGLFont(family, style, size)
-      override def load(asset: FontAsset): Loader[Font] =
-        loadFontFace(asset).map(face => OpenGLFont("", Normal, Default.size, Some(face)))
-      override val Default: Font = OpenGLFont("Noto Sans", Normal, 14)
-      override val DefaultBold: Font = OpenGLFont("Noto Sans", Bold, 14)
-      override val Monospace: Font = OpenGLFont("Noto Sans", Normal, 14)
-      override val SansSerif: Font = OpenGLFont("Noto Sans", Normal, 14)
-      override val Serif: Font = OpenGLFont("Noto Sans", Normal, 14)
-    }
-    override val Font: OpenGLFontCompanion.type = OpenGLFontCompanion
-
-    final case class OpenGLColor(red: Int, green: Int, blue: Int, alpha: Int)
-    override type Color = OpenGLColor
-
-    object OpenGLColorCompanion extends ColorCompanion {
-      private def channel(value: Int): Int = {
-        require(value >= 0 && value <= 255, "Color channels must be between 0 and 255")
-        value
-      }
-      override def rgb(red: Int, green: Int, blue: Int): Color =
-        OpenGLColor(channel(red), channel(green), channel(blue), 255)
-      override def rgba(red: Int, green: Int, blue: Int, alpha: Int): Color =
-        OpenGLColor(channel(red), channel(green), channel(blue), channel(alpha))
-    }
-    override val Color: OpenGLColorCompanion.type = OpenGLColorCompanion
-
-    final case class OpenGLPaint(font: Font, color: Color, alignment: Alignments.Alignment) extends AbstractPaint {
-      override def withFont(newFont: Font): Paint = copy(font = newFont)
-      override def withColor(newColor: Color): Paint = copy(color = newColor)
-      override def withAlignment(newAlignment: Alignments.Alignment): Paint = copy(alignment = newAlignment)
-    }
-    override type Paint = OpenGLPaint
-    override val defaultPaint: Paint = OpenGLPaint(Font.Default, Color.Black, Alignments.Left)
-
-    final class OpenGLTextLayout(
-        override val lines: Vector[String],
-        override val layoutWidth: Int,
-        val paint: Paint,
-        override val overflowed: Boolean
-    ) extends AbstractTextLayout {
-      override val lineCount: Int = lines.length
-      private val face = paint.font.face
-      private val fontSize = paint.font.size.toFloat
-      override val lineHeight: Int = scala.math.ceil(face.lineHeight(fontSize)).toInt
-      override val ascent: Int = scala.math.ceil(face.ascent(fontSize)).toInt
-      override val descent: Int = scala.math.ceil(face.descent(fontSize)).toInt
-      override val width: Int = scala.math.ceil(lines.foldLeft(0f)((result, line) => scala.math.max(result, measure(line, paint.font)))).toInt
-      override val height: Int = if(lineCount == 0) 0 else ascent + descent + (lineCount - 1) * lineHeight
-    }
-    override type TextLayout = OpenGLTextLayout
-
-    final class OpenGLCanvas extends AbstractCanvas {
-      private var transform = Transform.Identity
-      private var clip: Option[ClipRect] = None
-
-      private[OpenGLCanvasProvider] def reset(): Unit = {
-        transform = Transform.Identity
-        clip = None
-      }
-
-      override def withSave[A](body: => A): A = {
-        val savedTransform = transform
-        val savedClip = clip
-        try body
-        finally {
-          transform = savedTransform
-          if(clip != savedClip) {
-            // What was drawn so far was drawn in the other clip.
-            flush()
-            clip = savedClip
-            applyClip(savedClip)
-          }
-        }
-      }
-
-      override def translate(x: Float, y: Float): Unit = transform = transform.translate(x, y)
-      override def rotate(theta: Float): Unit = transform = transform.rotate(theta)
-      override def scale(x: Float, y: Float): Unit = transform = transform.scale(x, y)
-
-      override def clipRect(x: Float, y: Float, width: Float, height: Float): Unit = {
-        val corners = Array(
-          transform(x, y),
-          transform(x + width, y),
-          transform(x + width, y + height),
-          transform(x, y + height)
-        )
-        val requested = ClipRect(
-          corners.map(_._1).min,
-          corners.map(_._2).min,
-          corners.map(_._1).max,
-          corners.map(_._2).max
-        )
-        flush()
-        clip = Some(clip.fold(requested)(_.intersect(requested)))
-        applyClip(clip)
-      }
-
-      override def drawBitmap(
-          bitmap: Bitmap,
-          destinationX: Float,
-          destinationY: Float,
-          destinationWidth: Float,
-          destinationHeight: Float,
-          sourceX: Int,
-          sourceY: Int,
-          sourceWidth: Int,
-          sourceHeight: Int,
-          alpha: Float
-      ): Unit = {
-        require(alpha >= 0f && alpha <= 1f, "Bitmap alpha must be between 0 and 1")
-        require(sourceWidth >= 0 && sourceHeight >= 0, "Bitmap source dimensions must not be negative")
-        val u0 = sourceX.toFloat / bitmap.width
-        val v0 = sourceY.toFloat / bitmap.height
-        val u1 = (sourceX + sourceWidth).toFloat / bitmap.width
-        val v1 = (sourceY + sourceHeight).toFloat / bitmap.height
-        addQuad(Some(bitmap.texture), destinationX, destinationY, destinationWidth, destinationHeight, u0, v0, u1, v1,
-          OpenGLColor(255, 255, 255, scala.math.round(alpha * 255f)))
-      }
-
-      override def drawRect(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit = {
-        addQuad(None, x, y, width, height, 0f, 0f, 0f, 0f, paint.color)
-      }
-
-      override def drawOval(x: Float, y: Float, width: Float, height: Float, paint: Paint): Unit = {
-        val segments = 40
-        var segment = 0
-        while(segment < segments) {
-          val angle0 = segment.toDouble * scala.math.Pi * 2.0 / segments
-          val angle1 = (segment + 1).toDouble * scala.math.Pi * 2.0 / segments
-          addTriangle(
-            x, y,
-            x + scala.math.cos(angle0).toFloat * width / 2f, y + scala.math.sin(angle0).toFloat * height / 2f,
-            x + scala.math.cos(angle1).toFloat * width / 2f, y + scala.math.sin(angle1).toFloat * height / 2f,
-            paint.color
-          )
-          segment += 1
-        }
-      }
-
-      override def drawLine(x1: Float, y1: Float, x2: Float, y2: Float, paint: Paint): Unit = {
-        val dx = x2 - x1
-        val dy = y2 - y1
-        val length = scala.math.sqrt(dx * dx + dy * dy).toFloat
-        if(length > 0f) {
-          val nx = -dy / length * 0.5f
-          val ny = dx / length * 0.5f
-          addTriangle(x1 + nx, y1 + ny, x1 - nx, y1 - ny, x2 - nx, y2 - ny, paint.color)
-          addTriangle(x1 + nx, y1 + ny, x2 - nx, y2 - ny, x2 + nx, y2 + ny, paint.color)
-        }
-      }
-
-      override def drawString(value: String, x: Float, baselineY: Float, paint: Paint): Unit = {
-        val startX = paint.alignment match {
-          case Alignments.Left => x
-          case Alignments.Center => x - measure(value, paint.font) / 2f
-          case Alignments.Right => x - measure(value, paint.font)
-        }
-        drawGlyphs(value, startX, baselineY, paint)
-      }
-
-      override def drawText(text: TextLayout, x: Float, y: Float): Unit = {
-        var lineIndex = 0
-        while(lineIndex < text.lines.length) {
-          val line = text.lines(lineIndex)
-          val lineX = text.paint.alignment match {
-            case Alignments.Left => x
-            case Alignments.Center => x + (text.layoutWidth - measure(line, text.paint.font)) / 2f
-            case Alignments.Right => x + text.layoutWidth - measure(line, text.paint.font)
-          }
-          drawGlyphs(line, lineX, y + text.ascent + lineIndex * text.lineHeight, text.paint.copy(alignment = Alignments.Left))
-          lineIndex += 1
-        }
-      }
-
-      override def renderText(text: String, width: Int, paint: Paint): TextLayout = {
-        require(width > 0, "Text layout width must be positive")
-        val wrapped = TextWrapping.wrap(text, width.toFloat, value => measure(value, paint.font))
-        new OpenGLTextLayout(wrapped.lines, width, paint, wrapped.overflowed)
-      }
-
-      private def drawGlyphs(value: String, x: Float, baselineY: Float, paint: Paint): Unit = {
-        val font = paint.font.face
-        val size = paint.font.size.toFloat
-        val glyphs = glyphCache.face(font)
-        // Glyphs are made for the pixels they cover, which the transform decides.
-        val pixelSize = size * transform.scaleFactor
-        var advanced = 0f
-        var index = 0
-        while(index < value.length) {
-          val codePoint = FontFace.codePointAt(value, index)
-          val glyph = glyphs.glyph(codePoint, pixelSize)
-          if(glyph.width > 0) {
-            val scale = size / glyph.size
-            addQuad(
-              glyph.texture,
-              x + advanced * size + glyph.left * scale,
-              baselineY + glyph.top * scale,
-              glyph.width * scale,
-              glyph.height * scale,
-              glyph.u0, glyph.v0, glyph.u1, glyph.v1,
-              paint.color
-            )
-          }
-          advanced += font.unitAdvance(codePoint)
-          index += FontFace.codePointLength(codePoint)
-        }
-      }
-
-      private def addQuad(
-          texture: Option[OpenGL.Texture],
-          x: Float,
-          y: Float,
-          width: Float,
-          height: Float,
-          u0: Float,
-          v0: Float,
-          u1: Float,
-          v1: Float,
-          color: Color
-      ): Unit = {
-        batch.begin(texture, 6)
-        addVertex(x, y, u0, v0, color)
-        addVertex(x, y + height, u0, v1, color)
-        addVertex(x + width, y + height, u1, v1, color)
-        addVertex(x, y, u0, v0, color)
-        addVertex(x + width, y + height, u1, v1, color)
-        addVertex(x + width, y, u1, v0, color)
-      }
-
-      private def addTriangle(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, color: Color): Unit = {
-        batch.begin(None, 3)
-        addVertex(x0, y0, 0f, 0f, color)
-        addVertex(x1, y1, 0f, 0f, color)
-        addVertex(x2, y2, 0f, 0f, color)
-      }
-
-      private def addVertex(x: Float, y: Float, u: Float, v: Float, color: Color): Unit = {
-        val out = batch.values
-        val offset = batch.next()
-        out(offset) = transform.x(x, y) / frameWidth * 2f - 1f
-        out(offset + 1) = 1f - transform.y(x, y) / frameHeight * 2f
-        out(offset + 2) = u
-        out(offset + 3) = v
-        out(offset + 4) = color.red / 255f
-        out(offset + 5) = color.green / 255f
-        out(offset + 6) = color.blue / 255f
-        out(offset + 7) = color.alpha / 255f
-        out(offset + 8) = batch.slot
-      }
-    }
-    override type Canvas = OpenGLCanvas
-    private[OpenGLCanvasProvider] val canvas = new OpenGLCanvas
-
-    private def measure(value: String, font: Font): Float = font.face.width(value, font.size.toFloat)
+  object OpenGLCanvasGraphics extends BatchedGraphics {
+    /** A bitmap made from a texture, which it then owns. */
+    final class OpenGLBitmap(image: OpenGL.TextureImage) extends CanvasBitmap(canvasImage(image))
   }
   override val Graphics: OpenGLCanvasGraphics.type = OpenGLCanvasGraphics
 
-  private val VertexFloats = 9
-  // Once there is an OpenGL context to ask.
-  private lazy val textureSlots = scala.math.min(VertexBatch.MaxSlots, OpenGL.maxTextureUnits)
-  private lazy val batch = new VertexBatch[OpenGL.Texture](VertexFloats, textureSlots)
-  private var frameWidth = 1f
-  private var frameHeight = 1f
-  private var active = false
+  private[sgl] override type CanvasTexture = OpenGL.Texture
+
+  private def canvasImage(image: OpenGL.TextureImage): CanvasImage =
+    new CanvasImage(image.texture, image.width, image.height)
+
   private var initialized = false
   private var program: OpenGL.Program = _
   private var vertexArray: OpenGL.VertexArray = _
   private var vertexBuffer: OpenGL.Buffer = _
-  // Glyphs are packed into textures as text draws them.
-  private lazy val glyphCache = new GlyphCache[OpenGL.Texture](
+
+  private[sgl] override def loadCanvasImage(asset: DrawableAsset): Loader[CanvasImage] =
+    OpenGL.loadTextureImage2D(asset).map(canvasImage)
+
+  private[sgl] override def releaseCanvasImage(image: CanvasImage): Unit = runOnOpenGLThread {
+    flushCanvas()
+    OpenGL.deleteTexture(image.texture)
+  }
+
+  private[sgl] override def newCanvasGlyphs(): GlyphCache[OpenGL.Texture] = new GlyphCache[OpenGL.Texture](
     size => {
       OpenGL.activeTexture(OpenGL.Texture0)
       val page = OpenGL.createTextureImage2D(size, size, new Array[Byte](size * size * 4)).texture
@@ -341,16 +56,11 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     OpenGL.maxTextureSize
   )
 
-  final override def withFrameCanvas[A](f: Graphics.Canvas => A): A = {
-    if(active) throw new IllegalStateException("Canvas frame is already active")
-    initializeRenderer()
-    active = true
-    frameWidth = Window.width.toFloat
-    frameHeight = Window.height.toFloat
-    batch.clear()
-    glyphCache.releaseClosed()
-    Graphics.canvas.reset()
+  // Once there is an OpenGL context to ask.
+  private[sgl] override lazy val canvasTextureSlots: Int = scala.math.min(VertexBatch.MaxSlots, OpenGL.maxTextureUnits)
 
+  private[sgl] override def beginCanvas(): Unit = {
+    initializeRenderer()
     OpenGL.viewport(0, 0, Window.width, Window.height)
     OpenGL.disable(OpenGL.DepthTest)
     OpenGL.disable(OpenGL.CullFace)
@@ -359,19 +69,32 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     OpenGL.blendSourceOver()
     OpenGL.useProgram(program)
     OpenGL.bindVertexArray(vertexArray)
+  }
 
-    try f(Graphics.canvas)
-    finally {
-      try flush()
-      finally {
-        OpenGL.disable(OpenGL.ScissorTest)
-        OpenGL.unbindTexture(OpenGL.Texture2D)
-        OpenGL.unbindVertexArray()
-        OpenGL.useNoProgram()
-        active = false
-      }
+  private[sgl] override def endCanvas(): Unit = {
+    OpenGL.disable(OpenGL.ScissorTest)
+    OpenGL.unbindTexture(OpenGL.Texture2D)
+    OpenGL.unbindVertexArray()
+    OpenGL.useNoProgram()
+  }
+
+  private[sgl] override def drawCanvasBatch(batch: VertexBatch[OpenGL.Texture]): Unit = {
+    OpenGL.bindVertexArray(vertexArray)
+    OpenGL.bindBuffer(OpenGL.ArrayBuffer, vertexBuffer)
+    OpenGL.bufferDataFloat(OpenGL.ArrayBuffer, batch.values, batch.length, OpenGL.StaticDraw)
+    var unit = batch.foreachRun { (unit, texture) =>
+      OpenGL.activeTexture(OpenGL.textureUnit(unit))
+      OpenGL.bindTexture(OpenGL.Texture2D, texture)
+    } { (first, count) => OpenGL.drawArrays(OpenGL.Triangles, first, count) } - 1
+    while(unit >= 0) {
+      OpenGL.activeTexture(OpenGL.textureUnit(unit))
+      OpenGL.unbindTexture(OpenGL.Texture2D)
+      unit -= 1
     }
   }
+
+  private[sgl] override def setCanvasClip(clip: Option[ClipRect]): Unit =
+    ClipRect.set(OpenGL, clip, Window.width, Window.height)
 
   abstract override def dispose(): Unit = {
     try super.dispose()
@@ -382,7 +105,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
   final def disposeOpenGLCanvas(): Unit = if(initialized) {
     OpenGL.deleteBuffer(vertexBuffer)
     OpenGL.deleteVertexArray(vertexArray)
-    glyphCache.dispose()
+    disposeCanvasGlyphs()
     OpenGL.deleteProgram(program)
     initialized = false
   }
@@ -403,7 +126,7 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
         v_slot = a_slot;
       }
     """)
-    val fragmentShader = compileShader(OpenGL.FragmentShader, VertexBatch.fragmentShader(OpenGL.ShaderHeader, textureSlots))
+    val fragmentShader = compileShader(OpenGL.FragmentShader, VertexBatch.fragmentShader(OpenGL.ShaderHeader, canvasTextureSlots))
 
     program = OpenGL.createProgram()
     OpenGL.attachShader(program, vertexShader)
@@ -418,13 +141,13 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     vertexBuffer = OpenGL.genBuffer()
     OpenGL.bindVertexArray(vertexArray)
     OpenGL.bindBuffer(OpenGL.ArrayBuffer, vertexBuffer)
-    val stride = VertexFloats * 4
+    val stride = BatchedCanvasProvider.VertexFloats * 4
     configureAttribute("a_position", 2, stride, 0L)
     configureAttribute("a_texcoord", 2, stride, 2L * 4L)
     configureAttribute("a_color", 4, stride, 4L * 4L)
     configureAttribute("a_slot", 1, stride, 8L * 4L)
     OpenGL.useProgram(program)
-    (0 until textureSlots).foreach { i =>
+    (0 until canvasTextureSlots).foreach { i =>
       OpenGL.getUniformLocation(program, s"u_texture$i").foreach(OpenGL.uniform1i(_, i))
     }
     OpenGL.useNoProgram()
@@ -452,42 +175,4 @@ trait OpenGLCanvasProvider extends CanvasProvider with Application {
     OpenGL.enableVertexAttribArray(location)
     OpenGL.vertexAttribPointer(location, size, OpenGL.FloatType, normalized = false, stride, offset)
   }
-
-  private def flush(): Unit = if(!batch.isEmpty) {
-    OpenGL.bindVertexArray(vertexArray)
-    OpenGL.bindBuffer(OpenGL.ArrayBuffer, vertexBuffer)
-    OpenGL.bufferDataFloat(OpenGL.ArrayBuffer, batch.values, batch.length, OpenGL.StaticDraw)
-    var unit = batch.foreachRun { (unit, texture) =>
-      OpenGL.activeTexture(OpenGL.textureUnit(unit))
-      OpenGL.bindTexture(OpenGL.Texture2D, texture)
-    } { (first, count) => OpenGL.drawArrays(OpenGL.Triangles, first, count) } - 1
-    while(unit >= 0) {
-      OpenGL.activeTexture(OpenGL.textureUnit(unit))
-      OpenGL.unbindTexture(OpenGL.Texture2D)
-      unit -= 1
-    }
-    batch.clear()
-  }
-
-  private def applyClip(clip: Option[ClipRect]): Unit =
-    ClipRect.set(OpenGL, clip, Window.width, Window.height)
-
-  private final case class Transform(a: Float, b: Float, c: Float, d: Float, tx: Float, ty: Float) {
-    def x(px: Float, py: Float): Float = a * px + c * py + tx
-    def y(px: Float, py: Float): Float = b * px + d * py + ty
-    def apply(px: Float, py: Float): (Float, Float) = (x(px, py), y(px, py))
-    def translate(dx: Float, dy: Float): Transform = copy(tx = x(dx, dy), ty = y(dx, dy))
-    def scale(sx: Float, sy: Float): Transform = Transform(a * sx, b * sx, c * sy, d * sy, tx, ty)
-    /** By how much lengths grow, whatever the rotation. */
-    def scaleFactor: Float = scala.math.sqrt(scala.math.abs(a * d - b * c).toDouble).toFloat
-    def rotate(theta: Float): Transform = {
-      val cosine = scala.math.cos(theta).toFloat
-      val sine = scala.math.sin(theta).toFloat
-      Transform(a * cosine + c * sine, b * cosine + d * sine, c * cosine - a * sine, d * cosine - b * sine, tx, ty)
-    }
-  }
-  private object Transform {
-    val Identity: Transform = Transform(1f, 0f, 0f, 1f, 0f, 0f)
-  }
-
 }

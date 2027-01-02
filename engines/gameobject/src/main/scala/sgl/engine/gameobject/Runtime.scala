@@ -831,8 +831,10 @@ trait GameObjectEngineApp extends Application {
     if(runtime != null) runtime.dispose()
 }
 
-trait OpenGLGameObjectApp extends GameObjectEngineApp
-    with OpenGLProvider
+/** A game of this engine, whatever draws it. The application that is run mixes
+  * in what does, such as [[OpenGLGameObjectApp]].
+  */
+trait GameObjectApp extends GameObjectEngineApp
     with FontProvider
     with SystemProvider
     with WindowProvider
@@ -840,6 +842,9 @@ trait OpenGLGameObjectApp extends GameObjectEngineApp
     with AssetRuntime {
 
   def drawableAssetFromUri(uri: String): DrawableAsset = throw new NoSuchElementException(s"No drawable asset registered for URI $uri")
+}
 
+/** Draws a game with OpenGL. A game that uses OpenGL itself can extend it. */
+trait OpenGLGameObjectApp extends GameObjectApp with OpenGLProvider {
   override protected def createEngine(): Engine = new OpenGLEngine(this)
 }

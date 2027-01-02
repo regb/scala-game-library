@@ -19,7 +19,7 @@ import scala.util.Random
   * belong to one scene, pausing, particles drawn with `Render3D`, and text in
   * a font loaded from a file.
   */
-trait AbstractApp extends OpenGLGameObjectApp with AssetsProvider {
+trait AbstractApp extends GameObjectApp with AssetsProvider {
 
   override def configure(builder: GameBuilder): Unit =
     builder

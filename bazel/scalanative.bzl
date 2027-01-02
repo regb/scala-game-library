@@ -41,7 +41,7 @@ def _collect_unique_jars(deps):
             unique_jars.append(jar)
     return unique_jars
 
-def _add_linker_args(args, classpath, build_target, main_class, workdir, output, clang, clang_pp, target_triple, mode, gc, linkopts):
+def _add_linker_args(args, classpath, build_target, main_class, workdir, output, clang, clang_pp, target_triple, mode, gc, objects, linkopts):
     args.add(classpath)
     args.add(build_target)
     args.add(main_class)
@@ -52,10 +52,46 @@ def _add_linker_args(args, classpath, build_target, main_class, workdir, output,
     args.add(target_triple)
     args.add(mode)
     args.add(gc)
+    args.add(":".join([src.path for src in objects]))
     args.add_all(linkopts)
+
+def compile_native_srcs(ctx, clang, copts, tools = [], **kwargs):
+    """Compiles the C and Objective-C files of a rule, and returns their object files."""
+    headers = [src for src in ctx.files.native_srcs if src.extension == "h"]
+    objects = []
+    for src in ctx.files.native_srcs:
+        if src.extension == "h":
+            continue
+
+        # By its path, as files in different folders can have the same name.
+        path = src.short_path.replace("../", "external/")
+        output = ctx.actions.declare_file("%s_native_srcs/%s.o" % (ctx.attr.name, path))
+        args = ctx.actions.args()
+        args.add_all(copts)
+        args.add_all(ctx.attr.native_copts)
+        args.add("-c", src)
+        args.add("-o", output)
+        ctx.actions.run(
+            inputs = [src] + headers,
+            tools = tools,
+            outputs = [output],
+            executable = clang,
+            arguments = [args],
+            mnemonic = "ScalaNativeCompileSrc",
+            progress_message = "Compiling %s for %s" % (src.short_path, ctx.label),
+            **kwargs
+        )
+        objects.append(output)
+    return objects
 
 def _scala_native_binary_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
+    objects = compile_native_srcs(
+        ctx,
+        ctx.attr.clang,
+        ["-O0", "-g"] if ctx.attr.mode == "debug" else ["-O2"],
+        use_default_shell_env = True,
+    )
     native_output = ctx.actions.declare_file(ctx.attr.name + ".bin")
     wrapper = ctx.actions.declare_file(ctx.attr.name)
     data_files = ctx.files.data
@@ -70,16 +106,17 @@ def _scala_native_binary_impl(ctx):
         ctx.attr.main_class,
         workdir.path,
         native_output.path,
-        "/usr/bin/clang",
-        "/usr/bin/clang++",
+        ctx.attr.clang,
+        ctx.attr.clang_pp,
         "",
         ctx.attr.mode,
         ctx.attr.gc,
+        objects,
         ctx.attr.linkopts,
     )
 
     ctx.actions.run(
-        inputs = unique_jars,
+        inputs = unique_jars + objects,
         tools = [ctx.executable.linker],
         outputs = [native_output, workdir],
         executable = ctx.executable.linker,
@@ -114,7 +151,7 @@ exec "${runfiles_dir}/${workspace}/%s" "$@"
     runfiles = ctx.runfiles(files = [native_output] + data_files)
     return [DefaultInfo(files = depset([wrapper, native_output]), executable = wrapper, runfiles = runfiles)]
 
-def _xcrun_wrapper(ctx, compiler):
+def xcrun_wrapper(ctx, compiler):
     """Writes a script that runs a compiler of Xcode for the SDK of the rule, as Scala Native takes the path of one executable."""
     wrapper = ctx.actions.declare_file("%s_xcrun/%s" % (ctx.attr.name, compiler))
     ctx.actions.write(
@@ -132,16 +169,19 @@ exec /usr/bin/xcrun --sdk %s %s "${arguments[@]}"
     )
     return wrapper
 
+def ios_target_triple(ctx):
+    """The target of clang for the SDK of the rule."""
+    simulator = "-simulator" if ctx.attr.sdk == "iphonesimulator" else ""
+    return "arm64-apple-ios" + ctx.attr.minimum_ios_version + simulator
+
 def _scala_native_ios_static_library_impl(ctx):
     unique_jars = _collect_unique_jars(ctx.attr.deps)
     output = ctx.actions.declare_file(ctx.attr.name + ".a")
     workdir = ctx.actions.declare_directory(ctx.attr.name + "_native_work")
     classpath = ":".join([jar.path for jar in unique_jars])
-    clang = _xcrun_wrapper(ctx, "clang")
-    clang_pp = _xcrun_wrapper(ctx, "clang++")
-    target_triple = "arm64-apple-ios" + ctx.attr.minimum_ios_version
-    if ctx.attr.sdk == "iphonesimulator":
-        target_triple += "-simulator"
+    clang = xcrun_wrapper(ctx, "clang")
+    clang_pp = xcrun_wrapper(ctx, "clang++")
+    target_triple = ios_target_triple(ctx)
 
     args = ctx.actions.args()
     _add_linker_args(
@@ -156,6 +196,7 @@ def _scala_native_ios_static_library_impl(ctx):
         target_triple,
         ctx.attr.mode,
         ctx.attr.gc,
+        [],
         [],
     )
 
@@ -208,24 +249,46 @@ def scala_native_ios_static_library(name, target_compatible_with = [], **kwargs)
         **kwargs
     )
 
+_SCALA_NATIVE_BINARY_ATTRS = {
+    "deps": attr.label_list(providers = [JavaInfo], cfg = _scala_native_transition),
+    "main_class": attr.string(mandatory = True),
+    "linkopts": attr.string_list(default = ["-lSDL2", "-lSDL2_image", "-lGL", "-lGLESv2"]),
+    "native_srcs": attr.label_list(
+        allow_files = [".c", ".h", ".m"],
+        doc = "C and Objective-C files to compile and link with the app, and their headers.",
+    ),
+    "native_copts": attr.string_list(doc = "Options of clang for native_srcs."),
+    "clang": attr.string(
+        default = "/usr/bin/clang",
+        doc = "The path of the clang that compiles the app and native_srcs.",
+    ),
+    "clang_pp": attr.string(
+        default = "/usr/bin/clang++",
+        doc = "The path of the clang++ that compiles the C++ of Scala Native, and links.",
+    ),
+    "data": attr.label_list(allow_files = True),
+    "gc": attr.string(
+        default = "immix",
+        values = ["immix", "commix", "none"],
+        doc = "The garbage collector of the app. With none, memory is never freed.",
+    ),
+    "mode": attr.string(
+        default = "debug",
+        values = ["debug", "release-fast", "release-size", "release-full"],
+        doc = "The Scala Native optimization mode.",
+    ),
+    "linker": attr.label(default = Label("//bazel/scalanative:linker"), executable = True, cfg = "exec"),
+}
+
 scala_native_binary = rule(
     implementation = _scala_native_binary_impl,
-    attrs = {
-        "deps": attr.label_list(providers = [JavaInfo], cfg = _scala_native_transition),
-        "main_class": attr.string(mandatory = True),
-        "linkopts": attr.string_list(default = ["-lSDL2", "-lSDL2_image", "-lGL", "-lGLESv2"]),
-        "data": attr.label_list(allow_files = True),
-        "gc": attr.string(
-            default = "immix",
-            values = ["immix", "commix", "none"],
-            doc = "The garbage collector of the app. With none, memory is never freed.",
-        ),
-        "mode": attr.string(
-            default = "debug",
-            values = ["debug", "release-fast", "release-size", "release-full"],
-            doc = "The Scala Native optimization mode.",
-        ),
-        "linker": attr.label(default = Label("//bazel/scalanative:linker"), executable = True, cfg = "exec"),
-    },
+    attrs = _SCALA_NATIVE_BINARY_ATTRS,
     executable = True,
+)
+
+scala_native_test = rule(
+    implementation = _scala_native_binary_impl,
+    attrs = _SCALA_NATIVE_BINARY_ATTRS,
+    doc = "A test that is a Scala Native program, which fails when it does not exit with 0.",
+    test = True,
 )

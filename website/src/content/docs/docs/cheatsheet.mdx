@@ -77,7 +77,7 @@ Loader.combine(Seq(a, b, c))             // wait for several loaders
 
 | Concept | Signature / pattern | Notes |
 | --- | --- | --- |
-| App setup | `trait App extends OpenGLGameObjectApp` | Configure modules, globals, systems, initial scene in `configure(builder)` |
+| App setup | `trait App extends OpenGLGameObjectApp` | Configure modules, globals, systems, initial scene in `configure(builder)`. Extend `GameObjectApp` to run with Metal too. |
 | Typed object | `context.spawn2D("Ship").attach(new Collider(_, 14f)).attach(new Ship(_))` | Missing or duplicate components fail at compile time; destroy via `obj.destroy()` (`HasGameObject`) |
 | Typed component | `final class Ship(obj: TypedObject[Spatial2D & Collider]) extends ComponentOf(obj)` | Read siblings safely with `obj.spatial` / `obj.get[Collider]` |
 | Plain component | `final class Life(override val owner: GameObject) extends Component` | Attached via `.attachPlain(new Life(_))` |

@@ -1,7 +1,7 @@
 load("@rules_scala//scala:scala.bzl", "scala_test")
 load("//backends/html5/browser-testing:defs.bzl", "html5_browser_test")
 load("//bazel:scala_opts.bzl", "SGL_SCALACOPTS")
-load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_native_app", "sgl_html5_opengl_app")
+load("//bazel/sgl:defs.bzl", "sgl_core_library", "sgl_desktop_lwjgl_app", "sgl_desktop_metal_app", "sgl_desktop_native_app", "sgl_html5_opengl_app", "sgl_ios_app")
 
 sgl_core_library(
     name = "core",
@@ -12,6 +12,7 @@ sgl_core_library(
 sgl_desktop_lwjgl_app(
     name = "desktop-lwjgl",
     core_abstract_class = "sgl.examples.gameobject.tabletop.core.AbstractApp",
+    extra_mixins = ["sgl.engine.gameobject.OpenGLGameObjectApp"],
     frame_height = 720,
     frame_width = 1280,
     main_class = "Main",
@@ -26,6 +27,7 @@ sgl_html5_opengl_app(
     canvas_width = 1280,
     core_abstract_class = "sgl.examples.gameobject.tabletop.core.AbstractApp",
     export_name = "LitTabletop",
+    extra_mixins = ["sgl.engine.gameobject.OpenGLGameObjectApp"],
     main_class = "Main",
     package = "sgl.examples.gameobject.tabletop",
     deps = [":core"],
@@ -35,6 +37,7 @@ sgl_desktop_native_app(
     name = "desktop-native",
     backend_app = "NativeOpenGLApp",
     core_abstract_class = "sgl.examples.gameobject.tabletop.core.AbstractApp",
+    extra_mixins = ["sgl.engine.gameobject.OpenGLGameObjectApp"],
     frame_height = 720,
     frame_width = 1280,
     linkopts = [
@@ -44,6 +47,32 @@ sgl_desktop_native_app(
     ],
     main_class = "Main",
     package = "sgl.examples.gameobject.tabletop",
+    use_screen2d = False,
+    deps = [":core"],
+)
+
+sgl_desktop_metal_app(
+    name = "desktop-metal",
+    core_abstract_class = "sgl.examples.gameobject.tabletop.core.AbstractApp",
+    frame_height = 720,
+    frame_width = 1280,
+    main_class = "Main",
+    package = "sgl.examples.gameobject.tabletop",
+    use_gameobject = True,
+    use_screen2d = False,
+    window_title = "SGL Lit Tabletop | S: shadows, L: lamps, D: sun",
+    deps = [":core"],
+)
+
+sgl_ios_app(
+    name = "ios",
+    bundle_id = "com.regblanc.sgl.littabletop",
+    core_abstract_class = "sgl.examples.gameobject.tabletop.core.AbstractApp",
+    label = "SGL Lit Tabletop",
+    main_class = "Main",
+    package = "sgl.examples.gameobject.tabletop",
+    screen_orientation = "landscape",
+    use_gameobject = True,
     use_screen2d = False,
     deps = [":core"],
 )

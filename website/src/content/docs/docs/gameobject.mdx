@@ -46,6 +46,29 @@ Build it with an OpenGL backend rule such as `sgl_desktop_lwjgl_app`, `sgl_html5
 `sgl_desktop_native_app(backend_app = "NativeOpenGLApp")`. Add `@sgl//engines:sgl-gameobject` to
 the core library's `deps`.
 
+`OpenGLGameObjectApp` is a `GameObjectApp` that is drawn with OpenGL. For a game that also runs with
+[Metal](/docs/platforms/#metal) on macOS and iOS, extend `GameObjectApp` instead, and choose what draws it
+in each target:
+
+```python
+sgl_desktop_lwjgl_app(
+    name = "desktop",
+    extra_mixins = ["sgl.engine.gameobject.OpenGLGameObjectApp"],
+    # ...
+)
+
+sgl_ios_app(
+    name = "ios",
+    use_gameobject = True,
+    use_screen2d = False,
+    # ...
+)
+```
+
+On Android, mix `OpenGLGameObjectApp` in where the game is made, before it:
+`new WiredOpenGLPlatform(platform) with OpenGLGameObjectApp with AbstractApp`. Such a game has no `OpenGL`,
+and `createEffect2D` fails with Metal, as effects are written in GLSL.
+
 <Aside type="caution" title="Names that are taken">
 The trait inherits the lifecycle (`create`, `frame(dt: Double)`, `resize`, `pause`,
 `resume`, `closeRequested`, `dispose`) and the providers (`System`, `Window`, `OpenGL`, `Logger`). A member of yours with one of these names
